@@ -200,6 +200,8 @@ interface WorkflowEdits {
   // The keys of the number fields that hold text that isn't a number. A number field's value reads
   // as empty then, so this keeps its error until the artist edits it again.
   badNumbers: Set<string>;
+  // The duration controls' text, including unfinished edits, kept separately from integer seconds.
+  durationEdits: Record<string, Record<string, string>>;
   // Job Properties opens on its next render, once, when the workflow's saved Output Directory isn't
   // ComfyUI's output folder, so the artist sees where the outputs go.
   openProperties: boolean;
@@ -226,6 +228,12 @@ const ATTACH_NODES_PARAMETER = "AttachCustomNodes";
 // parameters shows any others a custom template has.
 const OUTPUT_DIR_PARAMETER = "OutputDir";
 const TIMEOUT_PARAMETERS = new Set(["ServerStartTimeout", "WorkflowTimeout"]);
+const DURATION_UNITS = [
+  { name: "days", seconds: 86400 },
+  { name: "hours", seconds: 3600, max: 23 },
+  { name: "minutes", seconds: 60, max: 59 },
+  { name: "seconds", seconds: 1, max: 59 },
+];
 const DEFAULT_SETTINGS: Settings = {
   priority: 50,
   targetTaskRunStatus: "READY",
@@ -907,6 +915,7 @@ function workflowEdits(tab = workflowTab()): WorkflowEdits {
       loadedSaved: false,
       attachments: { removed: new Set(), added: { filenames: [], directories: [] } },
       badNumbers: new Set(),
+      durationEdits: Object.create(null),
       openProperties: false,
     };
     state.workflowEdits.set(tab, edits);
@@ -1045,6 +1054,9 @@ function badNumberError(key: string) {
 
 // Why a job template parameter's field can't be submitted, or null.
 function templateParameterError(parameter: Parameter) {
+  if (isDurationParameter(parameter)) {
+    return durationError(parameter);
+  }
   const edited = Object.hasOwn(workflowEdits().edits, parameter.name);
   return badNumberError(`parameter:${parameter.name}`) ?? parameterError(parameter, parameterValue(parameter), edited);
 }
@@ -2079,7 +2091,7 @@ function renderAdvanced() {
       "div",
       { className: "dl-drawers" },
       section("Attachments", false, renderAttachments()),
-      timeouts.length ? section("Timeouts", invalid(timeouts), timeouts.map(parameterField)) : null,
+      timeouts.length ? section("Timeouts", invalid(timeouts), timeouts.map(timeoutField)) : null,
       state.plan ? section("Host requirements", hostInvalid, renderHostRequirements()) : null,
       others.length ? section("Job parameters", invalid(others), byGroup(others, parameterField)) : null
     )
@@ -2220,6 +2232,155 @@ function parameterField(parameter: Parameter) {
     parameter.description,
     () => templateParameterError(parameter),
     browseButton(parameter, onChange)
+  );
+}
+
+// Timeout parameters are still integer seconds in the job and saved workflow. Only their controls
+// use separate time units, like the other Deadline Cloud submitters. Custom choices keep theirs.
+function isDurationParameter(parameter: Parameter) {
+  return TIMEOUT_PARAMETERS.has(parameter.name) && parameter.type === "INT" && !parameter.allowedValues;
+}
+
+function durationUnits(parameter: Parameter) {
+  return DURATION_UNITS.filter(
+    ({ seconds }) => seconds === 1 || parameter.maxValue === undefined || seconds <= parameter.maxValue
+  );
+}
+
+function durationLabel(parameter: Parameter) {
+  return parameterLabel(parameter).replace(/\s*\(seconds\)$/i, "");
+}
+
+function durationParts(parameter: Parameter): Record<string, string> {
+  const draft = workflowEdits().durationEdits[parameter.name];
+  if (draft) {
+    return draft;
+  }
+  const value = parameterValue(parameter);
+  const text = String(value).trim();
+  let seconds = Number(text);
+  const valid = /^[+-]?\d+$/.test(text) && Number.isSafeInteger(seconds) && seconds >= 0;
+  return Object.fromEntries(
+    durationUnits(parameter).map((unit) => {
+      const count = valid ? Math.floor(seconds / unit.seconds) : 0;
+      seconds %= unit.seconds;
+      return [unit.name, !valid && unit.seconds === 1 ? text : String(count)];
+    })
+  );
+}
+
+function durationSeconds(parameter: Parameter, parts = durationParts(parameter)) {
+  return durationUnits(parameter).reduce(
+    (total, unit) => total + Number(parts[unit.name] || 0) * unit.seconds,
+    0
+  );
+}
+
+function durationText(seconds: number) {
+  let remaining = seconds;
+  const parts = DURATION_UNITS.flatMap((unit) => {
+    const count = Math.floor(remaining / unit.seconds);
+    remaining %= unit.seconds;
+    return count ? [plural(count, unit.name.slice(0, -1))] : [];
+  });
+  return parts.join(", ") || "0 seconds";
+}
+
+function durationRange(parameter: Parameter) {
+  const { minValue: min, maxValue: max } = parameter;
+  return min !== undefined && max !== undefined
+    ? `from ${durationText(min)} to ${durationText(max)}`
+    : min !== undefined
+      ? `at least ${durationText(min)}`
+      : max !== undefined
+        ? `at most ${durationText(max)}`
+        : null;
+}
+
+function durationError(parameter: Parameter) {
+  const parts = durationParts(parameter);
+  const label = durationLabel(parameter);
+  for (const unit of durationUnits(parameter)) {
+    const value = parts[unit.name] || "0";
+    if (badNumberError(`parameter:${parameter.name}:${unit.name}`)) {
+      return `Enter a number for ${label} ${unit.name}.`;
+    }
+    if (
+      !/^\d+$/.test(value) ||
+      !Number.isSafeInteger(Number(value)) ||
+      (unit.max !== undefined && Number(value) > unit.max)
+    ) {
+      const range = unit.max === undefined ? " of at least 0" : ` from 0 to ${unit.max}`;
+      return `${label} ${unit.name} must be a whole number${range}.`;
+    }
+  }
+  const seconds = durationSeconds(parameter, parts);
+  if (!Number.isSafeInteger(seconds)) {
+    return `${label} is too large.`;
+  }
+  const { minValue: min, maxValue: max } = parameter;
+  return (min !== undefined && seconds < min) || (max !== undefined && seconds > max)
+    ? `${label} must be ${durationRange(parameter)}.`
+    : null;
+}
+
+function timeoutField(parameter: Parameter) {
+  if (!isDurationParameter(parameter)) {
+    return parameterField(parameter);
+  }
+  const label = durationLabel(parameter);
+  const parts = { ...durationParts(parameter) };
+  const messageId = `dl-field-error-${++fieldErrors}`;
+  const helpId = `${messageId}-help`;
+  const message = h("span", { className: "dl-field-error", id: messageId });
+  const updateError = () => {
+    const error = durationError(parameter);
+    message.textContent = error ?? "";
+    inputs.forEach((input) => input.setAttribute("aria-invalid", error ? "true" : "false"));
+  };
+  const inputs = durationUnits(parameter).map((unit) =>
+    numberInput(
+      `parameter:${parameter.name}:${unit.name}`,
+      {
+        value: parts[unit.name],
+        min: 0,
+        max: unit.max,
+        step: 1,
+        "aria-label": `${label} ${unit.name}`,
+        "aria-describedby": `${helpId} ${messageId}`,
+      },
+      (value) => {
+        parts[unit.name] = value;
+        const edits = workflowEdits();
+        edits.durationEdits[parameter.name] = parts;
+        // Invalid component text is kept in the draft and blocks Submit. It never sends a previous
+        // valid timeout, or a rounded value, while the artist fixes the fields.
+        edits.edits[parameter.name] = durationSeconds(parameter, parts);
+        updateError();
+        refresh("submit");
+      }
+    )
+  );
+  updateError();
+  const range = durationRange(parameter);
+  return h(
+    "fieldset",
+    { className: "dl-field dl-duration", "aria-description": parameter.description },
+    h("legend", { className: "dl-label", "data-dl-tip": parameter.description }, label),
+    h(
+      "div",
+      { className: "dl-duration-units" },
+      durationUnits(parameter).map((unit, index) =>
+        h(
+          "label",
+          { className: "dl-duration-unit" },
+          h("span", { className: "dl-label" }, unit.name[0].toUpperCase() + unit.name.slice(1)),
+          inputs[index]
+        )
+      )
+    ),
+    h("span", { className: "dl-muted dl-duration-help", id: helpId }, range ? `Allowed: ${range}.` : null),
+    message
   );
 }
 
@@ -3045,7 +3206,6 @@ function renderSubmit() {
     h(
       "button",
       { className: "dl-button dl-primary dl-wide", disabled: !canSubmit(), onClick: submit },
-      h("i", { className: "dl-logo" }),
       "Submit to Deadline Cloud"
     ),
     blocker ? h("div", { className: "dl-muted dl-message dl-blocker", "data-role": "submit-blocker" }, blocker) : null
@@ -3097,7 +3257,6 @@ function renderPopover() {
       h(
         "button",
         { className: "dl-button dl-primary", disabled: !canSubmit(), onClick: submit },
-        h("i", { className: "dl-logo" }),
         "Submit"
       )
     ),
@@ -3359,6 +3518,11 @@ select.dl-input option { color: var(--dl-fg); }
 .dl-half { width: calc(50% - 5px); }
 textarea.dl-input { height: auto; padding: 8px 10px; resize: vertical; }
 .dl-grid2, .dl-range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.dl-duration { min-width: 0; margin: 0; padding: 0; border: 0; }
+.dl-duration > legend { margin-bottom: 6px; padding: 0; }
+.dl-duration-units { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 8px; }
+.dl-duration-unit { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.dl-duration-help { font-size: 12px; line-height: 1.45; }
 .dl-meta { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--dl-muted); font-size: 12px; }
 .dl-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dl-ok { background: var(--dl-success); } .dl-warn { background: var(--dl-warning); }

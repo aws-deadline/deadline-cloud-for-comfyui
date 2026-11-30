@@ -2890,6 +2890,7 @@ def test_jobs_use_the_templates_attach_custom_nodes_default(comfy, monkeypatch):
         ({"AttachCustomNodes": 2}, "Attach Custom Nodes must be true or false"),
         ({"WorkflowTimeout": "soon"}, "must be a whole number, not 'soon'"),
         ({"WorkflowTimeout": "30"}, "must be at least 60, not '30'"),
+        ({"ServerStartTimeout": "7201"}, "must be at most 7200, not '7201'"),
     ],
 )
 @pytest.mark.parametrize("route", ["/deadline/jobs", "/deadline/bundle"])

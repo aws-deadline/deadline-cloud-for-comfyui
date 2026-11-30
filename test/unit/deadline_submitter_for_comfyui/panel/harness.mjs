@@ -1111,6 +1111,142 @@ if (scenario === "browse-after-switching") {
 }
 // Our job template's parameters, which test_panel.py writes next to this file, as the plan has them.
 const templateParameters = () => JSON.parse(readFileSync("template_parameters.json", "utf-8"));
+if (scenario === "duration-controls") {
+  installDom();
+  state.plan.parameters = templateParameters();
+  const panel = renderedPanel();
+  const input = (parameter, unit) => panel.container.querySelectorAll("[name]")
+    .find((node) => node.getAttribute("name") === `parameter:${parameter}:${unit}`);
+  const edit = (parameter, unit, value, badInput = false) => {
+    const control = input(parameter, unit);
+    control.value = value;
+    control.listeners.input({ target: { value, validity: { badInput } } });
+  };
+  const shown = (parameter) => Object.fromEntries(
+    ["days", "hours", "minutes", "seconds"].flatMap((unit) => {
+      const control = input(parameter, unit);
+      return control ? [[unit, control.value]] : [];
+    })
+  );
+  const shownTimeouts = () => Object.fromEntries(
+    ["ServerStartTimeout", "WorkflowTimeout"].map((name) => [name, shown(name)])
+  );
+  result.defaults = shownTimeouts();
+  result.groups = withClass(panel.container, "dl-duration").map((group) => ({
+    tag: group.tag,
+    legend: text(group.children[0]),
+    help: text(withClass(group, "dl-duration-help")[0]),
+    labels: descendants(group).filter((node) => node.tag === "input")
+      .map((node) => node.getAttribute("aria-label")),
+    descriptions: descendants(group).filter((node) => node.tag === "input").every((node) =>
+      node.getAttribute("aria-describedby").split(" ").every((id) =>
+        descendants(group).some((other) => other.getAttribute("id") === id)
+      )
+    ),
+  }));
+  for (const [unit, value] of Object.entries({ hours: "1", minutes: "2", seconds: "34" })) {
+    edit("ServerStartTimeout", unit, value);
+  }
+  for (const [unit, value] of Object.entries({ hours: "1", minutes: "2", seconds: "3" })) {
+    edit("WorkflowTimeout", unit, value);
+  }
+  const sent = (await submitAgain()).parameters;
+  result.sent = Object.fromEntries(
+    ["ServerStartTimeout", "WorkflowTimeout"].map((name) => [name, sent[name]])
+  );
+  result.saved = app.graph.extra.deadlineCloud.parameters;
+  // Reload saved integer seconds, including a seconds remainder, into a fresh workflow tab.
+  api.handlers["/deadline/plan"] = async (body) => ({ ...planFor(body), parameters: templateParameters() });
+  await openWorkflow("saved-durations.json");
+  panel.view.render();
+  result.reloaded = shownTimeouts();
+  // Editing another tab doesn't change the first workflow's duration.
+  app.graph.extra = {};
+  await openWorkflow("other-durations.json");
+  panel.view.render();
+  edit("WorkflowTimeout", "hours", "2");
+  await openWorkflow("saved-durations.json");
+  panel.view.render();
+  result.backInSaved = shownTimeouts();
+}
+if (scenario === "duration-validation") {
+  installDom();
+  state.plan.parameters = templateParameters();
+  const panel = renderedPanel();
+  const input = (parameter, unit) => panel.container.querySelectorAll("[name]")
+    .find((node) => node.getAttribute("name") === `parameter:${parameter}:${unit}`);
+  const edit = (parameter, unit, value, badInput = false) => {
+    state.submission = null;
+    const control = input(parameter, unit);
+    control.value = value;
+    control.listeners.input({ target: { value, validity: { badInput } } });
+  };
+  const validity = () => ({
+    blocker: ui.submitBlocker(),
+    error: withClass(panel.container, "dl-field-error").map(text).filter(Boolean),
+    invalid: input("WorkflowTimeout", "minutes").getAttribute("aria-invalid"),
+  });
+  edit("WorkflowTimeout", "minutes", "60");
+  result.minutesOverflow = validity();
+  result.blockedRequest = await submitAgain();
+  edit("WorkflowTimeout", "minutes", "0");
+  edit("WorkflowTimeout", "hours", "23");
+  edit("WorkflowTimeout", "seconds", "1");
+  result.aboveMaximum = validity();
+  edit("WorkflowTimeout", "seconds", "0");
+  result.maximum = (await submitAgain()).parameters.WorkflowTimeout;
+  edit("WorkflowTimeout", "hours", "0");
+  result.zero = validity();
+  edit("WorkflowTimeout", "minutes", "1");
+  result.minimum = (await submitAgain()).parameters.WorkflowTimeout;
+  edit("WorkflowTimeout", "minutes", "1.5");
+  result.fraction = validity();
+  edit("WorkflowTimeout", "minutes", "-1");
+  result.negative = validity();
+  edit("WorkflowTimeout", "minutes", "", true);
+  panel.view.render();
+  result.badInputAfterRender = validity();
+  edit("WorkflowTimeout", "minutes", "1");
+  result.corrected = validity();
+  // Empty components count as zero, so clearing every component can't reuse the prior timeout.
+  for (const unit of ["hours", "minutes", "seconds"]) edit("WorkflowTimeout", unit, "");
+  result.cleared = validity();
+  edit("WorkflowTimeout", "minutes", "1");
+  for (const unit of ["hours", "minutes"]) edit("ServerStartTimeout", unit, "0");
+  edit("ServerStartTimeout", "seconds", "29");
+  result.belowStartupMinimum = ui.submitBlocker();
+  edit("ServerStartTimeout", "seconds", "30");
+  result.startupMinimum = (await submitAgain()).parameters.ServerStartTimeout;
+  edit("ServerStartTimeout", "hours", "2");
+  edit("ServerStartTimeout", "seconds", "0");
+  result.startupMaximum = (await submitAgain()).parameters.ServerStartTimeout;
+  edit("ServerStartTimeout", "seconds", "1");
+  result.aboveStartupMaximum = ui.submitBlocker();
+}
+if (scenario === "duration-custom-template") {
+  // A studio template with a longer startup action can expose days without rounding its seconds.
+  installDom();
+  state.plan.parameters = [{
+    name: "ServerStartTimeout", type: "INT", default: " 90061 ", minValue: 30, maxValue: 172800,
+    userInterface: { label: "Server Start Timeout (seconds)" },
+  }];
+  const panel = renderedPanel();
+  const input = (unit) => panel.container.querySelectorAll("[name]")
+    .find((node) => node.getAttribute("name") === `parameter:ServerStartTimeout:${unit}`);
+  result.initial = Object.fromEntries(
+    ["days", "hours", "minutes", "seconds"].map((unit) => [unit, input(unit).value])
+  );
+  const seconds = input("seconds");
+  seconds.value = "4";
+  seconds.listeners.input({ target: { value: "4", validity: { badInput: false } } });
+  result.sent = (await submitAgain()).parameters.ServerStartTimeout;
+  // Studio templates without an upper bound still reject totals JavaScript can't preserve.
+  state.submission = null;
+  delete state.plan.parameters[0].maxValue;
+  panel.view.render();
+  input("days").listeners.input({ target: { value: "104249991375", validity: { badInput: false } } });
+  result.unsafeTotal = ui.submitBlocker();
+}
 // A queue with a storage profile and two queue environments' parameters, each with the group label
 // the library gives it.
 const ENVIRONMENT_QUEUE = {
