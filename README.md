@@ -108,7 +108,7 @@ environment doesn't need boto3 or the deadline package.
   ComfyUI and its scripts with the Python in the `comfy` package's conda environment, not the
   fleet's own Python. The workers' Python version doesn't need to match anything here.
 
-  See [The job](#the-job).
+  Linux and macOS workers with their own ComfyUI can run the job too. See [The job](#the-job).
 
 ## Installing
 
@@ -208,7 +208,19 @@ the environment that starts ComfyUI.
 
 The extension includes one job, `comfy_cli_job_template.yaml` in
 `src/deadline/comfyui_submitter/`. It starts ComfyUI with `comfy launch` and runs the workflow with
-`comfy run`, and it needs the `comfy` conda package.
+`comfy run`. It sets no [host requirements](#host-requirements), so you choose its workers:
+
+- **Linux workers on service-managed fleets** have `bash` and `curl`, and get Python, ComfyUI and
+  comfy-cli from Deadline Cloud's `comfy` conda package, through the queue's conda environment.
+  Deadline Cloud provides the `comfy` package for Linux only.
+- **Other Linux and macOS workers** run the job with a ComfyUI that you provide. They need
+  `bash`, `curl`, and ComfyUI with comfy-cli 1.22 or later, with `comfy` and the Python that
+  ComfyUI runs with (`python`) on the `PATH`, and `COMFYUI_LOCATION` set to the ComfyUI folder.
+  Install these on a customer-managed fleet's workers, or set them up with a queue environment. A
+  conda queue environment installs the job's **Conda Packages**, `comfy` by default, on these
+  workers too, so use a queue without one, or channels with a `comfy` package built for them.
+- **Windows workers** can't run the job yet. Its scripts run with `bash`, and use a Python virtual
+  environment's `bin` folder, which is `Scripts` on Windows.
 
 Like the other Deadline Cloud submitters, the submitter adds the `deadline-cloud-v2` channel just
 before `deadline-cloud` in the queue's default **Conda Channels**, unless it's already there, and
@@ -303,10 +315,9 @@ every step of the job.
 
 Ask for workers with a good GPU. A starting point is a minimum of 1 for **GPUs**, and a
 **GPU memory (GiB)** minimum that fits the workflow's models. With no host requirements, a task can
-land on a worker without a GPU. The job also needs `bash` on the worker, and `python`, which the
-queue's conda environment provides with the `comfy` package. The `comfy` conda packages for
-service-managed fleets are built for Linux only, so choose **linux** under **Operating system** when
-the queue's fleets have other workers too.
+land on a worker without a GPU, or on one that [can't run the job](#the-job), such as a Windows
+worker. When the queue's fleets have other workers too, also choose the **Operating system** of the
+workers that have ComfyUI, such as **linux** for the `comfy` conda package.
 
 | Field | Worker capability |
 |---|---|
