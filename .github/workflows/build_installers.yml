@@ -28,6 +28,10 @@ on:
         options:
         - mainline
 
+concurrency:
+  group: comfyui-installer-release
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:

@@ -112,7 +112,7 @@ environment doesn't need boto3 or the deadline package.
 
 ## Installing
 
-### Windows and macOS installer
+### Windows x64 and macOS Apple Silicon installer
 
 Quit ComfyUI, then run `DeadlineCloudForComfyUISubmitter-windows-x64-installer.exe` or
 `DeadlineCloudForComfyUISubmitter-osx-installer.app`, and choose the folder whose `custom_nodes`
@@ -135,11 +135,15 @@ and the panel submits without the Deadline Cloud CLI. When ComfyUI runs another 
 on a CPU the installer wasn't built for, the panel uses the Deadline Cloud CLI instead, as a source
 installation does.
 
-Restart ComfyUI after installing. To upgrade, run a newer installer with the same ComfyUI folder.
+Restart ComfyUI after installing. To upgrade, run a newer installer with the same installation
+folder (`--prefix`). It remembers the ComfyUI folder in `comfyui_directory.txt` and preserves
+`deadline_cloud_submitter.json`. Uninstall before choosing a different ComfyUI folder.
 To uninstall, run `uninstall` in the installation folder. It removes the whole extension folder,
 including its `deadline_cloud_submitter.json`. The installer stops if
-`custom_nodes/deadline-cloud-for-comfyui` already exists and it didn't create it, such as a clone of
-this repository.
+`custom_nodes/deadline-cloud-for-comfyui` already exists and that installation folder doesn't own
+it, such as a clone of this repository or an installation managed by a different `--prefix`.
+Experimental installers from before target tracking need an uninstall before installing this
+version; save `deadline_cloud_submitter.json` first if you want to restore its settings.
 
 ### Installing from source
 

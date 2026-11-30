@@ -22,6 +22,102 @@
     <requireInstallationByRootUser>0</requireInstallationByRootUser>
     <requestedExecutionLevel>asInvoker</requestedExecutionLevel>
 
+    <functionDefinitionList>
+        <actionDefinition>
+            <name>resolveComfyUIDirectory</name>
+            <actionList>
+                <globalVariables names="comfyui_directory"/>
+                <!-- Resolve after command-line parsing, so an explicit host always wins. -->
+                <if>
+                    <conditionRuleList>
+                        <compareText text="${comfyui_directory}" value=""/>
+                    </conditionRuleList>
+                    <actionList>
+                        <if>
+                            <conditionRuleList>
+                                <fileTest path="${installdir}/comfyui_directory.txt" condition="is_file"/>
+                            </conditionRuleList>
+                            <actionList>
+                                <readFile path="${installdir}/comfyui_directory.txt" name="comfyui_directory" encoding="utf-8"/>
+                            </actionList>
+                            <elseActionList>
+                                <setInstallerVariable name="comfyui_directory" value="${user_home_directory}/ComfyUI"/>
+                                <setInstallerVariable name="comfyui_desktop_builds" value="${user_home_directory}/Library/Application Support/Comfy Desktop/installations.json">
+                                    <ruleList><platformTest type="osx"/></ruleList>
+                                </setInstallerVariable>
+                                <setInstallerVariable name="comfyui_desktop_builds" value="${windows_folder_appdata}/Comfy Desktop/installations.json">
+                                    <ruleList><platformTest type="windows"/></ruleList>
+                                </setInstallerVariable>
+                                <if>
+                                    <conditionRuleList>
+                                        <fileTest path="${comfyui_directory}/custom_nodes" condition="is_directory" negate="1"/>
+                                        <fileExists path="${comfyui_desktop_builds}"/>
+                                    </conditionRuleList>
+                                    <actionList>
+                                        <readFile path="${comfyui_desktop_builds}" name="comfyui_desktop_builds_text" encoding="utf-8" abortOnError="0" showMessageOnError="0"/>
+                                        <setInstallerVariableFromRegEx name="comfyui_desktop_build" text="${comfyui_desktop_builds_text}" pattern="^.*?&quot;installPath&quot;\s*:\s*&quot;([^&quot;]+)&quot;.*$" substitution="\1"/>
+                                        <setInstallerVariableFromRegEx name="comfyui_desktop_build" text="${comfyui_desktop_build}" pattern="\\\\" substitution="\\"/>
+                                        <setInstallerVariable name="comfyui_directory" value="${comfyui_desktop_build}/ComfyUI">
+                                            <ruleList><fileTest path="${comfyui_desktop_build}/ComfyUI/custom_nodes" condition="is_directory"/></ruleList>
+                                        </setInstallerVariable>
+                                    </actionList>
+                                </if>
+                            </elseActionList>
+                        </if>
+                    </actionList>
+                </if>
+                <pathManipulation action="absolutize" path="${comfyui_directory}" variable="comfyui_directory"/>
+            </actionList>
+        </actionDefinition>
+        <actionDefinition>
+            <name>validateComfyUIDirectory</name>
+            <actionList>
+                <throwError text="Choose the ComfyUI folder that contains custom_nodes.">
+                    <ruleList><fileTest path="${comfyui_directory}/custom_nodes" condition="is_directory" negate="1"/></ruleList>
+                </throwError>
+                <if>
+                    <conditionRuleList>
+                        <fileTest path="${installdir}/comfyui_directory.txt" condition="is_file"/>
+                    </conditionRuleList>
+                    <actionList>
+                        <readFile path="${installdir}/comfyui_directory.txt" name="comfyui_previous_directory" encoding="utf-8"/>
+                        <pathManipulation action="absolutize" path="${comfyui_previous_directory}" variable="comfyui_previous_directory"/>
+                        <setInstallerVariable name="comfyui_path_nocase" value="0"/>
+                        <setInstallerVariable name="comfyui_path_nocase" value="1">
+                            <ruleList><platformTest type="windows"/></ruleList>
+                        </setInstallerVariable>
+                        <throwError text="This installer already manages the submitter in ${comfyui_previous_directory}. Uninstall it before choosing a different ComfyUI folder.">
+                            <ruleList><compareText text="${comfyui_directory}" value="${comfyui_previous_directory}" logic="does_not_equal" nocase="${comfyui_path_nocase}"/></ruleList>
+                        </throwError>
+                    </actionList>
+                </if>
+                <!-- Only mutate the target already owned by this installation prefix. -->
+                <if>
+                    <conditionRuleList>
+                        <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui" condition="exists"/>
+                    </conditionRuleList>
+                    <actionList>
+                        <throwError text="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui already exists and wasn't installed by this installer. Remove it, then run the installer again." ruleEvaluationLogic="or">
+                            <ruleList>
+                                <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui/dependencies" condition="is_directory" negate="1"/>
+                                <fileTest path="${installdir}/comfyui_directory.txt" condition="is_file" negate="1"/>
+                                <fileTest path="${installdir}/installer_version.txt" condition="is_file" negate="1"/>
+                            </ruleList>
+                        </throwError>
+                    </actionList>
+                </if>
+                <throwError text="The submitter's installation directories must not be symbolic links or junctions." ruleEvaluationLogic="or">
+                    <ruleList>
+                        <fileTest path="${comfyui_directory}/custom_nodes" condition="is_symlink"/>
+                        <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui" condition="is_symlink"/>
+                        <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui/src" condition="is_symlink"/>
+                        <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui/dependencies" condition="is_symlink"/>
+                    </ruleList>
+                </throwError>
+            </actionList>
+        </actionDefinition>
+    </functionDefinitionList>
+
     <componentList>
         <include>
             <file>../install_builder/deadline-cloud-for-comfyui.xml</file>
@@ -72,6 +168,7 @@
     </postInstallationActionList>
 
     <preUninstallationActionList>
+        <deleteFile path="${installdir}/comfyui_directory.txt"/>
         <deleteFile path="${installdir}/installer_version.txt"/>
     </preUninstallationActionList>
     <width>550</width>

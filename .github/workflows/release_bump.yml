@@ -1,0 +1,153 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+name: "Release: Bump"
+
+on:
+  workflow_dispatch:
+    inputs:
+      initial_version:
+        description: First release version, such as 0.1.0; required only before the first tag
+        required: false
+        type: string
+      force_version_bump:
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+
+concurrency:
+  group: comfyui-release-bump
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  CheckForBump:
+    if: >-
+      github.repository == 'aws-deadline/deadline-cloud-for-comfyui' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      should_bump: ${{ steps.check.outputs.should_bump }}
+      bootstrap: ${{ steps.check.outputs.bootstrap }}
+      initial_version: ${{ steps.check.outputs.initial_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install release dependencies
+        run: python -m pip install -r requirements-release.txt
+      - name: Determine first or subsequent release
+        id: check
+        env:
+          INITIAL_VERSION: ${{ inputs.initial_version }}
+          FORCE_VERSION_BUMP: ${{ inputs.force_version_bump }}
+        run: |
+          if ! git describe --tags --abbrev=0 >/dev/null 2>&1; then
+            python - <<'PYTHON'
+          import os
+          import re
+          version = os.environ["INITIAL_VERSION"]
+          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+              raise SystemExit("Before the first tag, provide initial_version as X.Y.Z.")
+          if os.environ["FORCE_VERSION_BUMP"] != "auto":
+              raise SystemExit("Use initial_version alone for the first release.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"bootstrap=true\nshould_bump=true\ninitial_version={version}\n")
+          PYTHON
+            exit 0
+          fi
+          if [[ -n "$INITIAL_VERSION" ]]; then
+            echo "::error::initial_version is only for the first release."
+            exit 1
+          fi
+          echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          if [[ "$FORCE_VERSION_BUMP" != "auto" ]]; then
+            echo "should_bump=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          NEXT_TAG=$(semantic-release version --print-tag)
+          if [[ -z "$NEXT_TAG" ]]; then
+            echo "::error::semantic-release did not determine a next tag."
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$NEXT_TAG"; then
+            if ! git merge-base --is-ancestor "refs/tags/$NEXT_TAG^{commit}" HEAD; then
+              echo "::error::The proposed tag already exists on another branch."
+              exit 1
+            fi
+            echo "should_bump=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_bump=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  Bootstrap:
+    needs: CheckForBump
+    if: needs.CheckForBump.outputs.bootstrap == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          token: ${{ secrets.CI_TOKEN }}
+      # The shared bump workflow requires an existing tag. Bootstrap the first
+      # reviewed release commit with the same bot identity and DCO conventions.
+      - name: Create first release pull request
+        env:
+          RELEASE_VERSION: ${{ needs.CheckForBump.outputs.initial_version }}
+          RELEASE_BOT_EMAIL: ${{ secrets.EMAIL }}
+          RELEASE_BOT_NAME: ${{ secrets.USER }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          git config --local user.email "$RELEASE_BOT_EMAIL"
+          git config --local user.name "$RELEASE_BOT_NAME"
+          git checkout -b "bump/$RELEASE_VERSION"
+          python - <<'PYTHON'
+          import datetime
+          import os
+          from pathlib import Path
+          version = os.environ["RELEASE_VERSION"]
+          date = datetime.datetime.now(datetime.timezone.utc).date()
+          Path("CHANGELOG.md").write_text(
+              f"## {version} ({date})\n\n### Features\n\n"
+              "* Initial AWS Deadline Cloud submitter for ComfyUI.\n"
+              "* Windows x64 and macOS Apple Silicon submitter installers.\n",
+              encoding="utf-8",
+          )
+          PYTHON
+          git add CHANGELOG.md
+          test "$(git diff --cached --name-only)" = "CHANGELOG.md"
+          git commit --signoff -m "chore(release): $RELEASE_VERSION"
+          git push --force-with-lease -u origin "bump/$RELEASE_VERSION"
+          EXISTING_PR=$(gh pr list --head "bump/$RELEASE_VERSION" --state open --json number --jq '.[0].number // empty')
+          if [[ -z "$EXISTING_PR" ]]; then
+            gh pr create --base main --title "chore(release): $RELEASE_VERSION" --body-file CHANGELOG.md
+          fi
+
+  Bump:
+    needs: CheckForBump
+    if: >-
+      needs.CheckForBump.outputs.should_bump == 'true' &&
+      needs.CheckForBump.outputs.bootstrap == 'false'
+    uses: aws-deadline/.github/.github/workflows/reusable_bump.yml@mainline
+    permissions:
+      id-token: write
+      contents: write
+      pull-requests: write
+    secrets: inherit
+    with:
+      force_version_bump: ${{ inputs.force_version_bump != 'auto' && inputs.force_version_bump || '' }}

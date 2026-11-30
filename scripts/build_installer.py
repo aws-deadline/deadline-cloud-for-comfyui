@@ -63,6 +63,9 @@ def setup_install_builder(
 def build_panel(root: Path) -> None:
     """Compile the panel's TypeScript into the web folder that the installer packs."""
     frontend = root / "frontend"
+    node_version = run(["node", "--version"], cwd=frontend).strip()
+    if int(node_version.removeprefix("v").split(".", 1)[0]) < 22:
+        raise RuntimeError(f"The installer build needs Node.js 22 or later; found {node_version}.")
     # The panel only needs TypeScript, so no package's install scripts have to run.
     run("npm ci --ignore-scripts --no-audit --no-fund", cwd=frontend)
     run("npm run build", cwd=frontend)
