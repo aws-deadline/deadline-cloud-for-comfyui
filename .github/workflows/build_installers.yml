@@ -9,6 +9,7 @@ on:
         default: Windows
         type: choice
         options:
+        - Linux
         - MacOS
         - Windows
       ref_type:

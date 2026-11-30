@@ -50,6 +50,6 @@ jobs:
     with:
       ref_type: tags
       ref: ${{ needs.TagRelease.outputs.tag }}
-      oses: "['Windows', 'MacOS']"
+      oses: "['Linux', 'Windows', 'MacOS']"
       environment: release
       project_name: deadline-cloud-for-comfyui

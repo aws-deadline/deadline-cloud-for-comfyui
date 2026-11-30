@@ -56,6 +56,15 @@
                 </distributionDirectory>
             </distributionFileList>
         </folder>
+        <folder>
+            <description>ComfyUI loader</description>
+            <destination>${installdir}/registration</destination>
+            <name>comfyuiloader</name>
+            <platforms>all</platforms>
+            <distributionFileList>
+                <distributionFile origin="../installer/comfyui_loader.py"/>
+            </distributionFileList>
+        </folder>
     </folderList>
     <initializationActionList>
         <setInstallerVariable name="all_components" value="${all_components} deadline_cloud_for_comfyui" />
@@ -63,7 +72,8 @@
     <parameterList>
         <stringParameter name="deadline_cloud_for_comfyui_summary" ask="0" cliOptionShow="0">
             <value>Deadline Cloud for ComfyUI
-- Installs the submitter extension into the custom_nodes folder of the selected ComfyUI folder
+- Keeps the submitter and dependencies in the selected installation prefix
+- Registers a small loader in the custom_nodes folder of the selected ComfyUI folder
 - Installs the Deadline Cloud dependencies next to the extension. ComfyUI's Python runs them in a separate process.
             </value>
         </stringParameter>
@@ -95,7 +105,6 @@
         <!-- The same recovery and validation must run in unattended mode. -->
         <resolveComfyUIDirectory/>
         <validateComfyUIDirectory/>
-        <setInstallerVariable name="comfyui_submitter_installdir" value="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui"/>
         <!-- An upgrade replaces the submitter rather than unpacking over it. ComfyUI loads every
         .js file in the web folder, so one that a newer version renamed would load twice. -->
         <deleteFile>
@@ -120,11 +129,18 @@
         <deleteFile>
             <path>${installdir}/tmp/comfyui_deps</path>
         </deleteFile>
-        <!-- The extension folder is outside the installation directory. Uninstalling removes it,
-        including the dependencies and the files ComfyUI writes there. -->
+        <!-- The prefix owns the complete payload, including unpacked dependencies and files
+        Python or local configuration create after installation. Host cleanup stays file-scoped. -->
         <addFilesToUninstaller>
-          <files>${comfyui_submitter_installdir}/</files>
+            <files>${comfyui_submitter_installdir}/</files>
         </addFilesToUninstaller>
+        <createDirectory path="${comfyui_loader_directory}"/>
+        <copyFile origin="${installdir}/registration/comfyui_loader.py" destination="${comfyui_loader_directory}/__init__.py"/>
+        <!-- The UTF-8 pointer is data, never interpolated into Python source. -->
+        <writeFile path="${comfyui_loader_directory}/deadline_payload_path.txt" text="${comfyui_submitter_installdir}" encoding="utf-8" endOfLineConversion="none"/>
+        <readFile path="${comfyui_loader_directory}/__init__.py" name="comfyui_installed_loader" encoding="utf-8" endOfLineConversion="none"/>
+        <sha256 text="${comfyui_installed_loader}" variable="comfyui_installed_loader_sha256"/>
+        <writeFile path="${installdir}/comfyui_loader_sha256.txt" text="${comfyui_installed_loader_sha256}" encoding="utf-8" endOfLineConversion="none"/>
         <!-- The combined installer uses this file to recover the external ComfyUI target. -->
         <writeFile path="${installdir}/comfyui_directory.txt" text="${comfyui_directory}" encoding="utf-8" endOfLineConversion="none"/>
         <changePermissions permissions="0644" files="${installdir}/comfyui_directory.txt"/>

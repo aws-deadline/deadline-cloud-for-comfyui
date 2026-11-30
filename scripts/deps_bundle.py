@@ -17,7 +17,7 @@ from _project import Dependency, get_dependencies, get_git_root, get_project_dic
 
 # The Pythons ComfyUI runs on that the bundle carries compiled artifacts for.
 SUPPORTED_PYTHON_VERSIONS = ["3.13", "3.14"]
-SUPPORTED_PLATFORMS = ["Windows", "Darwin"]
+SUPPORTED_PLATFORMS = ["Linux", "Windows", "Darwin"]
 # Packages with compiled extension modules, fetched once per supported Python version so the
 # bundle carries a loadable artifact for each interpreter.
 #
@@ -168,7 +168,7 @@ def _third_party_licenses(base_env: Path) -> str:
     """Each bundled package's license, from the license files its wheel lists in License-File."""
     sections = [
         (
-            "The Windows and macOS installers include these packages in the extension's "
+            "The Linux, Windows and macOS installers include these packages in the extension's "
             "dependencies folder.\n"
         )
     ]

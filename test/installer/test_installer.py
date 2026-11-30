@@ -21,7 +21,9 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.skipif(
-    sys.platform not in ("darwin", "win32"), reason="The installers are for macOS and Windows"
+    sys.platform not in ("darwin", "win32", "linux")
+    or (sys.platform == "linux" and platform.machine().lower() != "x86_64"),
+    reason="The installers are for Linux x86_64, macOS Apple Silicon and Windows x64",
 )
 
 EXTENSION_NAME = "deadline-cloud-for-comfyui"
@@ -38,6 +40,10 @@ class Installation:
 
     @property
     def extension(self) -> Path:
+        return self.prefix / "custom_nodes" / EXTENSION_NAME
+
+    @property
+    def registration(self) -> Path:
         return self.comfyui / "custom_nodes" / EXTENSION_NAME
 
 
@@ -46,6 +52,8 @@ def installer_path() -> Path:
     path = "DeadlineCloudForComfyUISubmitter-{platform}-installer.{ext}"
     if platform.system() == "Darwin":
         path = path.format(platform="osx", ext="app")
+    elif platform.system() == "Linux":
+        path = path.format(platform="linux-x64", ext="run")
     else:
         path = path.format(platform="windows-x64", ext="exe")
 
@@ -105,6 +113,8 @@ def _run_installer(installer_path: Path, tmp_path: Path) -> Installation:
 def _validate_files(installation: Installation) -> None:
     if platform.system() == "Darwin":
         uninstaller = "uninstall.app"
+    elif platform.system() == "Linux":
+        uninstaller = "uninstall"
     else:
         uninstaller = "uninstall.exe"
 
@@ -115,6 +125,15 @@ def _validate_files(installation: Installation) -> None:
     assert (installation.prefix / "comfyui_directory.txt").read_text(encoding="utf-8") == str(
         installation.comfyui.resolve()
     )
+
+    assert (installation.prefix / "comfyui_loader_sha256.txt").is_file()
+    assert (installation.registration / "deadline_payload_path.txt").read_text(
+        encoding="utf-8"
+    ) == str(installation.extension)
+    assert {f.name for f in installation.registration.iterdir()} == {
+        "__init__.py",
+        "deadline_payload_path.txt",
+    }
 
     for name in (
         "__init__.py",
@@ -189,6 +208,8 @@ def per_test_user_installation(installer_path: Path, tmp_path: Path) -> Installa
 def uninstaller_path() -> Path:
     if platform.system() == "Darwin":
         return Path("uninstall.app", "Contents", "MacOS", "installbuilder.sh")
+    if platform.system() == "Linux":
+        return Path("uninstall")
     return Path("uninstall.exe")
 
 
@@ -390,6 +411,18 @@ class TestUserInstall:
     def test_uninstall(self, per_test_user_installation: Installation, uninstaller_path: Path):
         # GIVEN
         installation = per_test_user_installation
+        # These files are created after unpacking and are not in InstallBuilder's file list.
+        # The owned payload must still be removed in full, along with its generated host cache.
+        for runtime_file in (
+            installation.extension
+            / "src/deadline/comfyui_submitter/__pycache__/routes.cpython-313.pyc",
+            installation.extension
+            / "dependencies/deadline/client/__pycache__/runtime.cpython-313.pyc",
+            installation.extension / "deadline_cloud_submitter.json",
+            installation.registration / "__pycache__/__init__.cpython-313.pyc",
+        ):
+            runtime_file.parent.mkdir(parents=True, exist_ok=True)
+            runtime_file.write_bytes(b"runtime-created fixture")
 
         # WHEN
         result = subprocess.run(
@@ -404,11 +437,12 @@ class TestUserInstall:
         # If necessary, wait for up to 1 minute 40 seconds before timing out.
         if platform.system() == "Windows":
             for _ in range(10):
-                if not installation.prefix.exists() and not installation.extension.exists():
+                if not installation.prefix.exists() and not installation.registration.exists():
                     break
                 time.sleep(10)
         assert not installation.prefix.exists()
         assert not installation.extension.exists()
+        assert not installation.registration.exists()
         # The rest of ComfyUI, including other extensions, is left alone.
         assert (installation.comfyui / "main.py").is_file()
         assert (installation.comfyui / "custom_nodes" / "other-node" / "__init__.py").is_file()
@@ -511,7 +545,7 @@ def test_invalid_comfyui_folders_are_rejected(installer_path: Path, tmp_path: Pa
     if problem == "no custom_nodes":
         shutil.rmtree(comfyui / "custom_nodes")
     else:
-        # Uninstalling removes the extension folder, so the installer mustn't take over a clone.
+        # The installer must not replace a clone with its owned loader.
         extension.mkdir()
         (extension / "__init__.py").write_text("# a clone\n")
         if problem == "a clone with dependencies":
@@ -668,3 +702,18 @@ class TestVerifySigning:
         assert spctl_result.returncode == 0
         # success message is sent to stderr
         assert "accepted" in spctl_result.stderr, "File was not accepted by MacOS"
+
+    @pytest.mark.skipif(platform.system() != "Linux", reason="Only run on Linux")
+    def test_linux_signing(self, installer_path: Path):
+        """The release build supplies a detached signature and trusted signing public key."""
+        gpg = shutil.which("gpg")
+        assert gpg, "gpg not found in PATH"
+        result = subprocess.run(
+            [gpg, "--verify", f"{installer_path}.sig", str(installer_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert "Can't check signature: No public key" not in result.stderr
+        assert result.returncode == 0, result.stderr
+        assert 'Good signature from "AWS Deadline Cloud <aws-deadline@amazon.com>"' in result.stderr

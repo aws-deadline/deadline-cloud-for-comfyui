@@ -171,7 +171,7 @@ def _not_allowed_if_env_var_set(
 )
 @click.option(
     "--platform",
-    type=click.Choice(["Windows", "MacOS"], case_sensitive=False),
+    type=click.Choice(["Linux", "Windows", "MacOS"], case_sensitive=False),
     callback=_combine_callbacks(
         _require_if_false_or_unspecified("local_dev"), _current_platform_as_default
     ),

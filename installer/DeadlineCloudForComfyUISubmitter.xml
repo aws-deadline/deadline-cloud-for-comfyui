@@ -50,6 +50,13 @@
                                 </setInstallerVariable>
                                 <if>
                                     <conditionRuleList>
+                                        <!-- Check the platform first; Linux has no Desktop metadata path. -->
+                                        <ruleGroup ruleEvaluationLogic="or">
+                                            <ruleList>
+                                                <platformTest type="windows"/>
+                                                <platformTest type="osx"/>
+                                            </ruleList>
+                                        </ruleGroup>
                                         <fileTest path="${comfyui_directory}/custom_nodes" condition="is_directory" negate="1"/>
                                         <fileExists path="${comfyui_desktop_builds}"/>
                                     </conditionRuleList>
@@ -67,6 +74,59 @@
                     </actionList>
                 </if>
                 <pathManipulation action="absolutize" path="${comfyui_directory}" variable="comfyui_directory"/>
+            </actionList>
+        </actionDefinition>
+        <actionDefinition>
+            <name>validateComfyUILoader</name>
+            <actionList>
+                <globalVariables names="comfyui_loader_directory comfyui_submitter_installdir"/>
+                <setInstallerVariable name="comfyui_loader_directory" value="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui"/>
+                <setInstallerVariable name="comfyui_submitter_installdir" value="${installdir}/custom_nodes/deadline-cloud-for-comfyui"/>
+                <throwError text="The submitter's installation directories must not be symbolic links or junctions." ruleEvaluationLogic="or">
+                    <ruleList>
+                        <fileTest path="${installdir}" condition="is_symlink"/>
+                        <fileTest path="${installdir}/custom_nodes" condition="is_symlink"/>
+                        <fileTest path="${comfyui_submitter_installdir}" condition="is_symlink"/>
+                        <fileTest path="${comfyui_submitter_installdir}/src" condition="is_symlink"/>
+                        <fileTest path="${comfyui_submitter_installdir}/dependencies" condition="is_symlink"/>
+                        <fileTest path="${comfyui_directory}/custom_nodes" condition="is_symlink"/>
+                        <fileTest path="${comfyui_loader_directory}" condition="is_symlink"/>
+                        <fileTest path="${comfyui_loader_directory}/__init__.py" condition="is_symlink"/>
+                        <fileTest path="${comfyui_loader_directory}/__pycache__" condition="is_symlink"/>
+                        <fileTest path="${comfyui_loader_directory}/deadline_payload_path.txt" condition="is_symlink"/>
+                        <fileTest path="${installdir}/comfyui_loader_sha256.txt" condition="is_symlink"/>
+                        <fileTest path="${installdir}/comfyui_directory.txt" condition="is_symlink"/>
+                    </ruleList>
+                </throwError>
+                <throwError text="The selected prefix already contains an unmanaged submitter payload. Choose an empty installation prefix." ruleEvaluationLogic="and">
+                    <ruleList>
+                        <fileTest path="${comfyui_submitter_installdir}" condition="exists"/>
+                        <fileTest path="${installdir}/comfyui_loader_sha256.txt" condition="is_file" negate="1"/>
+                    </ruleList>
+                </throwError>
+                <if>
+                    <conditionRuleList><fileTest path="${comfyui_loader_directory}" condition="exists"/></conditionRuleList>
+                    <actionList>
+                        <throwError text="An existing ComfyUI submitter is not owned by this installer. Uninstall that copy first, then run this installer again." ruleEvaluationLogic="or">
+                            <ruleList>
+                                <fileTest path="${comfyui_loader_directory}/__init__.py" condition="is_file" negate="1"/>
+                                <fileTest path="${comfyui_loader_directory}/deadline_payload_path.txt" condition="is_file" negate="1"/>
+                                <fileTest path="${installdir}/comfyui_loader_sha256.txt" condition="is_file" negate="1"/>
+                                <fileTest path="${installdir}/comfyui_directory.txt" condition="is_file" negate="1"/>
+                            </ruleList>
+                        </throwError>
+                        <readFile path="${comfyui_loader_directory}/deadline_payload_path.txt" name="comfyui_existing_payload" encoding="utf-8" endOfLineConversion="none"/>
+                        <throwError text="This ComfyUI loader belongs to another installation. Uninstall it before continuing.">
+                            <ruleList><compareText text="${comfyui_existing_payload}" value="${comfyui_submitter_installdir}" logic="does_not_equal"/></ruleList>
+                        </throwError>
+                        <readFile path="${comfyui_loader_directory}/__init__.py" name="comfyui_existing_loader" encoding="utf-8" endOfLineConversion="none"/>
+                        <sha256 text="${comfyui_existing_loader}" variable="comfyui_existing_loader_sha256"/>
+                        <readFile path="${installdir}/comfyui_loader_sha256.txt" name="comfyui_expected_loader_sha256" encoding="utf-8" endOfLineConversion="none"/>
+                        <throwError text="The ComfyUI loader has been edited. Restore it before upgrading or uninstalling; your files have been left in place.">
+                            <ruleList><compareText text="${comfyui_existing_loader_sha256}" value="${comfyui_expected_loader_sha256}" logic="does_not_equal"/></ruleList>
+                        </throwError>
+                    </actionList>
+                </if>
             </actionList>
         </actionDefinition>
         <actionDefinition>
@@ -91,29 +151,7 @@
                         </throwError>
                     </actionList>
                 </if>
-                <!-- Only mutate the target already owned by this installation prefix. -->
-                <if>
-                    <conditionRuleList>
-                        <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui" condition="exists"/>
-                    </conditionRuleList>
-                    <actionList>
-                        <throwError text="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui already exists and wasn't installed by this installer. Remove it, then run the installer again." ruleEvaluationLogic="or">
-                            <ruleList>
-                                <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui/dependencies" condition="is_directory" negate="1"/>
-                                <fileTest path="${installdir}/comfyui_directory.txt" condition="is_file" negate="1"/>
-                                <fileTest path="${installdir}/installer_version.txt" condition="is_file" negate="1"/>
-                            </ruleList>
-                        </throwError>
-                    </actionList>
-                </if>
-                <throwError text="The submitter's installation directories must not be symbolic links or junctions." ruleEvaluationLogic="or">
-                    <ruleList>
-                        <fileTest path="${comfyui_directory}/custom_nodes" condition="is_symlink"/>
-                        <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui" condition="is_symlink"/>
-                        <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui/src" condition="is_symlink"/>
-                        <fileTest path="${comfyui_directory}/custom_nodes/deadline-cloud-for-comfyui/dependencies" condition="is_symlink"/>
-                    </ruleList>
-                </throwError>
+                <validateComfyUILoader/>
             </actionList>
         </actionDefinition>
     </functionDefinitionList>
@@ -127,7 +165,7 @@
     <!-- Installer-wide parameters. These are displayed before component parameters -->
     <parameterList>
         <!-- The Deadline Cloud submitter installer runs each integration's installer with
-        installscope, so accept it. The extension goes into the selected ComfyUI folder either way. -->
+        installscope, so accept it. The payload stays in the prefix; a loader goes into the selected ComfyUI folder. -->
         <choiceParameter>
             <name>installscope</name>
             <ask>0</ask>
@@ -168,7 +206,21 @@
     </postInstallationActionList>
 
     <preUninstallationActionList>
+        <!-- Fail before removing the owned payload if the external registration was edited. -->
+        <readFile path="${installdir}/comfyui_directory.txt" name="comfyui_directory" encoding="utf-8"/>
+        <validateComfyUILoader/>
+        <deleteFile path="${comfyui_loader_directory}/__init__.py"/>
+        <deleteFile path="${comfyui_loader_directory}/deadline_payload_path.txt"/>
+        <!-- Remove only bytecode generated for our loader; leave any unrelated files alone. -->
+        <deleteFile path="${comfyui_loader_directory}/__pycache__/__init__.cpython-*.pyc"/>
+        <deleteFile path="${comfyui_loader_directory}/__pycache__">
+            <ruleList><fileTest path="${comfyui_loader_directory}/__pycache__" condition="is_empty"/></ruleList>
+        </deleteFile>
+        <deleteFile path="${comfyui_loader_directory}">
+            <ruleList><fileTest path="${comfyui_loader_directory}" condition="is_empty"/></ruleList>
+        </deleteFile>
         <deleteFile path="${installdir}/comfyui_directory.txt"/>
+        <deleteFile path="${installdir}/comfyui_loader_sha256.txt"/>
         <deleteFile path="${installdir}/installer_version.txt"/>
     </preUninstallationActionList>
     <width>550</width>

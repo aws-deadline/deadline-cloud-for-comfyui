@@ -125,7 +125,7 @@ jobs:
           Path("CHANGELOG.md").write_text(
               f"## {version} ({date})\n\n### Features\n\n"
               "* Initial AWS Deadline Cloud submitter for ComfyUI.\n"
-              "* Windows x64 and macOS Apple Silicon submitter installers.\n",
+              "* Linux x86_64, Windows x64 and macOS Apple Silicon submitter installers.\n",
               encoding="utf-8",
           )
           PYTHON

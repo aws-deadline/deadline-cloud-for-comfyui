@@ -48,7 +48,7 @@ jobs:
     with:
       ref_type: tags
       ref: ${{ needs.ValidateRelease.outputs.tag }}
-      oses: "['Windows', 'MacOS']"
+      oses: "['Linux', 'Windows', 'MacOS']"
       environment: release
       project_name: deadline-cloud-for-comfyui
 
@@ -61,7 +61,7 @@ jobs:
     secrets: inherit
     with:
       tag: ${{ needs.ValidateRelease.outputs.tag }}
-      oses: "['Windows', 'MacOS']"
+      oses: "['Linux', 'Windows', 'MacOS']"
       project_name: deadline-cloud-for-comfyui
 
   Release:
