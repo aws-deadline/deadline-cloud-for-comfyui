@@ -67,8 +67,13 @@ contains RGB values, not neural-network weights. Only our mock loader
 understands it. The sampler creates a deterministic 64×64 image on the CPU,
 and ComfyUI's built-in `SaveImage` writes the PNG.
 
-Before each case, the shared `reference_image` fixture loads that workflow, checks
-successful local execution and every saved pixel, and retains a reference PNG.
+Before each case, the shared `golden_image` fixture loads that workflow, checks
+successful local execution, and compares the saved local PNG directly with
+[`golden/mock_image.png`](golden/mock_image.png). This checked-in golden was authored
+from the fixed 64×64 RGB(17, 34, 51) pixel specification, independently of ComfyUI,
+the mock nodes, and OpenJD. Its [provenance and generation recipe](golden/README.md)
+are checked in beside it. The test validates the golden's format, dimensions,
+RGB mode, and every expected pixel before comparing any candidate.
 Each case then submits through its own UI path and checks that its captured bundle includes
 the mock checkpoint, custom-node source, and correct model and node paths.
 
@@ -83,8 +88,8 @@ excludes the UI's models, custom nodes, state, and `extra_model_paths.yaml`.
 The real template starts its own ComfyUI server through comfy-cli, executes the
 captured workflow with `comfy run`, and stops the server. The test requires a
 successful OpenJD session and one completed task, then compares the worker PNG's
-format, dimensions, mode, and every decoded pixel with the local reference image.
-The worker must produce its own image; the earlier reference cannot satisfy this
+format, dimensions, mode, and every decoded pixel directly with the same checked-in golden.
+The worker must produce its own image; the earlier local render cannot satisfy this
 check. The full panel case also checks edited job settings and their persistence when
 the saved workflow is opened in a fresh browser context. There is no separate
 bundle-only case or duplicate standalone mock-workflow test.
@@ -96,7 +101,7 @@ the user's existing server registry and installation stay separate. Automatic
 ComfyUI-Manager activation is disabled in this temporary CLI configuration.
 
 Runner inputs, the exact command/runtime paths, `openjd-result.json`, `openjd.log`,
-stderr, the preserved session directory, and worker output remain under pytest's
+stderr, the preserved session directory, `local.png`, and worker output remain under pytest's
 temporary test directory. To retain them at a chosen location, pass a **new**
 directory: `hatch run integ:test test/integ --basetemp=/tmp/my-new-comfyui-run`.
 Pytest replaces an existing `--basetemp` directory.
@@ -105,8 +110,9 @@ This covers real local bundle execution as well as submission packaging. It does
 not test AWS submission, uploads, scheduling, service-managed queue environments,
 production model loading, neural inference, or image quality.
 
-All model and image fixtures are generated in temporary directories. No
-pretrained weights, third-party assets, or model downloads are needed.
+The mock model and candidate images are generated in temporary directories.
+The one checked-in image is our authored synthetic golden fixture. No pretrained
+weights, third-party assets, or model downloads are needed.
 
 ## Troubleshooting
 

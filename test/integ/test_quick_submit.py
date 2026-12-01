@@ -5,7 +5,7 @@ job bundle the server submitted: the repository's job template as it is, with pa
 that make a valid job for the comfy conda package's workers.
 
 The shared synthetic image workflow must execute from this path's actual captured bundle
-through OpenJD and produce the same pixels as its independently verified local reference.
+through OpenJD and match the checked-in synthetic golden image.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from playwright.sync_api import Page, expect
 JOB_NAME = "Quick submit test"
 
 
-def test_quick_submit(page: Page, comfy: ComfyUI, reference_image: Path, tmp_path: Path) -> None:
+def test_quick_submit(page: Page, comfy: ComfyUI, golden_image: Path, tmp_path: Path) -> None:
     popover = open_popover(page)
     popover.get_by_label("Job name").fill(JOB_NAME)
     popover.get_by_role("button", name="Submit", exact=True).click()
@@ -34,4 +34,4 @@ def test_quick_submit(page: Page, comfy: ComfyUI, reference_image: Path, tmp_pat
     assert submission.request["farmId"] == FARM_ID
     assert submission.request["queueId"] == QUEUE_ID
     check_bundle(submission, comfy.base_directory)
-    check_rendered_job(submission, comfy, reference_image, tmp_path / "worker")
+    check_rendered_job(submission, comfy, golden_image, tmp_path / "worker")

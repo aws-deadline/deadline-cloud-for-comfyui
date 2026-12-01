@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from image_checks import check_png_against_golden
 from playwright.sync_api import Locator, Page, expect
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -74,6 +75,7 @@ CONFIG_ENV_VAR = "COMFYUI_DEADLINE_CONFIG"
 # instead of the fake CLI's Python when it's there, so the tests refuse to run with it.
 INSTALLED_DEPENDENCIES = REPO_ROOT / "dependencies"
 WORKFLOWS = Path(__file__).resolve().parent / "workflows"
+GOLDEN_IMAGE = Path(__file__).resolve().parent / "golden" / "mock_image.png"
 TEST_NODE_PACK = Path(__file__).resolve().parent / "custom_nodes" / "deadline_test_nodes"
 MOCK_MODEL_NAME = "deadline_mock.safetensors"
 MOCK_MODEL_BYTES = b"[17, 34, 51]\n"
@@ -441,8 +443,8 @@ def execute_workflow(page: Page) -> dict[str, Any]:
 
 
 @pytest.fixture
-def reference_image(page: Page, comfy: ComfyUI, tmp_path: Path, comfy_page: None) -> Path:
-    """Load the canonical graph for each UI path and verify its local reference pixels."""
+def golden_image(page: Page, comfy: ComfyUI, tmp_path: Path, comfy_page: None) -> Path:
+    """Load the canonical graph and compare its local output with the committed golden."""
     load_workflow(page, WORKFLOWS / "mock_image_workflow_ui.json")
     page.wait_for_function(
         """() => window.app.graph.getNodeById(1)?.type === "DeadlineTestModelLoader"
@@ -474,6 +476,7 @@ def reference_image(page: Page, comfy: ComfyUI, tmp_path: Path, comfy_page: None
         image,
     )
     assert decoded == {"width": 64, "height": 64, "colors": ["17,34,51,255"]}
-    reference = tmp_path / "reference.png"
-    shutil.copy2(saved, reference)
-    return reference
+    local = tmp_path / "local.png"
+    shutil.copy2(saved, local)
+    check_png_against_golden(local, GOLDEN_IMAGE)
+    return GOLDEN_IMAGE

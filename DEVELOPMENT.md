@@ -132,7 +132,7 @@ echo '{}' | /path/to/deadline-cli-python -I src/deadline/comfyui_submitter/bridg
 The integration tests in `test/integ` submit the same `workflows/mock_image_workflow_ui.json` from
 the panel and the quick submit popover in a real ComfyUI with
 [Playwright](https://playwright.dev/python/). Each checks and locally executes the actual job
-bundle that its Submit action makes, then compares the rendered pixels with a reference. The
+bundle that its Submit action makes, then compares the rendered pixels with a checked-in golden. The
 Deadline Cloud CLI and bridge are faked for the ComfyUI server, so no credentials are needed and
 nothing reaches AWS. The fake bridge logs the panel in to a fake farm and queue, runs the real
 bridge's `queue` command on a fake Conda queue environment, and copies each submitted bundle
@@ -148,12 +148,15 @@ before the server deletes it.
   `extra.deadlineCloud` must hold these values, with no paths but Output Directory and no farm
   or queue IDs, and opening the workflow in a new browser must show them again.
 
-Both cases use the shared `reference_image` fixture to load and run the canonical image graph
-on the CPU and verify every reference pixel. Each then submits through its own UI path and
+Both cases use the shared `golden_image` fixture to load and run the canonical image graph
+on the CPU and compare its local output with the same [checked-in golden PNG](test/integ/golden/mock_image.png).
+The golden was authored directly from the expected 64×64 RGB(17, 34, 51) pixel specification,
+independently of ComfyUI output; its [provenance and generation recipe](test/integ/golden/README.md)
+are checked in beside it. Each case then submits through its own UI path and
 checks the staged mock checkpoint and custom-node source. `check_rendered_job` executes that
 case's captured bundle with `openjd run`: the unchanged template starts a separate ComfyUI
 server and runs its real `RunWorkflow` task through comfy-cli. Each worker uses fresh input/output
-directories and must match the reference PNG's format, dimensions, RGB mode, and every pixel.
+directories and must match the golden PNG's format, dimensions, RGB mode, and every pixel.
 CPU selection and path mappings are separate runner inputs. No pretrained weights or remote
 Deadline Cloud jobs are used.
 

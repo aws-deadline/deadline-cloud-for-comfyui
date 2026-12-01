@@ -5,7 +5,7 @@ Directory, Workflow Timeout and host requirement changed, and checks the job bun
 the server submitted. Then checks the settings the panel saved in the workflow, and that opening the
 workflow again in a new browser shows them.
 The same synthetic image workflow as quick submit must also execute from this panel's
-captured bundle through OpenJD and match its independently checked local reference.
+captured bundle through OpenJD and match the checked-in synthetic golden image.
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ def test_panel_submit(
     new_context: Callable[..., BrowserContext],
     comfy: ComfyUI,
     tmp_path: Path,
-    reference_image: Path,
+    golden_image: Path,
 ) -> None:
     output_dir = str(tmp_path / "renders")
     panel = open_panel(page)
@@ -151,4 +151,4 @@ def test_panel_submit(
     for label, value in SETTINGS.values():
         expect(panel.get_by_label(label, exact=True)).to_have_value(str(value))
     expect(panel.get_by_label("GPU memory (GiB) minimum")).to_have_value(str(GPU_MEMORY))
-    check_rendered_job(submission, comfy, reference_image, tmp_path / "worker")
+    check_rendered_job(submission, comfy, golden_image, tmp_path / "worker")
