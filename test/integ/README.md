@@ -18,6 +18,11 @@ Actions run to inspect the JUnit report, pytest and ComfyUI logs, each OpenJD re
 log, the checked-in golden, and the local/worker PNGs. The artifact deliberately excludes the
 external ComfyUI checkout, Python environments, and attached source trees.
 
+Browser UI screenshots are captured on both successful and failed tests and appear separately
+under `browser/`, grouped by test. A successful run includes quick submit and both panel
+contexts (the original panel and the reopened workflow). These full-page UI screenshots are
+distinct from the 64×64 golden/local/worker render images.
+
 ## Setup and run
 
 Use Linux or macOS, Python 3.13 or later, [Hatch](https://hatch.pypa.io/), and

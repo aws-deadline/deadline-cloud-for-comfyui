@@ -44,7 +44,8 @@ jobs:
             "COMFYUI_PATH=$RUNNER_TEMP/ComfyUI" \
             "COMFYUI_PYTHON=$RUNNER_TEMP/ComfyUI/.venv/bin/python" \
             "INTEGRATION_RESULTS=$RUNNER_TEMP/integration-results" \
-            "INTEGRATION_STATE=$RUNNER_TEMP/integration-state" >> "$GITHUB_ENV"
+            "INTEGRATION_STATE=$RUNNER_TEMP/integration-state" \
+            "INTEGRATION_BROWSER=$RUNNER_TEMP/integration-browser" >> "$GITHUB_ENV"
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -84,6 +85,8 @@ jobs:
           mkdir -p "$INTEGRATION_RESULTS"
           hatch run integ:test test/integ \
             --browser=chromium \
+            --screenshot=on --full-page-screenshot \
+            --output="$INTEGRATION_BROWSER" \
             --basetemp="$INTEGRATION_STATE" \
             --junitxml="$INTEGRATION_RESULTS/junit.xml" \
             2>&1 | tee "$INTEGRATION_RESULTS/pytest.log"
@@ -92,7 +95,8 @@ jobs:
         if: always()
         run: |
           python .github/scripts/integration_results.py \
-            --state "$INTEGRATION_STATE" --results "$INTEGRATION_RESULTS"
+            --state "$INTEGRATION_STATE" --results "$INTEGRATION_RESULTS" \
+            --browser-artifacts "$INTEGRATION_BROWSER"
 
       - name: Upload integration logs and images
         if: always()

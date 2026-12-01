@@ -13,12 +13,20 @@ from pathlib import Path
 EXPECTED_TESTS = {"test_panel_submit", "test_quick_submit"}
 
 
-def collect(state: Path, results: Path) -> None:
+def collect(state: Path, results: Path, browser_artifacts: Path) -> None:
     """Copy explicit diagnostics, never a ComfyUI checkout, environment, or attached source."""
     results.mkdir(parents=True, exist_ok=True)
     golden = Path("test/integ/golden/mock_image.png")
     if golden.is_file():
         shutil.copy2(golden, results / "golden.png")
+    # Playwright writes success/failure UI screenshots outside pytest's temporary state.
+    # Retain only PNGs, not any videos, traces, or other files added to that directory.
+    for screenshot in browser_artifacts.rglob("*.png"):
+        if not screenshot.is_file() or screenshot.is_symlink():
+            continue
+        target = results / "browser" / screenshot.relative_to(browser_artifacts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(screenshot, target)
     if not state.is_dir():
         return
     for server in state.glob("comfyui*"):
@@ -72,9 +80,18 @@ def verify(results: Path) -> None:
         assert result["step_name"] == "RunWorkflow", name
         assert (results / name / "local.png").is_file(), name
         assert (results / name / "worker-1.png").is_file(), name
+        screenshots = [
+            screenshot
+            for screenshot in (results / "browser").rglob("test-finished-*.png")
+            if f"{name.replace('_', '-')}-chromium" in screenshot.parent.name
+        ]
+        # Panel submission also reopens the saved workflow in a second context.
+        minimum = 2 if name == "test_panel_submit" else 1
+        assert len(screenshots) >= minimum, f"Missing browser UI screenshots for {name}."
     summary = (
         "Both UI submission paths passed, with zero skips. Each captured bundle completed "
-        "one real OpenJD task and its local/worker images matched the checked-in golden.\n"
+        "one real OpenJD task and its local/worker images matched the checked-in golden. "
+        "Browser UI screenshots include both panel contexts and quick submit.\n"
     )
     (results / "summary.txt").write_text(summary, encoding="utf-8")
     print(summary)
@@ -87,8 +104,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--results", required=True, type=Path)
+    parser.add_argument("--browser-artifacts", required=True, type=Path)
     args = parser.parse_args()
-    collect(args.state, args.results)
+    collect(args.state, args.results, args.browser_artifacts)
     verify(args.results)
 
 
