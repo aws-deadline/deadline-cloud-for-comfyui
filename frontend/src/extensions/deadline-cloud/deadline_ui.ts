@@ -3285,7 +3285,8 @@ function createView(container: HTMLElement, sections: SectionName[]): View {
   const slots: Partial<Record<SectionName, HTMLElement>> = {};
   // The drawers open in this view, by title. A drawer that isn't rendered for a while, such as
   // Timeouts while the workflow is read again, keeps its state for when it's back.
-  const openDrawers = new Set<string>();
+  // Job Properties starts open, then follows the artist's choice across renders.
+  const openDrawers = new Set<string>(["Job Properties"]);
   for (const name of sections) {
     const slot = h("div", { className: `dl-slot dl-slot-${name}` });
     slots[name] = slot;

@@ -444,7 +444,7 @@ def test_the_toolbar_button_opens_the_panel_unless_logged_in(run_scenario):
     assert result["notLoggedIn"] == {"popover": None, "panelOpened": 1}
     assert result["whileChecking"] == {"popover": CHECKING, "panelOpened": 1}
     assert result["afterChecking"] == {"popover": None, "panelOpened": 2}
-    assert result["panelDrawers"] == ["Job submission settings"]
+    assert result["panelDrawers"] == ["Job Properties", "Job submission settings"]
     assert result["loggedInAgain"] == {"popover": BUTTONS, "panelOpened": 2}
     assert result["afterFailedCheck"] == {"popover": None, "panelOpened": 3}
 
@@ -454,7 +454,7 @@ CUSTOM_REQUIREMENTS_TIP = (
 )
 
 
-def test_the_panel_has_three_closed_drawers_with_the_shared_dialogs_labels(run_scenario):
+def test_the_panel_opens_job_properties_and_keeps_manual_drawer_changes(run_scenario):
     """The names and labels of the Deadline Cloud submitter dialog that other DCCs share."""
     result = run_scenario("drawers")
     inner = [["Attachments", []], ["Timeouts", []], ["Host requirements", []]]
@@ -463,7 +463,9 @@ def test_the_panel_has_three_closed_drawers_with_the_shared_dialogs_labels(run_s
         ["Job submission settings", []],
         ["Advanced settings", inner],
     ]
-    assert result["open"] == []
+    assert result["open"] == ["Job Properties"]
+    assert result["afterCollapse"] == []
+    assert result["afterReopen"] == ["Job Properties"]
     # A chevron and the title, with no icon or summary.
     assert result["summaries"] == [["chevron", "title"]] * 6
     assert result["labels"] == {
@@ -531,7 +533,12 @@ TIMEOUTS = ["Advanced settings", "Timeouts"]
 def shown(opened: list[str], **fields: str | bool | None) -> dict:
     """What the panel shows: the drawers open, the account line, and why Submit is off."""
     blocker = fields.get("blocker")
-    return {"open": opened, "blocker": None, "canSubmit": blocker is None, **fields}
+    return {
+        "open": list(dict.fromkeys(["Job Properties", *opened])),
+        "blocker": None,
+        "canSubmit": blocker is None,
+        **fields,
+    }
 
 
 def test_drawers_open_themselves_for_the_account_and_for_values_submit_needs(run_scenario):

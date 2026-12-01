@@ -1276,7 +1276,7 @@ if (scenario === "drawers") {
   });
   api.handlers["/deadline/cloud/queue"] = async () => ENVIRONMENT_QUEUE;
   await ui.loadAccount(true);
-  const { container } = renderedPanel();
+  const { container, view } = renderedPanel();
   result.tree = drawerTree(container);
   result.open = openDrawers(container);
   result.summaries = container.querySelectorAll("details").map((details) =>
@@ -1303,6 +1303,12 @@ if (scenario === "drawers") {
   result.queueReset = withClass(container, "dl-link")
     .filter((node) => node.getAttribute("data-role") === "queue-reset")
     .map(text);
+  drawer(container, "Job Properties").open = false;
+  view.render();
+  result.afterCollapse = openDrawers(container);
+  drawer(container, "Job Properties").open = true;
+  view.render();
+  result.afterReopen = openDrawers(container);
   // A custom template's other visible parameters have a drawer of their own, by group label.
   state.plan.parameters = [
     ...templateParameters(),
@@ -1386,15 +1392,15 @@ if (scenario === "saved-output-dir") {
     parameters: SAVED_PARAMETERS,
     values: { OutputDir: "/comfy/output" },
   });
+  const { container, view } = renderedPanel();
   const opened = async (filename, saved) => {
+    // A saved output elsewhere still opens Properties after the artist collapses it.
+    drawer(container, "Job Properties").open = false;
+    view.render(["properties"]);
     app.graph.extra = saved === undefined ? {} : { deadlineCloud: { version: 1, parameters: saved } };
     await openWorkflow(filename);
-    const element = new NodeStub("div");
-    const close = ui.renderPanel(element);
-    await settle();
-    const open = openDrawers(element);
-    close();
-    return open;
+    view.render();
+    return openDrawers(container);
   };
   result.other = await opened("other.json", { OutputDir: "/renders/fox" });
   result.same = await opened("same.json", { OutputDir: "/comfy/output" });
@@ -1407,6 +1413,7 @@ if (scenario === "drawers-across-workflows") {
   api.handlers["/deadline/plan"] = async (body) => ({ ...planFor(body), parameters: templateParameters() });
   await openWorkflow("fox.json");
   const { container } = renderedPanel();
+  drawer(container, "Job Properties").open = false;
   drawer(container, "Advanced settings").open = true;
   drawer(container, "Timeouts").open = true;
   app.extensionManager.workflow.activeWorkflow = { filename: "hare.json", path: "workflows/hare.json" };
