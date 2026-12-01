@@ -1,0 +1,103 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+name: Integration Tests
+
+on:
+  push:
+    branches: ["feature/ci-tests"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  WorkflowSecurity:
+    name: Workflow security
+    uses: aws-deadline/.github/.github/workflows/reusable_security_scan.yml@mainline
+    permissions:
+      contents: read
+
+  Integration:
+    name: ComfyUI and local OpenJD (CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    env:
+      # ComfyUI v0.47.0, provisioned externally rather than bundled with this project.
+      COMFYUI_COMMIT: 4ff9e8438fef74e5953a852e9ce22b738f0c837a
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure isolated test directories
+        run: |
+          printf '%s\n' \
+            "COMFYUI_PATH=$RUNNER_TEMP/ComfyUI" \
+            "COMFYUI_PYTHON=$RUNNER_TEMP/ComfyUI/.venv/bin/python" \
+            "INTEGRATION_RESULTS=$RUNNER_TEMP/integration-results" \
+            "INTEGRATION_STATE=$RUNNER_TEMP/integration-state" >> "$GITHUB_ENV"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Install Hatch and build the panel
+        run: |
+          python -m pip install -r requirements-development.txt
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
+      - name: Provision external ComfyUI with CPU dependencies
+        run: |
+          git init "$COMFYUI_PATH"
+          git -C "$COMFYUI_PATH" remote add origin https://github.com/Comfy-Org/ComfyUI.git
+          git -C "$COMFYUI_PATH" fetch --depth 1 origin "$COMFYUI_COMMIT"
+          git -C "$COMFYUI_PATH" checkout --detach FETCH_HEAD
+          python -m venv "$COMFYUI_PATH/.venv"
+          "$COMFYUI_PYTHON" -m pip install --upgrade pip
+          "$COMFYUI_PYTHON" -m pip install \
+            torch==2.12.1 torchvision==0.27.1 --index-url https://download.pytorch.org/whl/cpu
+          "$COMFYUI_PYTHON" -m pip install -r "$COMFYUI_PATH/requirements.txt"
+          "$COMFYUI_PYTHON" -c \
+            'import torch; assert torch.version.cuda is None, torch.__version__; print(torch.__version__)'
+
+      - name: Install Chromium and Linux browser dependencies
+        run: hatch run integ:python -m playwright install --with-deps chromium
+
+      - name: Run both UI submission paths and their OpenJD jobs
+        run: |
+          mkdir -p "$INTEGRATION_RESULTS"
+          hatch run integ:test test/integ \
+            --basetemp="$INTEGRATION_STATE" \
+            --junitxml="$INTEGRATION_RESULTS/junit.xml" \
+            2>&1 | tee "$INTEGRATION_RESULTS/pytest.log"
+
+      - name: Collect evidence and require two passing cases with no skips
+        if: always()
+        run: |
+          python .github/scripts/integration_results.py \
+            --state "$INTEGRATION_STATE" --results "$INTEGRATION_RESULTS"
+
+      - name: Upload integration logs and images
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: comfyui-integration-cpu-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/integration-results
+          if-no-files-found: error
+          retention-days: 14

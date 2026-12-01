@@ -4,6 +4,20 @@ These tests launch an external ComfyUI checkout on the CPU, bind it to
 `127.0.0.1`, and drive the submitter with Playwright. Deadline Cloud calls use a
 fake bridge; no AWS credentials or remote workers are used.
 
+## GitHub Actions
+
+The `Integration Tests` workflow runs on pushes to `feature/ci-tests` and declares a manual
+`workflow_dispatch` trigger. It provisions pinned ComfyUI v0.47.0 outside this repository on a
+standard Ubuntu 24.04 CPU runner, installs CPU PyTorch and Chromium, and runs both integration
+cases through `hatch run integ:test`. No GPU, AWS credentials, licensed software, or model
+weights are required for this synthetic workflow.
+
+The workflow fails if either named case is missing, fails, or skips, or if either OpenJD
+session does not complete its task. Download its `comfyui-integration-cpu-…` artifact from the
+Actions run to inspect the JUnit report, pytest and ComfyUI logs, each OpenJD result and task
+log, the checked-in golden, and the local/worker PNGs. The artifact deliberately excludes the
+external ComfyUI checkout, Python environments, and attached source trees.
+
 ## Setup and run
 
 Use Linux or macOS, Python 3.13 or later, [Hatch](https://hatch.pypa.io/), and
