@@ -83,6 +83,7 @@ jobs:
         run: |
           mkdir -p "$INTEGRATION_RESULTS"
           hatch run integ:test test/integ \
+            --browser=chromium \
             --basetemp="$INTEGRATION_STATE" \
             --junitxml="$INTEGRATION_RESULTS/junit.xml" \
             2>&1 | tee "$INTEGRATION_RESULTS/pytest.log"

@@ -55,9 +55,11 @@ def verify(results: Path) -> None:
     assert report.is_file(), "Pytest did not produce its JUnit report; see setup/pytest logs."
     cases = list(ET.parse(report).getroot().iter("testcase"))
     actual = {case.attrib["name"] for case in cases}
+    # pytest-playwright parameterizes each case with the selected browser.
+    expected = {f"{name}[chromium]" for name in EXPECTED_TESTS}
     assert (
-        len(cases) == 2 and actual == EXPECTED_TESTS
-    ), f"Expected exactly {sorted(EXPECTED_TESTS)}; got {sorted(actual)} ({len(cases)} cases)."
+        len(cases) == 2 and actual == expected
+    ), f"Expected exactly {sorted(expected)}; got {sorted(actual)} ({len(cases)} cases)."
     unsuccessful = [
         case.attrib["name"]
         for case in cases
