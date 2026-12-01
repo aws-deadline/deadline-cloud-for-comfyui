@@ -90,6 +90,16 @@ def test_no_step_has_host_requirements():
         ), f"Step {step['name']} has host requirements: {step['hostRequirements']}"
 
 
+def test_startup_timeout_cannot_exceed_the_existing_environment_action_deadline():
+    parameters = {parameter["name"]: parameter for parameter in TEMPLATE["parameterDefinitions"]}
+    startup = parameters["ServerStartTimeout"]
+    [environment] = TEMPLATE["jobEnvironments"]
+    # The polling loop's parameter can't extend the enclosing onEnter action's two-hour limit.
+    assert startup["maxValue"] == environment["script"]["actions"]["onEnter"]["timeout"] == 7200
+    assert startup["default"] == 600
+    assert startup["minValue"] == 30
+
+
 @POSIX_ONLY
 def test_the_launch_starts_the_packages_comfyui_in_the_background(tmp_path):
     """

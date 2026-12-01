@@ -128,6 +128,8 @@ parameterDefinitions:
     groupLabel: Advanced Parameters
   default: 600
   minValue: 30
+  # Startup runs inside the environment's existing two-hour onEnter deadline.
+  maxValue: 7200
   description: How long to wait for the ComfyUI server to start.
 - name: WorkflowTimeout
   type: INT

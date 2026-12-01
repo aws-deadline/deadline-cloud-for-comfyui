@@ -444,7 +444,7 @@ def test_the_toolbar_button_opens_the_panel_unless_logged_in(run_scenario):
     assert result["notLoggedIn"] == {"popover": None, "panelOpened": 1}
     assert result["whileChecking"] == {"popover": CHECKING, "panelOpened": 1}
     assert result["afterChecking"] == {"popover": None, "panelOpened": 2}
-    assert result["panelDrawers"] == ["Job submission settings"]
+    assert result["panelDrawers"] == ["Job Properties", "Job submission settings"]
     assert result["loggedInAgain"] == {"popover": BUTTONS, "panelOpened": 2}
     assert result["afterFailedCheck"] == {"popover": None, "panelOpened": 3}
 
@@ -454,7 +454,7 @@ CUSTOM_REQUIREMENTS_TIP = (
 )
 
 
-def test_the_panel_has_three_closed_drawers_with_the_shared_dialogs_labels(run_scenario):
+def test_the_panel_opens_job_properties_and_keeps_manual_drawer_changes(run_scenario):
     """The names and labels of the Deadline Cloud submitter dialog that other DCCs share."""
     result = run_scenario("drawers")
     inner = [["Attachments", []], ["Timeouts", []], ["Host requirements", []]]
@@ -463,7 +463,9 @@ def test_the_panel_has_three_closed_drawers_with_the_shared_dialogs_labels(run_s
         ["Job submission settings", []],
         ["Advanced settings", inner],
     ]
-    assert result["open"] == []
+    assert result["open"] == ["Job Properties"]
+    assert result["afterCollapse"] == []
+    assert result["afterReopen"] == ["Job Properties"]
     # A chevron and the title, with no icon or summary.
     assert result["summaries"] == [["chevron", "title"]] * 6
     assert result["labels"] == {
@@ -485,7 +487,16 @@ def test_the_panel_has_three_closed_drawers_with_the_shared_dialogs_labels(run_s
             "Rez Packages",
         ],
         "Attachments": ["Job attachments"],
-        "Timeouts": ["Server Start Timeout (seconds)", "Workflow Timeout (seconds)"],
+        "Timeouts": [
+            "Server Start Timeout",
+            "Hours",
+            "Minutes",
+            "Seconds",
+            "Workflow Timeout",
+            "Hours",
+            "Minutes",
+            "Seconds",
+        ],
         "Host requirements": [
             "Operating system",
             "CPU architecture",
@@ -522,7 +533,12 @@ TIMEOUTS = ["Advanced settings", "Timeouts"]
 def shown(opened: list[str], **fields: str | bool | None) -> dict:
     """What the panel shows: the drawers open, the account line, and why Submit is off."""
     blocker = fields.get("blocker")
-    return {"open": opened, "blocker": None, "canSubmit": blocker is None, **fields}
+    return {
+        "open": list(dict.fromkeys(["Job Properties", *opened])),
+        "blocker": None,
+        "canSubmit": blocker is None,
+        **fields,
+    }
 
 
 def test_drawers_open_themselves_for_the_account_and_for_values_submit_needs(run_scenario):
@@ -547,7 +563,7 @@ def test_drawers_open_themselves_for_the_account_and_for_values_submit_needs(run
     # The Farm select it needs has a warning border.
     assert result["farmNeeded"] == ["select"]
     assert result["loggedIn"] == shown([], **LOGGED_IN)
-    timeout = "Workflow Timeout (seconds) must be a whole number from 60 to 82800."
+    timeout = "Workflow Timeout must be from 1 minute to 23 hours."
     assert result["badTimeout"] == shown(TIMEOUTS, blocker=timeout, **LOGGED_IN)
     # A drawer never closes itself.
     assert result["fixedTimeout"] == shown(TIMEOUTS, **LOGGED_IN)
@@ -568,6 +584,82 @@ def test_a_saved_output_directory_other_than_comfyuis_opens_job_properties(run_s
         "relative": [],
         "unsaved": [],
     }
+
+
+def test_duration_controls_keep_seconds_exact_in_submissions_and_saved_workflows(run_scenario):
+    result = run_scenario("duration-controls")
+    assert result["defaults"] == {
+        "ServerStartTimeout": {"hours": "0", "minutes": "10", "seconds": "0"},
+        "WorkflowTimeout": {"hours": "6", "minutes": "0", "seconds": "0"},
+    }
+    assert (
+        result["sent"]
+        == result["saved"]
+        == {
+            "ServerStartTimeout": 3754,
+            "WorkflowTimeout": 3723,
+        }
+    )
+    reloaded = {
+        "ServerStartTimeout": {"hours": "1", "minutes": "2", "seconds": "34"},
+        "WorkflowTimeout": {"hours": "1", "minutes": "2", "seconds": "3"},
+    }
+    assert result["reloaded"] == result["backInSaved"] == reloaded
+    startup, workflow = result["groups"]
+    assert startup["tag"] == workflow["tag"] == "fieldset"
+    assert startup["legend"] == "Server Start Timeout"
+    assert workflow["legend"] == "Workflow Timeout"
+    assert startup["help"].endswith("Allowed: from 30 seconds to 2 hours.")
+    assert workflow["help"].endswith("Allowed: from 1 minute to 23 hours.")
+    assert startup["labels"] == [
+        f"Server Start Timeout {unit}" for unit in ("hours", "minutes", "seconds")
+    ]
+    assert workflow["labels"] == [
+        f"Workflow Timeout {unit}" for unit in ("hours", "minutes", "seconds")
+    ]
+    assert startup["descriptions"] is workflow["descriptions"] is True
+
+
+def test_duration_controls_validate_components_and_the_total_without_rounding(run_scenario):
+    result = run_scenario("duration-validation")
+
+    def invalid(message):
+        return {"blocker": message, "error": [message], "invalid": "true"}
+
+    assert result["minutesOverflow"] == invalid(
+        "Workflow Timeout minutes must be a whole number from 0 to 59."
+    )
+    assert result["blockedRequest"] is None
+    assert (
+        result["aboveMaximum"]
+        == result["zero"]
+        == result["cleared"]
+        == invalid("Workflow Timeout must be from 1 minute to 23 hours.")
+    )
+    assert result["maximum"] == 82800
+    assert result["minimum"] == 60
+    assert (
+        result["fraction"]
+        == result["negative"]
+        == invalid("Workflow Timeout minutes must be a whole number from 0 to 59.")
+    )
+    assert result["badInputAfterRender"] == invalid("Enter a number for Workflow Timeout minutes.")
+    assert result["corrected"] == {"blocker": None, "error": [], "invalid": "false"}
+    assert (
+        result["belowStartupMinimum"] == "Server Start Timeout must be from 30 seconds to 2 hours."
+    )
+    assert result["startupMinimum"] == 30
+    assert result["startupMaximum"] == 7200
+    assert (
+        result["aboveStartupMaximum"] == "Server Start Timeout must be from 30 seconds to 2 hours."
+    )
+
+
+def test_studio_templates_can_show_days_without_losing_seconds(run_scenario):
+    result = run_scenario("duration-custom-template")
+    assert result["initial"] == {"days": "1", "hours": "1", "minutes": "1", "seconds": "1"}
+    assert result["sent"] == 90064
+    assert result["unsafeTotal"] == "Server Start Timeout is too large."
 
 
 def test_drawers_stay_open_in_another_workflow(run_scenario):
