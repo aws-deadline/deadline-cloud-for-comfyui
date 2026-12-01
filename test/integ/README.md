@@ -38,23 +38,23 @@ panel with npm when needed, starts ComfyUI, and stops it after the tests.
 You do not need to start a server or install the submitter into your own
 ComfyUI checkout.
 
-To run only the synthetic image workflow, or watch it in a browser:
+To run one submission path, or watch both in a browser:
 
 ```sh
-hatch run integ:test test/integ/test_mock_workflow.py
-hatch run integ:test test/integ/test_mock_workflow.py --headed
+hatch run integ:test test/integ/test_quick_submit.py
+hatch run integ:test test/integ --headed --slowmo=1000
 ```
 
 Arguments replace the default test path, so include the path when filtering:
 
 ```sh
-hatch run integ:test test/integ -k mock
+hatch run integ:test test/integ -k quick
 ```
 
 ## What the mock workflow checks
 
-The model-free cases check the quick submit and full panel. The separate
-`test_mock_workflow.py` case runs this synthetic graph locally:
+Both `test_quick_submit.py` and `test_panel_submit.py` run the same canonical
+synthetic graph from `workflows/mock_image_workflow_ui.json`:
 
 ```text
 DeadlineTestModelLoader → DeadlineTestSampler → SaveImage
@@ -67,11 +67,12 @@ contains RGB values, not neural-network weights. Only our mock loader
 understands it. The sampler creates a deterministic 64×64 image on the CPU,
 and ComfyUI's built-in `SaveImage` writes the PNG.
 
-The test checks successful execution and every saved pixel, then submits the
-same graph through quick submit and checks that the captured job bundle includes
+Before each case, the shared `reference_image` fixture loads that workflow, checks
+successful local execution and every saved pixel, and retains a reference PNG.
+Each case then submits through its own UI path and checks that its captured bundle includes
 the mock checkpoint, custom-node source, and correct model and node paths.
 
-It then runs that captured `template.yaml` with `openjd run --step RunWorkflow`.
+Each case then runs its own captured `template.yaml` with `openjd run --step RunWorkflow`.
 The template and embedded workload scripts stay unchanged. A separate flat
 parameter file keeps captured workload values, drops queue-only parameters,
 and explicitly selects `ComfyUIArgs=--cpu` for this local test. OpenJD path mappings
@@ -84,7 +85,9 @@ captured workflow with `comfy run`, and stops the server. The test requires a
 successful OpenJD session and one completed task, then compares the worker PNG's
 format, dimensions, mode, and every decoded pixel with the local reference image.
 The worker must produce its own image; the earlier reference cannot satisfy this
-check.
+check. The full panel case also checks edited job settings and their persistence when
+the saved workflow is opened in a fresh browser context. There is no separate
+bundle-only case or duplicate standalone mock-workflow test.
 
 The runtime reuses the configured ComfyUI interpreter and explicitly exposes its
 installed libraries to the template's child virtual environment. A small launcher

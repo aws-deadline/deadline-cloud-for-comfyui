@@ -19,6 +19,7 @@ from pathlib import Path
 import yaml
 from bundle_checks import Submission
 from conftest import ComfyUI
+from PIL import Image
 
 
 def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path:
@@ -244,3 +245,17 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
         ), f"Worker server still running after OpenJD onExit. Logs: {work}"
     assert template_path.read_bytes() == template_bytes, "The captured template was modified."
     return output_dir
+
+
+def check_rendered_job(
+    submission: Submission, comfy: ComfyUI, reference_image: Path, work: Path
+) -> None:
+    """Replay this UI path's own bundle and compare its fresh worker PNG with the reference."""
+    output = run_captured_job(submission, comfy, work)
+    rendered = list(output.rglob("*.png"))
+    assert len(rendered) == 1, rendered
+    with Image.open(reference_image) as reference, Image.open(rendered[0]) as worker:
+        assert worker.format == reference.format == "PNG"
+        assert worker.size == reference.size == (64, 64)
+        assert worker.mode == reference.mode == "RGB"
+        assert worker.tobytes() == reference.tobytes()

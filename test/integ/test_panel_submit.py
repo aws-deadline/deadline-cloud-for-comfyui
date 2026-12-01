@@ -4,6 +4,8 @@ Submits a workflow from the panel with a job name, description, Job Properties' 
 Directory, Workflow Timeout and host requirement changed, and checks the job bundle and settings
 the server submitted. Then checks the settings the panel saved in the workflow, and that opening the
 workflow again in a new browser shows them.
+The same synthetic image workflow as quick submit must also execute from this panel's
+captured bundle through OpenJD and match its independently checked local reference.
 """
 
 from __future__ import annotations
@@ -15,12 +17,12 @@ from bundle_checks import check_bundle, find_submission
 from conftest import (
     FARM_ID,
     QUEUE_ID,
-    WORKFLOWS,
     ComfyUI,
     load_workflow,
     open_comfyui,
     open_panel,
 )
+from local_job import check_rendered_job
 from playwright.sync_api import BrowserContext, Locator, Page, expect
 
 JOB_NAME = "Panel submit test"
@@ -77,9 +79,9 @@ def test_panel_submit(
     new_context: Callable[..., BrowserContext],
     comfy: ComfyUI,
     tmp_path: Path,
+    reference_image: Path,
 ) -> None:
     output_dir = str(tmp_path / "renders")
-    load_workflow(page, WORKFLOWS / "minimal_test_case_workflow_ui.json")
     panel = open_panel(page)
     open_drawers(panel)
     expect(panel.locator(".dl-slot-properties .dl-label")).to_have_text(PROPERTIES)
@@ -149,3 +151,4 @@ def test_panel_submit(
     for label, value in SETTINGS.values():
         expect(panel.get_by_label(label, exact=True)).to_have_value(str(value))
     expect(panel.get_by_label("GPU memory (GiB) minimum")).to_have_value(str(GPU_MEMORY))
+    check_rendered_job(submission, comfy, reference_image, tmp_path / "worker")

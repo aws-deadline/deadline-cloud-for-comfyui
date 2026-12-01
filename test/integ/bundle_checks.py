@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from conftest import QUEUE_PARAMETERS
+from conftest import MOCK_MODEL_BYTES, MOCK_MODEL_NAME, QUEUE_PARAMETERS, TEST_NODE_PACK
 from openjd.model import create_job, decode_job_template, preprocess_job_parameters
 
 from deadline.comfyui_submitter import submit
@@ -119,35 +119,40 @@ def check_parameters(
 def check_workflow(submission: Submission) -> None:
     """
     Checks that WorkflowFile is inside the bundle, so it's uploaded with the job, and that it's
-    the API-format version of workflows/minimal_test_case_workflow_ui.json: its PrimitiveString
-    node holds "Deadline Cloud E2E" and its SaveText node writes it to a text file.
+    the API-format version of the canonical mock image workflow, with its model/sampler wiring.
     """
     workflow_file = submission.parameters["WorkflowFile"]
     assert Path(workflow_file).is_relative_to(submission.request["bundleDir"]), workflow_file
     workflow = json.loads(submission.local(workflow_file).read_text(encoding="utf-8"))
-    assert workflow["72"]["class_type"] == "PrimitiveString"
-    assert workflow["72"]["inputs"]["value"] == "Deadline Cloud E2E"
-    assert workflow["73"]["class_type"] == "SaveText"
-    assert workflow["73"]["inputs"]["text"] == ["72", 0]
-    assert workflow["73"]["inputs"]["filename_prefix"] == "ComfyUI"
-    assert workflow["73"]["inputs"]["format"] == "txt"
+    assert workflow["1"]["class_type"] == "DeadlineTestModelLoader"
+    assert workflow["1"]["inputs"]["ckpt_name"] == MOCK_MODEL_NAME
+    assert workflow["2"]["class_type"] == "DeadlineTestSampler"
+    assert workflow["2"]["inputs"]["model"] == ["1", 0]
+    assert workflow["3"]["class_type"] == "SaveImage"
+    assert workflow["3"]["inputs"]["images"] == ["2", 0]
+    assert workflow["3"]["inputs"]["filename_prefix"] == "DeadlineMock"
 
 
 def check_asset_references(submission: Submission) -> None:
     """
-    Checks that the bundle attaches nothing besides what its PATH parameters name. The workflow
-    loads no input files or models, and the template's WorkflowFile and OutputDir parameters
-    cover the workflow file and the job's outputs, so anything listed, such as the whole input
-    directory, would be uploaded for nothing.
+    Check the exact staged mock checkpoint, custom-node source, and attachment references.
     """
     path = submission.bundle / "asset_references.yaml"
     references = yaml.safe_load(path.read_text(encoding="utf-8"))
-    empty = {
-        "inputs": {"filenames": [], "directories": []},
-        "outputs": {"directories": []},
-        "referencedPaths": [],
+    model = Path(submission.parameters["ModelDirectory"]) / "checkpoints" / MOCK_MODEL_NAME
+    pack = Path(submission.parameters["CustomNodesDirectory"]) / TEST_NODE_PACK.name
+    assert submission.local(str(model)).read_bytes() == MOCK_MODEL_BYTES
+    assert (
+        submission.local(str(pack / "__init__.py")).read_bytes()
+        == (TEST_NODE_PACK / "__init__.py").read_bytes()
+    )
+    assert references == {
+        "assetReferences": {
+            "inputs": {"filenames": [str(model)], "directories": [str(pack)]},
+            "outputs": {"directories": []},
+            "referencedPaths": [],
+        }
     }
-    assert references == {"assetReferences": empty}, references
 
 
 def check_bundle(
@@ -165,6 +170,8 @@ def check_bundle(
     expected = {
         "InputDir": str(base_directory / "input"),
         "OutputDir": str(base_directory / "output"),
+        "ModelDirectory": str(Path(submission.request["bundleDir"]) / "local_models"),
+        "CustomNodesDirectory": str(Path(submission.request["bundleDir"]) / "local_nodes"),
         **(parameters or {}),
     }
     check_parameters(submission, template, expected)

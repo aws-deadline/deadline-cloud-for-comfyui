@@ -35,6 +35,7 @@ import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.sync_api import Locator, Page, expect
@@ -409,3 +410,70 @@ def open_popover(page: Page) -> Locator:
     popover = page.locator(".dl-popover")
     expect(popover).to_be_visible()
     return popover
+
+
+def execute_workflow(page: Page) -> dict[str, Any]:
+    """Queue the browser's graph on real ComfyUI and wait for success or failure."""
+    queued = page.evaluate("""async () => {
+            const {output} = await window.app.graphToPrompt();
+            const response = await fetch("/prompt", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({prompt: output})
+            });
+            if (!response.ok) throw new Error(await response.text());
+            return await response.json();
+        }""")
+    assert queued.get("prompt_id"), queued
+    history = page.wait_for_function(
+        """async promptId => {
+            const response = await fetch(`/history/${promptId}`);
+            if (!response.ok) throw new Error(await response.text());
+            return (await response.json())[promptId] || false;
+        }""",
+        arg=queued["prompt_id"],
+        polling=100,
+        timeout=30_000,
+    ).json_value()
+    assert history["status"]["completed"], history
+    assert history["status"]["status_str"] == "success", history
+    return history
+
+
+@pytest.fixture
+def reference_image(page: Page, comfy: ComfyUI, tmp_path: Path, comfy_page: None) -> Path:
+    """Load the canonical graph for each UI path and verify its local reference pixels."""
+    load_workflow(page, WORKFLOWS / "mock_image_workflow_ui.json")
+    page.wait_for_function(
+        """() => window.app.graph.getNodeById(1)?.type === "DeadlineTestModelLoader"
+            && window.app.graph.getNodeById(3)?.type === "SaveImage" """
+    )
+    history = execute_workflow(page)
+    images = history["outputs"]["3"]["images"]
+    assert len(images) == 1, images
+    image = images[0]
+    assert image["type"] == "output"
+    saved = comfy.base_directory / "output" / image["subfolder"] / image["filename"]
+    assert saved.is_file()
+    # Verify every pixel independently of the test sampler through ComfyUI's /view route.
+    decoded = page.evaluate(
+        """async image => {
+            const response = await fetch(`/view?${new URLSearchParams(image)}`);
+            if (!response.ok) throw new Error(await response.text());
+            const bitmap = await createImageBitmap(await response.blob());
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+            const context = canvas.getContext("2d");
+            context.drawImage(bitmap, 0, 0);
+            const {data} = context.getImageData(0, 0, bitmap.width, bitmap.height);
+            const colors = new Set();
+            for (let offset = 0; offset < data.length; offset += 4) {
+                colors.add(Array.from(data.slice(offset, offset + 4)).join(","));
+            }
+            return {width: bitmap.width, height: bitmap.height, colors: [...colors]};
+        }""",
+        image,
+    )
+    assert decoded == {"width": 64, "height": 64, "colors": ["17,34,51,255"]}
+    reference = tmp_path / "reference.png"
+    shutil.copy2(saved, reference)
+    return reference

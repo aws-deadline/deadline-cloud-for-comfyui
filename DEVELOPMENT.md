@@ -129,9 +129,10 @@ echo '{}' | /path/to/deadline-cli-python -I src/deadline/comfyui_submitter/bridg
 
 ## Integration tests
 
-The integration tests in `test/integ` submit `workflows/minimal_test_case_workflow_ui.json` from
+The integration tests in `test/integ` submit the same `workflows/mock_image_workflow_ui.json` from
 the panel and the quick submit popover in a real ComfyUI with
-[Playwright](https://playwright.dev/python/), and check the job bundle that Submit makes. The
+[Playwright](https://playwright.dev/python/). Each checks and locally executes the actual job
+bundle that its Submit action makes, then compares the rendered pixels with a reference. The
 Deadline Cloud CLI and bridge are faked for the ComfyUI server, so no credentials are needed and
 nothing reaches AWS. The fake bridge logs the panel in to a fake farm and queue, runs the real
 bridge's `queue` command on a fake Conda queue environment, and copies each submitted bundle
@@ -146,15 +147,15 @@ before the server deletes it.
   description and those host requirements. The settings the panel saved in the workflow's
   `extra.deadlineCloud` must hold these values, with no paths but Output Directory and no farm
   or queue IDs, and opening the workflow in a new browser must show them again.
-- `test_mock_workflow.py` runs a synthetic image workflow locally on the CPU: a test-only loader
-  reads a generated mock checkpoint, a test sampler emits a deterministic 64×64 image, and
-  ComfyUI's `SaveImage` writes it. The test checks the saved pixels, then submits the graph and
-  verifies that the bundle attaches the mock model and custom-node pack. It uses no pretrained
-  weights and does not execute a remote Deadline Cloud job.
-  It also executes the captured bundle locally with `openjd run`: the unchanged job template
-  starts a separate ComfyUI server and runs its real `RunWorkflow` task through comfy-cli.
-  The worker output must match every decoded pixel of the local reference image. CPU selection
-  and path mappings are separate runner inputs; the worker uses fresh input/output directories.
+
+Both cases use the shared `reference_image` fixture to load and run the canonical image graph
+on the CPU and verify every reference pixel. Each then submits through its own UI path and
+checks the staged mock checkpoint and custom-node source. `check_rendered_job` executes that
+case's captured bundle with `openjd run`: the unchanged template starts a separate ComfyUI
+server and runs its real `RunWorkflow` task through comfy-cli. Each worker uses fresh input/output
+directories and must match the reference PNG's format, dimensions, RGB mode, and every pixel.
+CPU selection and path mappings are separate runner inputs. No pretrained weights or remote
+Deadline Cloud jobs are used.
 
 For the exact `hatch run integ:test` command, focused runs, and troubleshooting, see
 [Local integration tests](test/integ/README.md).
@@ -163,8 +164,8 @@ For the exact `hatch run integ:test` command, focused runs, and troubleshooting,
 parameter values with openjd-model, as Deadline Cloud does, so a value of the wrong type, out of
 range or missing fails. Conda Packages must be `comfy`, Conda Channels the fake queue's
 `deadline-cloud` with `deadline-cloud-v2` before it, the workflow file must be the API-format
-workflow inside the bundle, and `asset_references.yaml` must list nothing, since the workflow
-loads no input files or models. What the `comfy` conda package needs of the job template on the
+workflow inside the bundle, and `asset_references.yaml` must list exactly the generated mock
+checkpoint and custom-node pack, without unrelated inputs. What the `comfy` conda package needs of the job template on the
 workers, such as `comfy launch --background` with a base directory that has `custom_nodes/`, is
 checked by `test/unit/deadline_submitter_for_comfyui/test_worker_contract.py`, which
 `hatch run test` runs.
