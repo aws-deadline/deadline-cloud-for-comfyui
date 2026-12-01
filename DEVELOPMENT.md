@@ -146,6 +146,18 @@ before the server deletes it.
   description and those host requirements. The settings the panel saved in the workflow's
   `extra.deadlineCloud` must hold these values, with no paths but Output Directory and no farm
   or queue IDs, and opening the workflow in a new browser must show them again.
+- `test_mock_workflow.py` runs a synthetic image workflow locally on the CPU: a test-only loader
+  reads a generated mock checkpoint, a test sampler emits a deterministic 64×64 image, and
+  ComfyUI's `SaveImage` writes it. The test checks the saved pixels, then submits the graph and
+  verifies that the bundle attaches the mock model and custom-node pack. It uses no pretrained
+  weights and does not execute a remote Deadline Cloud job.
+  It also executes the captured bundle locally with `openjd run`: the unchanged job template
+  starts a separate ComfyUI server and runs its real `RunWorkflow` task through comfy-cli.
+  The worker output must match every decoded pixel of the local reference image. CPU selection
+  and path mappings are separate runner inputs; the worker uses fresh input/output directories.
+
+For the exact `hatch run integ:test` command, focused runs, and troubleshooting, see
+[Local integration tests](test/integ/README.md).
 
 `bundle_checks.py` checks both bundles the same way. It creates the job from the template and the
 parameter values with openjd-model, as Deadline Cloud does, so a value of the wrong type, out of
@@ -177,8 +189,8 @@ name it when you pass any: `hatch run integ:test test/integ -k quick` or
 `hatch run test test/unit -k contract`.
 
 The panel is compiled first when needed (`npm ci` and `npm run build` in `frontend/`), and
-ComfyUI is started with `--cpu`, this checkout linked in as its only custom node, a fresh base
-directory and a free port. Without `COMFYUI_PATH` the tests skip, so `hatch run test` stays
+ComfyUI is started with `--cpu`, this checkout linked in alongside the test-only node pack, a
+fresh base directory and a free port. Without `COMFYUI_PATH` the tests skip, so `hatch run test` stays
 hermetic; `COMFYUI_PYTHON` picks the interpreter that launches ComfyUI when it isn't in the
 checkout's `.venv` or `venv`. The integ hatch environment downloads Playwright's Chromium when
 it's created. The fakes are shell scripts, so the tests skip on Windows.

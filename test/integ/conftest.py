@@ -15,6 +15,9 @@ to submit to, and submitting answers with a job ID, all without the real CLI or 
 The queue's details come from the real bridge's queue command, with the library's answers faked.
 The server deletes a job bundle once it's submitted, so the fake bridge copies each one first,
 with the request it got, for the tests to check.
+
+A test-only node pack and generated mock checkpoint also allow a synthetic image workflow to
+execute locally on the CPU. This does not execute the submitted job on a Deadline Cloud worker.
 """
 
 from __future__ import annotations
@@ -70,6 +73,9 @@ CONFIG_ENV_VAR = "COMFYUI_DEADLINE_CONFIG"
 # instead of the fake CLI's Python when it's there, so the tests refuse to run with it.
 INSTALLED_DEPENDENCIES = REPO_ROOT / "dependencies"
 WORKFLOWS = Path(__file__).resolve().parent / "workflows"
+TEST_NODE_PACK = Path(__file__).resolve().parent / "custom_nodes" / "deadline_test_nodes"
+MOCK_MODEL_NAME = "deadline_mock.safetensors"
+MOCK_MODEL_BYTES = b"[17, 34, 51]\n"
 
 
 @dataclass
@@ -82,6 +88,8 @@ class ComfyUI:
     # Where the fake bridge copies each submitted bundle, as <job ID>/bundle, with the request it
     # got as <job ID>/request.json.
     submitted: Path
+    checkout: Path
+    python: str
     # Whether a page has closed the templates dialog, which ComfyUI then doesn't open again.
     closed_first_run_dialog: bool = False
 
@@ -288,6 +296,14 @@ def comfy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ComfyUI]:
         os.symlink(REPO_ROOT, nodes / EXTENSION_DIR_NAME, target_is_directory=True)
     except (OSError, NotImplementedError):  # For example Windows without developer mode.
         pytest.skip(f"Couldn't link {REPO_ROOT} into {nodes}.")
+    shutil.copytree(
+        TEST_NODE_PACK,
+        nodes / TEST_NODE_PACK.name,
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    checkpoint = work / "models" / "checkpoints" / MOCK_MODEL_NAME
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(MOCK_MODEL_BYTES)
 
     command = [
         python,
@@ -319,7 +335,9 @@ def comfy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ComfyUI]:
         url = f"http://127.0.0.1:{port}"
         try:
             _wait_for_extension(url, process, log)
-            yield ComfyUI(url=url, base_directory=work, submitted=submitted)
+            yield ComfyUI(
+                url=url, base_directory=work, submitted=submitted, checkout=checkout, python=python
+            )
         finally:
             process.terminate()
             try:

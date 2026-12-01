@@ -456,6 +456,8 @@ any Origin that does not match the request's scheme, host and port.
 
 See [DEVELOPMENT.md](DEVELOPMENT.md).
 
+- [Local integration tests](test/integ/README.md): run `hatch run integ:test` against a local
+  ComfyUI checkout with generated model fixtures and fake Deadline Cloud tools.
 - [Contributing](CONTRIBUTING.md): DCO sign-offs and conventional PR titles and commits.
 - [Code of conduct](CODE_OF_CONDUCT.md).
 - [Security reporting](SECURITY.md).
