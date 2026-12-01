@@ -6,11 +6,14 @@ fake bridge; no AWS credentials or remote workers are used.
 
 ## GitHub Actions
 
-The `Integration Tests` workflow runs on pushes to `feature/ci-tests` and declares a manual
-`workflow_dispatch` trigger. It provisions pinned ComfyUI v0.47.0 outside this repository on a
-standard Ubuntu 24.04 CPU runner, installs CPU PyTorch and Chromium, and runs both integration
-cases through `hatch run integ:test`. No GPU, AWS credentials, licensed software, or model
-weights are required for this synthetic workflow.
+The `Integration Tests` workflow runs when a pull request is opened, updated with new commits,
+or reopened, including draft pull requests. It uses the read-only `pull_request` event, so
+fork contributions do not need secrets or write permissions. It provisions pinned ComfyUI
+v0.47.0 outside this repository on a standard Ubuntu 24.04 CPU runner, installs CPU PyTorch
+and Chromium, and runs both integration cases through `hatch run integ:test`. No GPU, AWS
+credentials, licensed software, or model weights are required for this synthetic workflow.
+It also declares `workflow_dispatch`; GitHub exposes its manual run button once the workflow
+exists on the default branch. Existing Actions runs can be re-run from their run page.
 
 The workflow fails if either named case is missing, fails, or skips, or if either OpenJD
 session does not complete its task. Download its `comfyui-integration-cpu-…` artifact from the
