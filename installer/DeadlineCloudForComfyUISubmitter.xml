@@ -42,6 +42,10 @@
                             </actionList>
                             <elseActionList>
                                 <setInstallerVariable name="comfyui_directory" value="${user_home_directory}/ComfyUI"/>
+                                <!-- Use Comfy Desktop's default Linux home-directory registry. -->
+                                <setInstallerVariable name="comfyui_desktop_builds" value="${user_home_directory}/.local/share/comfyui-desktop-2/installations.json">
+                                    <ruleList><platformTest type="linux"/></ruleList>
+                                </setInstallerVariable>
                                 <setInstallerVariable name="comfyui_desktop_builds" value="${user_home_directory}/Library/Application Support/Comfy Desktop/installations.json">
                                     <ruleList><platformTest type="osx"/></ruleList>
                                 </setInstallerVariable>
@@ -50,11 +54,12 @@
                                 </setInstallerVariable>
                                 <if>
                                     <conditionRuleList>
-                                        <!-- Check the platform first; Linux has no Desktop metadata path. -->
+                                        <!-- Check the platform before reading its Desktop metadata. -->
                                         <ruleGroup ruleEvaluationLogic="or">
                                             <ruleList>
                                                 <platformTest type="windows"/>
                                                 <platformTest type="osx"/>
+                                                <platformTest type="linux"/>
                                             </ruleList>
                                         </ruleGroup>
                                         <fileTest path="${comfyui_directory}/custom_nodes" condition="is_directory" negate="1"/>

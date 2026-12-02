@@ -4,6 +4,8 @@ Submits a workflow from the panel with a job name, description, Job Properties' 
 Directory, Workflow Timeout and host requirement changed, and checks the job bundle and settings
 the server submitted. Then checks the settings the panel saved in the workflow, and that opening the
 workflow again in a new browser shows them.
+The same synthetic image workflow as quick submit must also execute from this panel's
+captured bundle through OpenJD and match the checked-in synthetic golden image.
 """
 
 from __future__ import annotations
@@ -15,12 +17,12 @@ from bundle_checks import check_bundle, find_submission
 from conftest import (
     FARM_ID,
     QUEUE_ID,
-    WORKFLOWS,
     ComfyUI,
     load_workflow,
     open_comfyui,
     open_panel,
 )
+from local_job import check_rendered_job
 from playwright.sync_api import BrowserContext, Locator, Page, expect
 
 JOB_NAME = "Panel submit test"
@@ -44,7 +46,9 @@ PROPERTIES = [
     "Maximum worker count",
     "Output Directory",
 ]
-WORKFLOW_TIMEOUT = "7200"
+# The duration controls use components; the saved workflow keeps their total in seconds.
+WORKFLOW_TIMEOUT_PARTS = {"hours": "1", "minutes": "2", "seconds": "3"}
+WORKFLOW_TIMEOUT = 3723
 # The GPU memory (GiB) minimum to set. The job asks for it in MiB.
 GPU_MEMORY = 16
 # The job template has none, so the job's are the GPU memory the test sets.
@@ -75,9 +79,9 @@ def test_panel_submit(
     new_context: Callable[..., BrowserContext],
     comfy: ComfyUI,
     tmp_path: Path,
+    golden_image: Path,
 ) -> None:
     output_dir = str(tmp_path / "renders")
-    load_workflow(page, WORKFLOWS / "minimal_test_case_workflow_ui.json")
     panel = open_panel(page)
     open_drawers(panel)
     expect(panel.locator(".dl-slot-properties .dl-label")).to_have_text(PROPERTIES)
@@ -86,7 +90,8 @@ def test_panel_submit(
     for label, value in SETTINGS.values():
         panel.get_by_label(label, exact=True).fill(str(value))
     output_directory(panel).fill(output_dir)
-    panel.get_by_label("Workflow Timeout (seconds)").fill(WORKFLOW_TIMEOUT)
+    for unit, part in WORKFLOW_TIMEOUT_PARTS.items():
+        panel.get_by_label(f"Workflow Timeout {unit}", exact=True).fill(part)
     panel.get_by_label("GPU memory (GiB) minimum").fill(str(GPU_MEMORY))
     panel.get_by_role("button", name="Submit to Deadline Cloud").click()
 
@@ -110,7 +115,7 @@ def test_panel_submit(
         comfy.base_directory,
         description=DESCRIPTION,
         host_requirements=HOST_REQUIREMENTS,
-        parameters={"OutputDir": output_dir, "WorkflowTimeout": WORKFLOW_TIMEOUT},
+        parameters={"OutputDir": output_dir, "WorkflowTimeout": str(WORKFLOW_TIMEOUT)},
     )
 
     # The settings the panel saved in the workflow, which a shared workflow takes along: no paths
@@ -138,10 +143,12 @@ def test_panel_submit(
     # A saved Output Directory other than ComfyUI's output folder opens Job Properties by itself.
     expect(panel.locator(".dl-slot-properties > details")).to_have_js_property("open", True)
     open_drawers(panel)
-    expect(panel.get_by_label("Workflow Timeout (seconds)")).to_have_value(WORKFLOW_TIMEOUT)
+    for unit, part in WORKFLOW_TIMEOUT_PARTS.items():
+        expect(panel.get_by_label(f"Workflow Timeout {unit}", exact=True)).to_have_value(part)
     expect(output_directory(panel)).to_have_value(output_dir)
     expect(panel.get_by_label("Job name")).to_have_value(JOB_NAME)
     expect(panel.get_by_label("Description", exact=True)).to_have_value(DESCRIPTION)
     for label, value in SETTINGS.values():
         expect(panel.get_by_label(label, exact=True)).to_have_value(str(value))
     expect(panel.get_by_label("GPU memory (GiB) minimum")).to_have_value(str(GPU_MEMORY))
+    check_rendered_job(submission, comfy, golden_image, tmp_path / "worker")

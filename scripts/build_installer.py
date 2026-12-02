@@ -96,13 +96,9 @@ def build_installer(
 
     if installer_platform == "Linux":
         # Native dependencies are resolved for the build host, not cross-compiled.
-        if (
-            platform.system() != "Linux"
-            or platform.machine().lower() != "x86_64"
-            or platform.libc_ver()[0] != "glibc"
-        ):
+        if platform.machine().lower() != "x86_64" or platform.libc_ver()[0] != "glibc":
             raise RuntimeError(
-                "Linux installers must be built on a glibc-based Linux x86_64 host "
+                "Linux installers must be built on a glibc-based x86_64 host "
                 "so the bundled native dependencies match the target."
             )
         installbuilder_platform = "linux-x64"
