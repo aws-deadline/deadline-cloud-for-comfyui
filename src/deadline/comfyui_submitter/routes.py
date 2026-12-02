@@ -59,6 +59,7 @@ from .submit import (
     job_description,
     load_config,
     local_node_packs,
+    old_comfyui_warning,
     parse_bool,
     picker_command,
     plan_task_lists,
@@ -392,23 +393,23 @@ def _log_block(text: str) -> str:
     return text.rstrip().replace("\r\n", "\n").replace("\n", "\n    ").replace("\r", "\\r")
 
 
-def _comfy_spec() -> str | None:
-    """
-    The Conda Packages spec for a comfy package no newer than this ComfyUI, from the
-    comfyui_version module that ComfyUI's server imports, or None without a version.
-    """
+def _comfyui_version() -> str | None:
+    """This ComfyUI's version, from the comfyui_version module its server imports, or None."""
     try:
         import comfyui_version
     except ImportError:
         return None
-    spec = comfy_spec(getattr(comfyui_version, "__version__", None))
-    if spec:
-        logger.info("Deadline Cloud Submitter: jobs install %s by default.", spec)
-    return spec
+    version = getattr(comfyui_version, "__version__", None)
+    return version if isinstance(version, str) else None
 
 
 # By default, jobs install a comfy conda package no newer than this ComfyUI's release.
-COMFY_SPEC = _comfy_spec()
+COMFYUI_VERSION = _comfyui_version()
+COMFY_SPEC = comfy_spec(COMFYUI_VERSION)
+if COMFY_SPEC:
+    logger.info("Deadline Cloud Submitter: jobs install %s by default.", COMFY_SPEC)
+elif old_comfyui_warning(COMFYUI_VERSION):
+    logger.warning("Deadline Cloud Submitter: %s", old_comfyui_warning(COMFYUI_VERSION))
 
 
 # An ARN's account and resource, such as an assumed role's session name, which is often an email.
@@ -586,8 +587,11 @@ def _prepare(
         ),
         None,
     )
-    if COMFY_SPEC and conda_packages == "comfy":
-        prepared.values["CondaPackages"] = COMFY_SPEC
+    if conda_packages == "comfy":
+        if COMFY_SPEC:
+            prepared.values["CondaPackages"] = COMFY_SPEC
+        elif warning := old_comfyui_warning(COMFYUI_VERSION):
+            prepared.warnings.append(warning)
     # A template without Model Directory can't map attached models on the worker.
     if template_defines_parameter(template, "ModelDirectory"):
         prepared.local_models, prepared.model_directories = _local_model_paths(

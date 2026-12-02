@@ -205,14 +205,44 @@ def resolve_conda_channels(config: dict[str, Any] | None = None) -> str | None:
     return " ".join(str(channels).split()) or None
 
 
+# The oldest comfy release in the Deadline Cloud conda channels.
+OLDEST_COMFY_RELEASE = (0, 45)
+
+
+def comfyui_release(version: Any) -> tuple[int, int] | None:
+    """The major and minor numbers of a ComfyUI version such as "0.46.4", or None if it isn't one."""
+    match = re.fullmatch(r"v?(\d+)\.(\d+)(\.\d+)?", version) if isinstance(version, str) else None
+    return (int(match[1]), int(match[2])) if match else None
+
+
 def comfy_spec(version: Any) -> str | None:
     """
     The Conda Packages spec for the newest comfy package no newer than a ComfyUI version's
-    release, such as comfy<0.47 for ComfyUI 0.46.4, or None if version isn't one. It has no space
-    before "<", since queue environments split Conda Packages into package specs at spaces.
+    release, such as comfy<0.47 for ComfyUI 0.46.4. None if version isn't one, or is older than
+    OLDEST_COMFY_RELEASE, since no comfy package would match. It has no space before "<", since
+    queue environments split Conda Packages into package specs at spaces.
     """
-    match = re.fullmatch(r"v?(\d+)\.(\d+)(\.\d+)?", version) if isinstance(version, str) else None
-    return f"comfy<{match[1]}.{int(match[2]) + 1}" if match else None
+    release = comfyui_release(version)
+    if release is None or release < OLDEST_COMFY_RELEASE:
+        return None
+    return f"comfy<{release[0]}.{release[1] + 1}"
+
+
+def old_comfyui_warning(version: Any) -> str | None:
+    """
+    The panel's warning for a ComfyUI older than the oldest comfy package, whose jobs install the
+    newest comfy instead, or None for any other version.
+    """
+    release = comfyui_release(version)
+    if release is None or release >= OLDEST_COMFY_RELEASE:
+        return None
+    oldest = "{}.{}".format(*OLDEST_COMFY_RELEASE)
+    return (
+        f"This is ComfyUI {version}, and the Deadline Cloud conda channels have comfy {oldest} "
+        "and later, so the job installs the newest comfy. Your workflow's custom nodes might not "
+        f"work on it. Update ComfyUI to {oldest} or later, or choose a release in Conda Packages, "
+        f"such as comfy={oldest}."
+    )
 
 
 def parse_cli_version(output: str) -> tuple[int, ...] | None:

@@ -98,6 +98,9 @@ def test_resolve_conda_channels_env_var_wins(monkeypatch):
         ("0.46.4", "comfy<0.47"),
         ("0.47.0", "comfy<0.48"),
         ("v1.9", "comfy<1.10"),
+        ("0.45.0", "comfy<0.46"),
+        # Older than the oldest comfy package, so no limit: comfy<0.45 would match nothing.
+        ("0.44.9", None),
         (None, None),
         ("unknown", None),
         ("0.46.4\nfake", None),
@@ -105,6 +108,14 @@ def test_resolve_conda_channels_env_var_wins(monkeypatch):
 )
 def test_comfy_spec_limits_comfy_to_the_comfyui_release(version, spec):
     assert submit.comfy_spec(version) == spec
+
+
+@pytest.mark.parametrize("version, warns", [("0.44.9", True), ("0.45.0", False), (None, False)])
+def test_old_comfyui_warning_names_the_oldest_comfy_package(version, warns):
+    warning = submit.old_comfyui_warning(version)
+    assert bool(warning) is warns
+    if warning:
+        assert "comfy 0.45 and later" in warning and "comfy=0.45" in warning
 
 
 def test_resolve_job_template_defaults_to_comfy_cli_job():

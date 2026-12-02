@@ -312,7 +312,8 @@ its default rather than sending an empty value.
 as `comfy<0.47` for ComfyUI 0.46.4, since a newer ComfyUI on the worker can break your custom
 nodes. Conda installs the newest 0.46 release in the queue's channels, or an older one if they
 don't have 0.46 yet. If the submitter can't read ComfyUI's version, it keeps `comfy`, the newest
-release. To choose another release, change it in the panel, for example to `comfy=0.47` or
+release. The Deadline Cloud conda channels have `comfy` 0.45 and later. From an older ComfyUI,
+jobs install the newest `comfy`, and the panel warns that your custom nodes might not work on it. To choose another release, change it in the panel, for example to `comfy=0.47` or
 `comfy`. Write a version limit without a space, as in `comfy<0.47`. To add packages, keep the
 `comfy` spec in the list, as in `comfy<0.47 my-custom-nodes`.
 
