@@ -1,0 +1,119 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+name: Integration Tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Integration:
+    name: Integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    env:
+      # Prevent Python from writing __pycache__ directories and .pyc files.
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Configure isolated test directories
+        run: |
+          printf '%s\n' \
+            "COMFYUI_PATH=$RUNNER_TEMP/ComfyUI" \
+            "COMFYUI_PYTHON=$RUNNER_TEMP/ComfyUI/.venv/bin/python" \
+            "INTEGRATION_RESULTS=$RUNNER_TEMP/integration-results" \
+            "INTEGRATION_STATE=$RUNNER_TEMP/integration-state" \
+            "INTEGRATION_BROWSER=$RUNNER_TEMP/integration-browser" >> "$GITHUB_ENV"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Resolve latest stable ComfyUI release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COMFYUI_RELEASE="$(gh api repos/Comfy-Org/ComfyUI/releases/latest --jq .tag_name)"
+          [[ "$COMFYUI_RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          COMFYUI_COMMIT="$(gh api "repos/Comfy-Org/ComfyUI/commits/$COMFYUI_RELEASE" --jq .sha)"
+          [[ "$COMFYUI_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          printf 'COMFYUI_RELEASE=%s\nCOMFYUI_COMMIT=%s\n' \
+            "$COMFYUI_RELEASE" "$COMFYUI_COMMIT" >> "$GITHUB_ENV"
+          printf 'Resolved ComfyUI release %s to Git commit %s\n' \
+            "$COMFYUI_RELEASE" "$COMFYUI_COMMIT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Install Hatch and build the panel
+        run: |
+          python -m pip install -r requirements-development.txt
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
+      - name: Provision external ComfyUI with CPU dependencies
+        run: |
+          git init "$COMFYUI_PATH"
+          git -C "$COMFYUI_PATH" remote add origin https://github.com/Comfy-Org/ComfyUI.git
+          git -C "$COMFYUI_PATH" fetch --depth 1 origin "$COMFYUI_COMMIT"
+          git -C "$COMFYUI_PATH" checkout --detach FETCH_HEAD
+          test "$(git -C "$COMFYUI_PATH" rev-parse HEAD)" = "$COMFYUI_COMMIT"
+          printf 'Verified ComfyUI release %s at Git commit %s (Git SHA, not source-archive SHA256).\n' \
+            "$COMFYUI_RELEASE" "$COMFYUI_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m venv "$COMFYUI_PATH/.venv"
+          "$COMFYUI_PYTHON" -m pip install --upgrade pip
+          "$COMFYUI_PYTHON" -m pip install \
+            torch==2.12.1 torchvision==0.27.1 --index-url https://download.pytorch.org/whl/cpu
+          "$COMFYUI_PYTHON" -m pip install -r "$COMFYUI_PATH/requirements.txt"
+          "$COMFYUI_PYTHON" -c \
+            'import torch; assert torch.version.cuda is None, torch.__version__; print(torch.__version__)'
+
+      - name: Install Chromium and Linux browser dependencies
+        run: hatch run integ:python -m playwright install --with-deps chromium
+
+      - name: Run the integration test suite
+        run: |
+          mkdir -p "$INTEGRATION_RESULTS"
+          hatch run integ:test test/integ \
+            --browser=chromium \
+            --screenshot=on --full-page-screenshot \
+            --output="$INTEGRATION_BROWSER" \
+            --basetemp="$INTEGRATION_STATE" \
+            --junitxml="$INTEGRATION_RESULTS/junit.xml" \
+            2>&1 | tee "$INTEGRATION_RESULTS/pytest.log"
+
+      - name: Collect evidence and require all collected tests to pass without skips
+        if: always()
+        run: |
+          python .github/scripts/integration_results.py \
+            --state "$INTEGRATION_STATE" --results "$INTEGRATION_RESULTS" \
+            --browser-artifacts "$INTEGRATION_BROWSER"
+
+      - name: Upload integration logs and images
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: comfyui-integration-cpu-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/integration-results
+          if-no-files-found: error
+          retention-days: 14

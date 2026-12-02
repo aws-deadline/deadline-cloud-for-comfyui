@@ -1,3 +1,8 @@
 # Drives ComfyUI's web UI for the integration tests in test/integ. The integ hatch environment installs
 # Playwright's Chromium with `python -m playwright install chromium`.
 pytest-playwright == 0.*
+# Executes the captured job template and its real comfy-cli workload locally.
+openjd-cli == 0.8.*
+comfy-cli == 1.29.*
+# Compare local and worker PNG pixels with the checked-in golden, ignoring PNG metadata.
+pillow == 12.*

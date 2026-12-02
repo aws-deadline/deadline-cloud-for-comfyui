@@ -322,8 +322,8 @@ def test_did_not_build_with_evaluation_mode(installer_path: Path, tmp_path: Path
         ), "Installer was detected to have been built with Evaluation mode"
 
 
-@pytest.mark.skipif(platform.system() != "Darwin", reason="Only run on MacOS")
-class TestMacOS:
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and permissions")
+class TestPosix:
     def test_user_permissions(self, user_installation: Installation):
         # GIVEN / WHEN / THEN
         self._validate_posix_permissions(user_installation.prefix)
@@ -616,6 +616,143 @@ def test_defaults_to_the_first_comfy_desktop_build(installer_path: Path, tmp_pat
     # THEN
     _validate_files(Installation(prefix=prefix, comfyui=builds[0] / "ComfyUI"))
     assert not (builds[1] / "ComfyUI" / "custom_nodes" / EXTENSION_NAME).exists()
+
+
+@dataclass
+class DesktopRegistry:
+    path: Path
+    contents: str = "[]"
+
+    def write(self, contents: str) -> None:
+        self.path.write_text(contents, encoding="utf-8")
+        self.contents = contents
+
+
+@pytest.fixture
+def linux_desktop_registry():
+    """Use an otherwise empty CI home without replacing any existing user files."""
+    home = Path.home()
+    registry = home / ".local" / "share" / "comfyui-desktop-2" / "installations.json"
+    if any(path.exists() or path.is_symlink() for path in (registry, home / "ComfyUI")):
+        pytest.skip("Preserve the existing Comfy Desktop registry and ~/ComfyUI")
+    missing_parents = []
+    parent = registry.parent
+    while not parent.exists():
+        missing_parents.append(parent)
+        parent = parent.parent
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    with registry.open("x", encoding="utf-8") as stream:
+        stream.write("[]")
+        owned_registry = os.fstat(stream.fileno())
+    fixture = DesktopRegistry(registry)
+    try:
+        yield fixture
+    finally:
+        if (
+            registry.exists()
+            and os.path.samestat(registry.stat(), owned_registry)
+            and registry.read_text(encoding="utf-8") == fixture.contents
+        ):
+            registry.unlink()
+        for parent in missing_parents:
+            try:
+                parent.rmdir()
+            except OSError:
+                # Keep anything another process created while the test was running.
+                pass
+
+
+def _without_comfyui_argument(args: list[str]) -> list[str]:
+    index = args.index("--comfyui-directory")
+    return args[:index] + args[index + 2 :]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux Comfy Desktop registry discovery")
+@pytest.mark.parametrize("data_home", ["default", "xdg-ignored"])
+def test_defaults_to_linux_desktop_build(
+    installer_path: Path, tmp_path: Path, linux_desktop_registry: DesktopRegistry, data_home: str
+):
+    # The stable Desktop registry stores build roots; ComfyUI and its venv are siblings.
+    builds = [tmp_path / name for name in ("First build ü", "Second build")]
+    for build in builds:
+        _make_comfyui(build)
+        (build / "venv" / "bin").mkdir(parents=True)
+    env = dict(os.environ)
+    env.pop("XDG_DATA_HOME", None)
+    contents = json.dumps([{"installPath": str(build)} for build in builds], ensure_ascii=False)
+    linux_desktop_registry.write(contents)
+    if data_home == "xdg-ignored":
+        data_dir = tmp_path / "XDG data ü"
+        env["XDG_DATA_HOME"] = str(data_dir)
+        registry = data_dir / "comfyui-desktop-2" / "installations.json"
+        registry.parent.mkdir(parents=True)
+        # Automatic discovery keeps using the home-directory registry.
+        registry.write_text(json.dumps([{"installPath": str(builds[1])}]), encoding="utf-8")
+    prefix = tmp_path / "installation"
+    args = _without_comfyui_argument(_installer_args(installer_path, prefix, builds[1] / "ComfyUI"))
+
+    subprocess.run(args, env=env, check=True)
+
+    _validate_files(Installation(prefix=prefix, comfyui=builds[0] / "ComfyUI"))
+    assert not (builds[1] / "ComfyUI" / "custom_nodes" / EXTENSION_NAME).exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux Comfy Desktop registry discovery")
+@pytest.mark.parametrize("selection", ["home", "explicit"])
+def test_linux_desktop_selection_precedence(
+    installer_path: Path, tmp_path: Path, linux_desktop_registry: DesktopRegistry, selection: str
+):
+    desktop = _make_comfyui(tmp_path / "Desktop build")
+    linux_desktop_registry.write(json.dumps([{"installPath": str(desktop.parent)}]))
+    env = dict(os.environ)
+    env.pop("XDG_DATA_HOME", None)
+    comfyui = _make_comfyui(Path.home() if selection == "home" else tmp_path / "Explicit")
+    owned_comfyui = comfyui.stat()
+    try:
+        prefix = tmp_path / "installation"
+        args = _installer_args(installer_path, prefix, comfyui)
+        if selection == "home":
+            args = _without_comfyui_argument(args)
+
+        subprocess.run(args, env=env, check=True)
+
+        _validate_files(Installation(prefix=prefix, comfyui=comfyui))
+        assert not (desktop / "custom_nodes" / EXTENSION_NAME).exists()
+    finally:
+        if (
+            selection == "home"
+            and comfyui.exists()
+            and os.path.samestat(comfyui.stat(), owned_comfyui)
+            and {path.name for path in comfyui.iterdir()} == {"main.py", "custom_nodes"}
+            and (comfyui / "main.py").read_bytes() == b""
+            and {path.name for path in (comfyui / "custom_nodes").iterdir()}
+            == {"other-node", EXTENSION_NAME}
+            and (comfyui / "custom_nodes" / "other-node" / "__init__.py").read_bytes() == b""
+            and {path.name for path in (comfyui / "custom_nodes" / "other-node").iterdir()}
+            == {"__init__.py"}
+        ):
+            shutil.rmtree(comfyui)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux Comfy Desktop registry discovery")
+@pytest.mark.parametrize("problem", ["missing", "invalid-target", "malformed"])
+def test_linux_desktop_invalid_registry_keeps_manual_selection(
+    installer_path: Path, tmp_path: Path, linux_desktop_registry: DesktopRegistry, problem: str
+):
+    if problem == "missing":
+        linux_desktop_registry.path.unlink()
+    elif problem == "invalid-target":
+        linux_desktop_registry.write(json.dumps([{"installPath": str(tmp_path / "removed")}]))
+    else:
+        linux_desktop_registry.write("not JSON")
+    env = dict(os.environ)
+    env.pop("XDG_DATA_HOME", None)
+    comfyui = _make_comfyui(tmp_path / "Manually selected")
+    prefix = tmp_path / "installation"
+
+    subprocess.run(_installer_args(installer_path, prefix, comfyui), env=env, check=True)
+
+    _validate_files(Installation(prefix=prefix, comfyui=comfyui))
 
 
 @pytest.mark.skipif(

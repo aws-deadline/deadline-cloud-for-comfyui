@@ -32,7 +32,7 @@ classifiers = [
 # separately. See the README.
 dependencies = []
 
-# The Deadline Cloud library and its dependencies that the installers bundle.
+# The Deadline Cloud library and its dependencies that the Linux, Windows and macOS installers bundle.
 # The installer unpacks them next to the extension, outside ComfyUI's environment, and the bridge
 # runs them with ComfyUI's Python. See scripts/deps_bundle.py.
 [dependency-groups]

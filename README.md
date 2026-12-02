@@ -85,6 +85,9 @@ environment doesn't need boto3 or the deadline package.
 
 ## Requirements
 
+The submitter supports **Linux, Windows and macOS**. Linux installations can use a
+git checkout of ComfyUI and the Linux x86-64 installer or the source setup script.
+
 - **ComfyUI 0.38.0 or later**, running on Python 3.13 or later, with frontend 1.53 or later.
 - **Python 3.13 or later** to run the setup script. It can be any Python on the machine; it doesn't
   have to be ComfyUI's.
@@ -112,21 +115,30 @@ environment doesn't need boto3 or the deadline package.
 
 ## Installing
 
-### Linux x86_64, Windows x64 and macOS Apple Silicon installer
+### Linux, Windows and macOS installer
 
 Quit ComfyUI, then run the installer for your platform:
 
-- Linux x86_64 (Ubuntu 24.04): `DeadlineCloudForComfyUISubmitter-linux-x64-installer.run`.
-  Make it executable with `chmod +x` first. Use `--mode text` for a terminal install.
-- Windows x64: `DeadlineCloudForComfyUISubmitter-windows-x64-installer.exe`.
-- macOS Apple Silicon: `DeadlineCloudForComfyUISubmitter-osx-installer.app`.
+| Platform | Installer |
+|---|---|
+| Linux x86-64 | `DeadlineCloudForComfyUISubmitter-linux-x64-installer.run` |
+| Windows x64 | `DeadlineCloudForComfyUISubmitter-windows-x64-installer.exe` |
+| macOS Apple Silicon | `DeadlineCloudForComfyUISubmitter-osx-installer.app` |
 
-The Linux installer targets glibc-based x86_64 systems; Linux ARM and musl/Alpine are not
-supported. Linux installer support is experimental: source integration has CPU coverage on
-Ubuntu 24.04 with Python 3.13, while packaged dependency loading on Python 3.13/3.14 and native
-installer lifecycle validation remain pending.
+The Linux installer targets glibc-based x86-64 systems. Linux ARM and musl/Alpine are not supported.
 
-Choose the ComfyUI folder whose `custom_nodes` folder loads your extensions:
+On Linux, make the downloaded installer executable and run it as your regular user:
+
+```sh
+chmod u+x DeadlineCloudForComfyUISubmitter-linux-x64-installer.run
+./DeadlineCloudForComfyUISubmitter-linux-x64-installer.run
+```
+
+For a terminal-only Linux installation, pass `--mode text`, or use the unattended
+command below. A desktop with `zenity` is needed for the panel's native file/folder
+dialogs; the panel also accepts typed paths.
+
+Choose the folder whose `custom_nodes` ComfyUI loads extensions from:
 
 - Comfy Desktop: the `ComfyUI` folder inside the build's folder, such as
   `~/ComfyUI-Installs/ComfyUI/ComfyUI`. The installer suggests the first build that Comfy Desktop
@@ -134,7 +146,20 @@ Choose the ComfyUI folder whose `custom_nodes` folder loads your extensions:
 - A git clone or the Windows portable build: the `ComfyUI` folder that contains `main.py`.
 - ComfyUI started with `--base-directory`: that folder.
 
+On Linux, the installer looks for Desktop's build list at
+`~/.local/share/comfyui-desktop-2/installations.json`, following
+[Comfy Desktop's default data directory](https://github.com/Comfy-Org/Comfy-Desktop/blob/v1.1.10/src/main/lib/paths.ts).
+The installer checks that the first build's `ComfyUI/custom_nodes` folder exists
+before suggesting it. Choose the folder explicitly if Desktop uses another data location.
+
 To install without prompts, pass `--mode unattended --comfyui-directory /path/to/ComfyUI`.
+On Linux, for example:
+
+```sh
+./DeadlineCloudForComfyUISubmitter-linux-x64-installer.run \
+  --mode unattended --comfyui-directory "$HOME/ComfyUI"
+```
+
 `--prefix` sets the installation folder, which holds the uninstaller. It's
 `~/DeadlineCloudForComfyUISubmitter` by default.
 
@@ -184,7 +209,8 @@ source/dependencies and preserves existing payload JSON settings. Optional
 `COMFYUI_DEADLINE_CONFIG` can point to another file. Normal farm/queue defaults use the Deadline
 Cloud SDK's per-user settings. Uninstall before choosing a different ComfyUI folder.
 
-To uninstall, run `uninstall` in the installation folder. It removes the owned payload,
+To uninstall, run `uninstall` on Linux, `uninstall.exe` on Windows, or `uninstall.app` on macOS
+in the installation folder. On Linux, add `--mode unattended` for removal without prompts. It removes the owned payload,
 including its local JSON, and removes the loader/pointer from ComfyUI. SDK per-user settings,
 explicitly external configuration files and unrelated files in the host extension folder are
 preserved. An edited loader, unmanaged extension or another prefix's registration
@@ -508,6 +534,8 @@ any Origin that does not match the request's scheme, host and port.
 
 See [DEVELOPMENT.md](DEVELOPMENT.md).
 
+- [Local integration tests](test/integ/README.md): run `hatch run integ:test` against a local
+  ComfyUI checkout with generated model fixtures and fake Deadline Cloud tools.
 - [Contributing](CONTRIBUTING.md): DCO sign-offs and conventional PR titles and commits.
 - [Code of conduct](CODE_OF_CONDUCT.md).
 - [Security reporting](SECURITY.md).

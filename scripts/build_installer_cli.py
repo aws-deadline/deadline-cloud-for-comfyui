@@ -133,7 +133,7 @@ def _not_allowed_if_env_var_set(
     "--install-builder-path",
     type=Path,
     callback=_mutually_exclude(["install_builder_s3_bucket"]),
-    help="The path to the InstallBuilder builder executable",
+    help="The InstallBuilder installation directory containing bin/builder",
 )
 @click.option(
     "--install-builder-s3-bucket",

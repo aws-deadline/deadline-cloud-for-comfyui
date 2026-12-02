@@ -30,7 +30,6 @@ def builder(monkeypatch):
 
 
 def test_linux_build_selects_native_target_and_returns_run_file(builder, monkeypatch, tmp_path):
-    monkeypatch.setattr(builder.platform, "system", lambda: "Linux")
     monkeypatch.setattr(builder.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(builder.platform, "libc_ver", lambda: ("glibc", "2.39"))
     monkeypatch.setattr(builder, "setup_install_builder", lambda **kwargs: tmp_path)
@@ -57,19 +56,10 @@ def test_linux_build_selects_native_target_and_returns_run_file(builder, monkeyp
     ).read_text() == "fixture"
 
 
-@pytest.mark.parametrize(
-    ("system", "machine", "libc"),
-    [
-        ("Darwin", "arm64", ""),
-        ("Linux", "aarch64", "glibc"),
-        ("Linux", "x86_64", "musl"),
-        ("Linux", "x86_64", ""),
-    ],
-)
-def test_linux_build_rejects_incompatible_host_before_bundling(
-    builder, monkeypatch, tmp_path, system, machine, libc
+@pytest.mark.parametrize("machine,libc", [("aarch64", "glibc"), ("x86_64", "musl")])
+def test_linux_build_rejects_incompatible_hosts_before_bundling(
+    builder, monkeypatch, tmp_path, machine, libc
 ):
-    monkeypatch.setattr(builder.platform, "system", lambda: system)
     monkeypatch.setattr(builder.platform, "machine", lambda: machine)
     monkeypatch.setattr(builder.platform, "libc_ver", lambda: (libc, ""))
     monkeypatch.setattr(
@@ -79,7 +69,7 @@ def test_linux_build_rejects_incompatible_host_before_bundling(
         builder, "build_deps_bundle", lambda: pytest.fail("must reject before bundling")
     )
 
-    with pytest.raises(RuntimeError, match="glibc-based Linux x86_64 host"):
+    with pytest.raises(RuntimeError, match="glibc-based x86_64 host"):
         builder.build_installer(
             tmp_path, tmp_path / "project.xml", tmp_path, "Linux", True, "0.0.0"
         )
