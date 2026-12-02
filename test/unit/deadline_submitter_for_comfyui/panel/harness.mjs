@@ -294,8 +294,9 @@ if (scenario === "answer-confirmation") {
   await planning;
   await ui.submit();
   result.jobs = jobs();
-} else if (scenario === "queue-template-value") {
-  // Conda Packages is a queue parameter that the job template also defines, as comfy.
+} else if (scenario === "queue-template-value" || scenario === "queue-template-pinned") {
+  // Conda Packages is a queue parameter that the job template also defines, as comfy. The server
+  // limits it to this ComfyUI's release, such as comfy<0.47, when it knows the version.
   state.queue = {
     parameters: [{ name: "CondaPackages", type: "STRING", default: "" }],
     storageProfiles: [],
@@ -303,6 +304,9 @@ if (scenario === "answer-confirmation") {
   state.plan.parameters = [
     { name: "CondaPackages", type: "STRING", default: "comfy", userInterface: { control: "HIDDEN" } },
   ];
+  if (scenario === "queue-template-pinned") {
+    state.plan.values = { ...state.plan.values, CondaPackages: "comfy<0.47" };
+  }
   const sent = async () => {
     state.submission = null;
     await ui.submit();
@@ -312,7 +316,9 @@ if (scenario === "answer-confirmation") {
   const field = state.queue.parameters[0];
   result.shown = ui.__queueParameterValue(field);
   result.unedited = await sent();
-  ui.editQueueParameter("CondaPackages", "comfy my-nodes");
+  // With the limit, the artist asks for the newest comfy instead.
+  const edit = scenario === "queue-template-pinned" ? "comfy" : "comfy my-nodes";
+  ui.editQueueParameter("CondaPackages", edit);
   result.edited = await sent();
   ui.editQueueParameter("CondaPackages", "");
   result.cleared = await sent();

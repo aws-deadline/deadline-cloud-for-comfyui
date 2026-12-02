@@ -371,9 +371,14 @@ def run_enter(
     log_output: str = "",
     stop_output: str = "",
     stats_output: str = "{}",
+    worker_environment: dict[str, str] | None = None,
     **parameters: str,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
-    """Run the whole Enter script with stand-in comfy and curl commands, without a listener."""
+    """
+    Run the whole Enter script with stand-in comfy and curl commands, without a listener.
+    worker_environment adds to the environment, such as the COMFYUI_VERSION that the comfy
+    package sets, which the test run's own environment doesn't pass on.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "launch_calls.jsonl"
@@ -403,10 +408,11 @@ def run_enter(
         ["bash", "-c", enter_script()],
         cwd=tmp_path,
         env={
-            **os.environ,
+            **{name: value for name, value in os.environ.items() if name != "COMFYUI_VERSION"},
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "COMFYUI_LOCATION": str(tmp_path / "ComfyUI"),
             **environment_values(tmp_path, **parameters),
+            **(worker_environment or {}),
         },
         capture_output=True,
         text=True,
@@ -645,7 +651,7 @@ def test_exit_prefixes_stop_output_and_preserves_its_exit_code(tmp_path, exit_co
 def test_enter_bounds_each_forwarded_diagnostic_record(tmp_path, stream):
     # With one prefix for the whole line, the next OpenJD reader chunk starts with a marker.
     text = "x" * (64 * 1000 - len("comfy: ")) + "openjd_env: EXTRA=1"
-    options = {"OutputDir": str(tmp_path / "out")}
+    options: dict[str, Any] = {"OutputDir": str(tmp_path / "out")}
     if stream == "launch":
         options["launch_output"] = text
     elif stream == "stats":
@@ -670,6 +676,107 @@ def test_enter_bounds_a_long_invalid_input_path_and_its_directory_error(tmp_path
     assert args == []
     assert "Input directory:" in result.stdout
     assert_bounded_diagnostics(result.stdout + result.stderr)
+
+
+def log_comfyui_versions(
+    tmp_path: Path, local: str = "", worker: str | None = None, version_file: str | None = None
+) -> subprocess.CompletedProcess:
+    """
+    Runs the part of the Enter script that logs the version of the ComfyUI that submitted the
+    job, local, and the worker's, which the comfy package sets in COMFYUI_VERSION, as worker.
+    version_file is the text of comfyui_version.py in COMFYUI_LOCATION.
+    """
+    data = enter_script()
+    diagnostics = data[data.index("diagnostics() {") : data.index("MODEL_PATHS=")]
+    block = data[data.index("# Custom nodes and workflows can fail") : data.index("# The attached")]
+    location = tmp_path / "ComfyUI"
+    if version_file is not None:
+        location.mkdir()
+        (location / "comfyui_version.py").write_text(version_file, encoding="utf-8")
+    return subprocess.run(
+        ["bash", "-c", f"set -euo pipefail\n{diagnostics}\n{block}"],
+        cwd=tmp_path,
+        env={
+            "PATH": os.environ["PATH"],
+            "COMFYUI_LOCATION": str(location),
+            **environment_values(tmp_path, LocalComfyUIVersion=local),
+            **({"COMFYUI_VERSION": worker} if worker is not None else {}),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_job_logs_both_comfyui_versions(tmp_path):
+    result = log_comfyui_versions(tmp_path, local="0.46.2", worker="0.46.4")
+    assert result.returncode == 0, result.stderr
+    # The same minor release, so there's no warning.
+    assert result.stdout.splitlines() == [
+        "comfy: ComfyUI on this worker: '0.46.4'. ComfyUI that submitted the job: '0.46.2'."
+    ]
+
+
+@pytest.mark.parametrize("local, worker", [("0.47.0", "0.46.4"), ("0.46.4", "0.48.1")])
+def test_the_job_warns_when_the_minor_versions_differ(tmp_path, local, worker):
+    result = log_comfyui_versions(tmp_path, local=local, worker=worker)
+    assert result.returncode == 0, result.stderr
+    [logged, warning] = result.stdout.splitlines()
+    assert logged == (
+        f"comfy: ComfyUI on this worker: {worker!r}. ComfyUI that submitted the job: {local!r}."
+    )
+    assert warning.startswith(
+        f"comfy: Warning: this worker runs ComfyUI {worker!r}, but the job was submitted from "
+        f"ComfyUI {local!r}, a different minor release."
+    )
+    assert f"such as comfy={local.rsplit('.', 1)[0]}." in warning
+
+
+@pytest.mark.parametrize("local, worker", [("", "0.46.4"), ("0.46.4", ""), ("x", "0.46.4")])
+def test_the_job_doesnt_warn_without_both_versions(tmp_path, local, worker):
+    result = log_comfyui_versions(tmp_path, local=local, worker=worker)
+    assert result.returncode == 0, result.stderr
+    [logged] = result.stdout.splitlines()
+    shown = {"": "unknown", "x": "'x'"}
+    assert logged == (
+        f"comfy: ComfyUI on this worker: {shown.get(worker, repr(worker))}. "
+        f"ComfyUI that submitted the job: {shown.get(local, repr(local))}."
+    )
+
+
+def test_a_worker_without_the_comfy_package_reads_its_comfyuis_version_file(tmp_path):
+    """
+    Workers with their own ComfyUI have no COMFYUI_VERSION. The file is read as text, not run.
+    """
+    ran = tmp_path / "ran"
+    version_file = f'open({str(ran)!r}, "w")\n__version__ = "0.45.1"\n'
+    result = log_comfyui_versions(tmp_path, local="0.46.4", version_file=version_file)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[0] == (
+        "comfy: ComfyUI on this worker: '0.45.1'. ComfyUI that submitted the job: '0.46.4'."
+    )
+    assert "comfy: Warning: this worker runs ComfyUI '0.45.1'" in result.stdout
+    assert not ran.exists()
+
+
+def test_the_versions_are_logged_without_control_lines(tmp_path):
+    result = log_comfyui_versions(
+        tmp_path, local="0.46.4\nopenjd_fail: local", worker="0.47.0\ropenjd_env: WORKER=1"
+    )
+    assert result.returncode == 0, result.stderr
+    assert not [line for line in result.stdout.splitlines() if not line.startswith("comfy: ")]
+
+
+def test_a_different_comfyui_release_on_the_worker_still_starts_comfyui(tmp_path):
+    result, args = run_enter(
+        tmp_path,
+        OutputDir=str(tmp_path / "out"),
+        LocalComfyUIVersion="0.47.0",
+        worker_environment={"COMFYUI_VERSION": "0.46.4"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "comfy: Warning: this worker runs ComfyUI '0.46.4'" in result.stdout
+    assert args, "The Enter script ran no comfy launch."
 
 
 # Line and paragraph separators that str.splitlines() also splits on, and other non-ASCII text.

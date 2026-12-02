@@ -156,6 +156,23 @@ parameterDefinitions:
   description: >
     If you have a Queue Environment that creates a Conda environment from a parameter called CondaPackages, this
     will set the default packages to use for the job. The comfy package provides ComfyUI and comfy-cli.
+    The ComfyUI Submitter limits comfy to releases no newer than the ComfyUI that submits the
+    job, such as comfy<0.47 for ComfyUI 0.46.4, so the job gets the newest 0.46 patch, or an older
+    release when the channel doesn't have 0.46.
+- name: LocalComfyUIVersion
+  type: STRING
+  maxLength: 64
+  userInterface:
+    # The submitter fills it in.
+    control: HIDDEN
+    label: Local ComfyUI Version
+    groupLabel: Software Environment
+  default: ""
+  description: >
+    The version of the ComfyUI that submitted the job, such as 0.46.4. The job logs it with the
+    worker's ComfyUI version, and warns when their minor versions differ, since custom nodes and
+    workflows can fail on a ComfyUI release other than the one they were made with. Empty when
+    it isn't known.
 
 jobEnvironments:
 - name: ComfyUIServer
@@ -175,6 +192,7 @@ jobEnvironments:
     COMFYUI_SERVER_START_TIMEOUT: "{{Param.ServerStartTimeout}}"
     COMFYUI_WORKFLOW_FILE: "{{Param.WorkflowFile}}"
     COMFYUI_WORKFLOW_TIMEOUT: "{{Param.WorkflowTimeout}}"
+    COMFYUI_LOCAL_VERSION: "{{Param.LocalComfyUIVersion}}"
   script:
     actions:
       onEnter:
@@ -285,6 +303,51 @@ jobEnvironments:
             2>&1 | diagnostics
         mkdir -p -- "$BASE_DIR/custom_nodes" "$COMFYUI_OUTPUT_DIR" "$INPUT_DIR" \
             2>&1 | diagnostics
+
+        # Custom nodes and workflows can fail on a ComfyUI release other than the one they were
+        # made with. Log the version of the ComfyUI that submitted the job next to this worker's,
+        # which the comfy conda package sets in COMFYUI_VERSION, and warn when their minor
+        # versions differ. The job runs either way.
+        python - <<'PY' 2>&1 | diagnostics || true
+        import os
+        import re
+        from pathlib import Path
+
+
+        def release(version):
+            match = re.match(r"v?([0-9]{1,9})\.([0-9]{1,9})(?![0-9])", version)
+            return (int(match[1]), int(match[2])) if match else None
+
+
+        def shown(version):
+            return repr(version) if version else "unknown"
+
+
+        local = os.environ.get("COMFYUI_LOCAL_VERSION", "")
+        worker = os.environ.get("COMFYUI_VERSION", "")
+        location = os.environ.get("COMFYUI_LOCATION", "")
+        if not worker and location:
+            # A ComfyUI that the workers provide, instead of the comfy package, has its version
+            # in this file. It's read as text, not run.
+            try:
+                text = (Path(location) / "comfyui_version.py").read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                text = ""
+            found = re.search(r"^__version__\s*=\s*[\"']([^\"'\r\n]{1,64})[\"']", text, re.M)
+            worker = found[1] if found else ""
+        print(
+            f"ComfyUI on this worker: {shown(worker)}. "
+            f"ComfyUI that submitted the job: {shown(local)}."
+        )
+        if release(local) and release(worker) and release(local) != release(worker):
+            major, minor = release(local)
+            print(
+                f"Warning: this worker runs ComfyUI {worker!r}, but the job was submitted from "
+                f"ComfyUI {local!r}, a different minor release. Custom nodes and workflows can "
+                "fail on a ComfyUI release other than the one they were made with. Conda Packages "
+                f"chooses the comfy package's release, such as comfy={major}.{minor}."
+            )
+        PY
 
         # The attached packs' pip dependencies go into a virtual environment layered on the conda
         # environment, which comfy launch uses because VIRTUAL_ENV is set. The constraints keep

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -50,6 +52,18 @@ def find_submission(submitted: Path, job_name: str) -> Submission:
             found.append(Submission(directory.name, directory / "bundle", request))
     assert len(found) == 1, f"Expected one job named {job_name!r}, found {len(found)}."
     return found[0]
+
+
+def checkout_comfyui_version() -> str:
+    """
+    The version in the comfyui_version.py of the ComfyUI checkout that the tests run, which the
+    server reads to limit the job's comfy package.
+    """
+    checkout = Path(os.environ["COMFYUI_PATH"].strip()).expanduser().resolve()
+    text = (checkout / "comfyui_version.py").read_text(encoding="utf-8")
+    found = re.search(r"^__version__\s*=\s*[\"']([^\"']+)[\"']", text, re.MULTILINE)
+    assert found, f"{checkout / 'comfyui_version.py'} has no __version__."
+    return found[1]
 
 
 def _yaml(value: Any) -> list[str]:
@@ -107,9 +121,15 @@ def check_parameters(
     # The queue environment installs the comfy conda package, which provides ComfyUI and
     # comfy-cli on the worker, from CondaPackages, and from the channels in CondaChannels: the
     # queue's, with deadline-cloud-v2 before deadline-cloud, as the other submitters send them.
+    # The package is no newer than the ComfyUI that submitted the job, such as comfy<0.47 for
+    # 0.46.0, and the job logs that ComfyUI's version.
+    version = checkout_comfyui_version()
+    spec = submit.comfy_spec(version)
+    assert spec, f"The checkout's version {version!r} isn't a ComfyUI version."
     expected = {
-        "CondaPackages": "comfy",
+        "CondaPackages": spec,
         "CondaChannels": "deadline-cloud-v2 deadline-cloud",
+        "LocalComfyUIVersion": version,
         **expected,
     }
     wrong = {name: values.get(name) for name in expected if values.get(name) != expected[name]}

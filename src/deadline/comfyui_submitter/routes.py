@@ -45,6 +45,7 @@ from .get_local_assets import (
 from .submit import (
     DEFAULT_WORKFLOW_NAME,
     FOLDER_LOADERS,
+    LOCAL_COMFYUI_VERSION_PARAMETER,
     PICKER_KINDS,
     SubmitError,
     TaskLists,
@@ -53,6 +54,8 @@ from .submit import (
     check_job_settings,
     check_parameter_values,
     check_task_count,
+    comfy_spec,
+    comfyui_version_values,
     create_job_bundle,
     host_requirements,
     job_description,
@@ -391,6 +394,43 @@ def _log_block(text: str) -> str:
     return text.rstrip().replace("\r\n", "\n").replace("\n", "\n    ").replace("\r", "\\r")
 
 
+def _comfyui_version() -> str | None:
+    """
+    The version of the ComfyUI this extension runs in, such as 0.46.4, from the comfyui_version
+    module that ComfyUI's main.py and server.py import, and that /system_stats reports. None when
+    there's none, such as in a ComfyUI release older than that module. It's read once, when ComfyUI
+    loads the extension, and logged with what it means for the jobs' Conda Packages.
+    """
+    try:
+        import comfyui_version
+
+        version = getattr(comfyui_version, "__version__", None)
+    except ImportError as e:
+        version, reason = None, f"it has no comfyui_version module ({e})"
+    else:
+        reason = f"its comfyui_version module has the version {version!r}"
+    spec = comfy_spec(version)
+    if spec is None:
+        logger.warning(
+            "Deadline Cloud Submitter: couldn't read this ComfyUI's version, since %s. Jobs keep "
+            "the job template's Conda Packages, such as comfy, which installs the newest comfy "
+            "conda package.",
+            _log_value(reason),
+        )
+        return None
+    logger.info(
+        "Deadline Cloud Submitter: this is ComfyUI %s, so jobs install the newest comfy conda "
+        "package that isn't a newer release, with %s in Conda Packages, unless it's changed.",
+        version,
+        spec,
+    )
+    return version
+
+
+# The version of this ComfyUI. By default, jobs install a comfy conda package no newer than it.
+COMFYUI_VERSION = _comfyui_version()
+
+
 # An ARN's account and resource, such as an assumed role's session name, which is often an email.
 _ARN = re.compile(r"\b(arn:aws[\w-]*:[\w-]*:[\w-]*:)\d{12}:[^\s\"',;]*")
 _ACCESS_KEY_ID = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")
@@ -556,6 +596,10 @@ def _prepare(
         )
     prepared.values["OutputDir"] = folder_paths.get_output_directory()
     prepared.values["InputDir"] = str(input_dir)
+    # Conda Packages with a comfy package no newer than this ComfyUI, which the panel shows and
+    # the artist can change, and this ComfyUI's version, for the job to log.
+    definitions = read_job_template(template).get("parameterDefinitions") or []
+    prepared.values.update(comfyui_version_values(definitions, COMFYUI_VERSION))
     # A template without Model Directory can't map attached models on the worker.
     if template_defines_parameter(template, "ModelDirectory"):
         prepared.local_models, prepared.model_directories = _local_model_paths(
@@ -1253,6 +1297,10 @@ async def _build_bundle(
     hidden = _hidden_paths(definitions)
     shown = {key: value for key, value in parameters.items() if key not in hidden}
     values = {**filled, **shown, "WorkflowFile": str(workflow_path)}
+    # The job logs this ComfyUI's version, which only the submitter knows.
+    values.pop(LOCAL_COMFYUI_VERSION_PARAMETER, None)
+    if LOCAL_COMFYUI_VERSION_PARAMETER in filled:
+        values[LOCAL_COMFYUI_VERSION_PARAMETER] = filled[LOCAL_COMFYUI_VERSION_PARAMETER]
     # Attached files are only mapped through these directories, so they win over the panel's values.
     if staged.model_dir is not None:
         values["ModelDirectory"] = str(staged.model_dir)

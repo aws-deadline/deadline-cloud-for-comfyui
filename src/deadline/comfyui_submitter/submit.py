@@ -205,6 +205,74 @@ def resolve_conda_channels(config: dict[str, Any] | None = None) -> str | None:
     return " ".join(str(channels).split()) or None
 
 
+# The job parameters for the conda packages that the queue environment installs, and for the
+# version of the ComfyUI that submits the job, which the job logs.
+CONDA_PACKAGES_PARAMETER = "CondaPackages"
+LOCAL_COMFYUI_VERSION_PARAMETER = "LocalComfyUIVersion"
+# The conda package that provides ComfyUI and comfy-cli on the workers.
+COMFY_PACKAGE = "comfy"
+# A ComfyUI version, such as 0.46.4, as its comfyui_version module and /system_stats give it. It's
+# at most 64 characters, the job parameter's maxLength, without spaces or quotes.
+_COMFYUI_VERSION = re.compile(
+    r"v?(\d{1,9})\.(\d{1,9})(?:\.\d{1,9})?(?:[.+-]?[A-Za-z0-9][A-Za-z0-9.+-]{0,30})?", re.ASCII
+)
+
+
+def comfyui_release(version: Any) -> tuple[int, int] | None:
+    """The major and minor numbers of a ComfyUI version such as "0.46.4", or None if it isn't one."""
+    match = _COMFYUI_VERSION.fullmatch(version) if isinstance(version, str) else None
+    return (int(match[1]), int(match[2])) if match else None
+
+
+def comfy_spec(version: Any) -> str | None:
+    """
+    The conda package spec for the newest comfy package that's no newer than a ComfyUI version's
+    release: comfy<0.47 for ComfyUI 0.46.4. Conda then installs the newest 0.46 patch, or the
+    newest older release when the channel doesn't have 0.46 yet. None if version isn't a ComfyUI
+    version. It has no space before "<", since queue environments split Conda Packages on spaces
+    into package specs.
+    """
+    release = comfyui_release(version)
+    if release is None:
+        return None
+    major, minor = release
+    return f"{COMFY_PACKAGE}<{major}.{minor + 1}"
+
+
+def pin_comfy_package(packages: Any, version: Any) -> str | None:
+    """
+    packages, such as a job template's default Conda Packages, with each comfy that has no version
+    replaced by comfy_spec(version): "comfy<0.47 my-nodes" for "comfy my-nodes" and ComfyUI
+    0.46.4. A comfy with a version of its own, such as comfy=0.45, is kept. None when nothing
+    changes: packages has no comfy without a version, or version isn't a ComfyUI version.
+    """
+    spec = comfy_spec(version)
+    words = packages.split() if isinstance(packages, str) else []
+    if spec is None or COMFY_PACKAGE not in words:
+        return None
+    return " ".join(spec if word == COMFY_PACKAGE else word for word in words)
+
+
+def comfyui_version_values(definitions: Iterable[Any], version: str | None) -> dict[str, str]:
+    """
+    The job parameter values that keep a job's ComfyUI from being newer than the ComfyUI that
+    submits it, for a job template whose parameters are definitions: its default Conda Packages,
+    pinned by pin_comfy_package, and Local ComfyUI Version, for the job to log. Only those the
+    template defines, and none without a ComfyUI version.
+    """
+    if comfyui_release(version) is None:
+        return {}
+    defined = {d.get("name"): d for d in definitions if isinstance(d, dict)}
+    values = {}
+    if LOCAL_COMFYUI_VERSION_PARAMETER in defined:
+        values[LOCAL_COMFYUI_VERSION_PARAMETER] = str(version)
+    packages = defined.get(CONDA_PACKAGES_PARAMETER)
+    pinned = pin_comfy_package(packages.get("default"), version) if packages else None
+    if pinned:
+        values[CONDA_PACKAGES_PARAMETER] = pinned
+    return values
+
+
 def parse_cli_version(output: str) -> tuple[int, ...] | None:
     """Parses `deadline --version` output, for example "deadline, version 0.60.10"."""
     match = re.search(r"version (\d+)\.(\d+)\.(\d+)", output)

@@ -2,8 +2,9 @@
 """
 What the job template needs from the comfy conda package, which provides ComfyUI on the workers.
 
-The package puts comfy-cli 1.22 or later on the PATH as `comfy`, and sets COMFYUI_LOCATION to a
-ComfyUI checkout. It's built for x86_64 Linux only, and it has no ComfyUI-Manager. So a job starts
+The package puts comfy-cli 1.22 or later on the PATH as `comfy`, sets COMFYUI_LOCATION to a
+ComfyUI checkout, and COMFYUI_VERSION to its version, which is the package's. It's built for x86_64
+Linux only, and it has no ComfyUI-Manager. So a job starts
 ComfyUI with `comfy launch --background`, always passes it --base-directory, which needs a
 custom_nodes/ folder, and runs the workflow with `comfy run --where local`. test_template_script.py
 checks the rest of the launch: its listen address, port and directories, the arguments it refuses,
@@ -19,7 +20,9 @@ from collections.abc import Sequence
 
 import pytest
 
-from .test_template_script import TEMPLATE, comfy_calls, run_enter, run_task
+from deadline.comfyui_submitter import submit
+
+from .test_template_script import TEMPLATE, comfy_calls, log_comfyui_versions, run_enter, run_task
 
 POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="The stand-in comfy is a POSIX script")
 
@@ -67,7 +70,8 @@ def assert_supported_commands(calls: list[list[str]]) -> None:
 def test_conda_packages_installs_the_comfy_package():
     """
     The queue environment installs the CondaPackages packages on the worker. Without comfy, the
-    job has no ComfyUI or comfy-cli to run.
+    job has no ComfyUI or comfy-cli to run. The submitter limits a comfy without a version to
+    releases no newer than the ComfyUI that submits the job, such as comfy<0.47 for 0.46.4.
     """
     parameters = {p["name"]: p for p in TEMPLATE["parameterDefinitions"]}
     assert "CondaPackages" in parameters, "The job template has no CondaPackages parameter."
@@ -76,6 +80,27 @@ def test_conda_packages_installs_the_comfy_package():
     assert (
         parameter.get("default") == "comfy"
     ), f"CondaPackages doesn't default to comfy: {parameter}"
+
+
+def test_the_job_logs_the_comfyui_version_that_submitted_it():
+    """
+    The submitter fills in Local ComfyUI Version, which the job logs next to the COMFYUI_VERSION
+    that the comfy package sets, and the panel doesn't show.
+    """
+    parameters = {p["name"]: p for p in TEMPLATE["parameterDefinitions"]}
+    parameter = parameters[submit.LOCAL_COMFYUI_VERSION_PARAMETER]
+    assert parameter["type"] == "STRING"
+    assert parameter["default"] == ""
+    assert parameter["userInterface"]["control"] == "HIDDEN"
+    [environment] = TEMPLATE["jobEnvironments"]
+    assert environment["variables"]["COMFYUI_LOCAL_VERSION"] == "{{Param.LocalComfyUIVersion}}"
+
+
+@POSIX_ONLY
+def test_the_job_reads_the_comfy_packages_version(tmp_path):
+    result = log_comfyui_versions(tmp_path, local="0.46.4", worker="0.46.5")
+    assert result.returncode == 0, result.stderr
+    assert "ComfyUI on this worker: '0.46.5'" in result.stdout
 
 
 def test_no_step_has_host_requirements():
