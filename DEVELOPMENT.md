@@ -181,13 +181,20 @@ For the exact `hatch run integ:test` command, focused runs, and troubleshooting,
 
 `bundle_checks.py` checks both bundles the same way. It creates the job from the template and the
 parameter values with openjd-model, as Deadline Cloud does, so a value of the wrong type, out of
-range or missing fails. Conda Packages must be `comfy`, Conda Channels the fake queue's
-`deadline-cloud` with `deadline-cloud-v2` before it, the workflow file must be the API-format
-workflow inside the bundle, and `asset_references.yaml` must list exactly the generated mock
-checkpoint and custom-node pack, without unrelated inputs. What the `comfy` conda package needs of the job template on the
-workers, such as `comfy launch --background` with a base directory that has `custom_nodes/`, is
+range or missing fails. Conda Packages must be `comfy` limited to the ComfyUI checkout's release
+from 0.45 onward, such as `comfy<0.47` for 0.46.0, and plain `comfy` for older or unreadable
+versions. Conda Channels must be the fake queue's `deadline-cloud` with
+`deadline-cloud-v2` before it, the workflow file must be the API-format workflow inside the bundle,
+and `asset_references.yaml` must list exactly the generated mock checkpoint and custom-node pack,
+without unrelated inputs. What the `comfy` conda package needs of the job template on the workers,
+such as `comfy launch --background` with a base directory that has `custom_nodes/`, is
 checked by `test/unit/deadline_submitter_for_comfyui/test_worker_contract.py`, which
 `hatch run test` runs.
+
+`test_comfy_version_default.py` also checks the supported-version happy path from
+the live server's `/system_stats`, through the real `/deadline/plan` response and
+quick submission's captured parameters. It calculates the expected next-minor
+bound independently of the submitter's helper.
 
 The tests need Node.js 22 or later, to build the panel, and a ComfyUI checkout with its
 requirements and PyTorch installed into a virtual environment in it. On macOS, PyPI's PyTorch

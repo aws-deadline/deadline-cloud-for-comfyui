@@ -306,8 +306,16 @@ sends that value with the job. The `comfy` package is published to `deadline-clo
 that you [configure](#configuration), or change in the panel, are sent as they are instead, and
 the `comfy` package has to be in one of them. The panel shows the queue's parameters under
 **Job submission settings**. Clearing one you changed, or its **Use the default**, goes back to
-its default rather than sending an empty value. **Conda Packages** shows the job's `comfy`. To
-add packages, keep `comfy` in the list, as in `comfy my-custom-nodes`.
+its default rather than sending an empty value.
+
+**Conda Packages** defaults to a `comfy` package no newer than the ComfyUI you submit from, such
+as `comfy<0.47` for ComfyUI 0.46.4, since a newer ComfyUI on the worker can break your custom
+nodes. Conda installs the newest 0.46 release in the queue's channels, or an older one if they
+don't have 0.46 yet. If the submitter can't read ComfyUI's version, it keeps `comfy`, the newest
+release. The Deadline Cloud conda channels have `comfy` 0.45 and later. From an older ComfyUI,
+jobs install the newest `comfy`, and the panel warns that your custom nodes might not work on it. To choose another release, change it in the panel, for example to `comfy=0.47` or
+`comfy`. Write a version limit without a space, as in `comfy<0.47`. To add packages, keep the
+`comfy` spec in the list, as in `comfy<0.47 my-custom-nodes`.
 
 Each task runs the workflow for up to **Workflow Timeout**, 6 hours (21600 seconds) by default,
 under **Advanced settings > Timeouts**. `comfy run` also waits that long for ComfyUI to report

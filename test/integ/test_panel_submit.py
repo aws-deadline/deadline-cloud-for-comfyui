@@ -112,7 +112,7 @@ def test_panel_submit(
     }
     check_bundle(
         submission,
-        comfy.base_directory,
+        comfy,
         description=DESCRIPTION,
         host_requirements=HOST_REQUIREMENTS,
         parameters={"OutputDir": output_dir, "WorkflowTimeout": str(WORKFLOW_TIMEOUT)},

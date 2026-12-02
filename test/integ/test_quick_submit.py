@@ -33,5 +33,5 @@ def test_quick_submit(page: Page, comfy: ComfyUI, golden_image: Path, tmp_path: 
     expect(row.get_by_role("button", name="Copy job ID")).to_be_visible()
     assert submission.request["farmId"] == FARM_ID
     assert submission.request["queueId"] == QUEUE_ID
-    check_bundle(submission, comfy.base_directory)
+    check_bundle(submission, comfy)
     check_rendered_job(submission, comfy, golden_image, tmp_path / "worker")

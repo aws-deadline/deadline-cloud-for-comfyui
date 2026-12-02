@@ -53,11 +53,13 @@ from .submit import (
     check_job_settings,
     check_parameter_values,
     check_task_count,
+    comfy_spec,
     create_job_bundle,
     host_requirements,
     job_description,
     load_config,
     local_node_packs,
+    old_comfyui_warning,
     parse_bool,
     picker_command,
     plan_task_lists,
@@ -391,6 +393,25 @@ def _log_block(text: str) -> str:
     return text.rstrip().replace("\r\n", "\n").replace("\n", "\n    ").replace("\r", "\\r")
 
 
+def _comfyui_version() -> str | None:
+    """This ComfyUI's version, from the comfyui_version module its server imports, or None."""
+    try:
+        import comfyui_version
+    except ImportError:
+        return None
+    version = getattr(comfyui_version, "__version__", None)
+    return version if isinstance(version, str) else None
+
+
+# By default, jobs install a comfy conda package no newer than this ComfyUI's release.
+COMFYUI_VERSION = _comfyui_version()
+COMFY_SPEC = comfy_spec(COMFYUI_VERSION)
+if COMFY_SPEC:
+    logger.info("Deadline Cloud Submitter: jobs install %s by default.", COMFY_SPEC)
+elif old_comfyui_warning(COMFYUI_VERSION):
+    logger.warning("Deadline Cloud Submitter: %s", old_comfyui_warning(COMFYUI_VERSION))
+
+
 # An ARN's account and resource, such as an assumed role's session name, which is often an email.
 _ARN = re.compile(r"\b(arn:aws[\w-]*:[\w-]*:[\w-]*:)\d{12}:[^\s\"',;]*")
 _ACCESS_KEY_ID = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")
@@ -556,6 +577,21 @@ def _prepare(
         )
     prepared.values["OutputDir"] = folder_paths.get_output_directory()
     prepared.values["InputDir"] = str(input_dir)
+    # A comfy package no newer than this ComfyUI, which the panel shows and the artist can change,
+    # when the template's Conda Packages is plain comfy.
+    conda_packages = next(
+        (
+            parameter.get("default")
+            for parameter in read_job_template(template).get("parameterDefinitions") or []
+            if isinstance(parameter, dict) and parameter.get("name") == "CondaPackages"
+        ),
+        None,
+    )
+    if conda_packages == "comfy":
+        if COMFY_SPEC:
+            prepared.values["CondaPackages"] = COMFY_SPEC
+        elif warning := old_comfyui_warning(COMFYUI_VERSION):
+            prepared.warnings.append(warning)
     # A template without Model Directory can't map attached models on the worker.
     if template_defines_parameter(template, "ModelDirectory"):
         prepared.local_models, prepared.model_directories = _local_model_paths(
