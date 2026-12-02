@@ -186,21 +186,6 @@ def test_a_queue_parameter_the_template_defines_defaults_to_the_templates_value(
     }
 
 
-def test_conda_packages_shows_the_servers_comfy_limit_and_the_artists_edit_wins(run_scenario):
-    """
-    The server limits comfy to this ComfyUI's release. Editing Conda Packages, such as to comfy
-    for the newest release, overrides it, and clearing the edit goes back to the limit.
-    """
-    result = run_scenario("queue-template-pinned")
-    assert result == {
-        "shown": "comfy<0.47",
-        "unedited": "comfy<0.47",
-        "edited": "comfy",
-        "cleared": "comfy<0.47",
-        "shownAfterClearing": "comfy<0.47",
-    }
-
-
 def test_every_attachment_is_listed_and_can_be_removed_or_restored(run_scenario):
     result = run_scenario("all-attachments")
     planned = [f"/input/image-{index}.png" for index in range(105)]

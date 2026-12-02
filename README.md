@@ -63,9 +63,8 @@ When you submit, the extension:
    the job is created, or when you cancel. A failed submission's bundle is kept for a day, to look
    into or submit again.
 3. Submits the job bundle with the Deadline Cloud library, with these parameters filled in. The
-   panel shows **Job name**, **Output Directory** with **Browse…**, and the queue environment's
-   **Conda Packages** under **Job submission settings**, and what you change there wins. It
-   doesn't show the others:
+   panel shows **Job name**, and **Output Directory** with **Browse…**, and what you change there
+   wins. It doesn't show the others:
 
    | Parameter | Value |
    |---|---|
@@ -75,8 +74,6 @@ When you submit, the extension:
    | Input Directory | ComfyUI's input directory, so load nodes on the worker find the attached input files |
    | Model Directory | The bundle's folder of attached models, so ComfyUI on the worker finds them |
    | Custom Nodes Directory | The bundle's folder of attached custom node packs |
-   | Conda Packages | The `comfy` package, no newer than this ComfyUI's release, such as `comfy<0.47` for ComfyUI 0.46.4. See [The job](#the-job). |
-   | Local ComfyUI Version | This ComfyUI's version, which the job logs next to the worker's |
 
 4. Shows the hashing and upload progress, asks you to confirm when Deadline Cloud would (for
    example, to upload files outside the storage profile), and then shows the job ID. Follow the
@@ -311,24 +308,13 @@ the `comfy` package has to be in one of them. The panel shows the queue's parame
 **Job submission settings**. Clearing one you changed, or its **Use the default**, goes back to
 its default rather than sending an empty value.
 
-**Conda Packages** shows the job's `comfy`, limited to releases no newer than the ComfyUI you
-submit from: `comfy<0.47` for ComfyUI 0.46.4. The workflow and its custom nodes come from your
-ComfyUI, and a newer ComfyUI release on the worker can break custom nodes. Conda installs the
-newest 0.46 patch release in the queue's channels, or the newest older release when they don't
-have 0.46 yet. The submitter reads the version from ComfyUI's `comfyui_version` module, the
-version that `/system_stats` reports, and logs it when ComfyUI starts. When it can't read it, it
-logs a warning and the job keeps `comfy`, the newest package. A
-[custom job template](#configuration) whose Conda Packages names `comfy` without a version is
-limited the same way, and one with a version, such as `comfy=0.45`, is kept.
-
-To install another release, change **Conda Packages** before you submit: `comfy=0.47` for the
-newest 0.47 patch release, or `comfy` for the newest release. To add packages, keep the `comfy`
-spec in the list, as in `comfy<0.47 my-custom-nodes`. Write a version limit without a space, as
-in `comfy<0.47`, since the queue environment splits Conda Packages into package specs at spaces.
-
-The job's log shows both versions before ComfyUI starts, from **Local ComfyUI Version** and the
-`COMFYUI_VERSION` that the `comfy` package sets, or a worker's own ComfyUI's
-`comfyui_version.py`. It warns, and runs the job anyway, when their minor versions differ.
+**Conda Packages** defaults to a `comfy` package no newer than the ComfyUI you submit from, such
+as `comfy<0.47` for ComfyUI 0.46.4, since a newer ComfyUI on the worker can break your custom
+nodes. Conda installs the newest 0.46 release in the queue's channels, or an older one if they
+don't have 0.46 yet. If the submitter can't read ComfyUI's version, it keeps `comfy`, the newest
+release. To choose another release, change it in the panel, for example to `comfy=0.47` or
+`comfy`. Write a version limit without a space, as in `comfy<0.47`. To add packages, keep the
+`comfy` spec in the list, as in `comfy<0.47 my-custom-nodes`.
 
 Each task runs the workflow for up to **Workflow Timeout**, 6 hours (21600 seconds) by default,
 under **Advanced settings > Timeouts**. `comfy run` also waits that long for ComfyUI to report

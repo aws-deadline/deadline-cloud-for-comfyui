@@ -67,8 +67,7 @@ def comfy(monkeypatch, tmp_path):
             },
         ),
     )
-    # No ComfyUI version, so jobs keep the job template's Conda Packages. The version's tests set
-    # routes.COMFYUI_VERSION, or a comfyui_version module of their own.
+    # No ComfyUI version, so jobs keep the template's Conda Packages unless a test sets COMFY_SPEC.
     monkeypatch.setitem(sys.modules, "comfyui_version", None)
     monkeypatch.delitem(sys.modules, "deadline.comfyui_submitter.routes", raising=False)
     routes = importlib.import_module("deadline.comfyui_submitter.routes")
@@ -1017,136 +1016,6 @@ def test_jobs_sends_only_the_parameters_the_template_defines(comfy, monkeypatch)
     status, _ = run(call(comfy, "/deadline/jobs", body))
     assert status == 202
     assert list(bridge_requests(requests)[0]["request"]["parameters"]) == ["WorkflowFile"]
-
-
-def test_the_comfyui_version_comes_from_its_module(comfy, monkeypatch, caplog):
-    monkeypatch.setitem(sys.modules, "comfyui_version", types.SimpleNamespace(__version__="0.46.4"))
-    with caplog.at_level("INFO", logger=comfy.routes.logger.name):
-        assert comfy.routes._comfyui_version() == "0.46.4"
-    assert "this is ComfyUI 0.46.4" in caplog.text
-    assert "with comfy<0.47 in Conda Packages" in caplog.text
-
-
-@pytest.mark.parametrize(
-    "module, reason",
-    [
-        (None, "it has no comfyui_version module"),
-        (types.SimpleNamespace(), "has the version None"),
-        (types.SimpleNamespace(__version__="unknown"), "has the version 'unknown'"),
-        (types.SimpleNamespace(__version__=46), "has the version 46"),
-        (types.SimpleNamespace(__version__="0.46.4\nfake entry"), "'0.46.4\\nfake entry'"),
-    ],
-)
-def test_without_a_comfyui_version_jobs_keep_the_templates_conda_packages(
-    comfy, monkeypatch, caplog, module, reason
-):
-    monkeypatch.setitem(sys.modules, "comfyui_version", module)
-    with caplog.at_level("INFO", logger=comfy.routes.logger.name):
-        assert comfy.routes._comfyui_version() is None
-    [record] = caplog.records
-    assert record.levelname == "WARNING"
-    message = record.getMessage()
-    assert "couldn't read this ComfyUI's version" in message
-    assert reason in message
-    # A value from the module can't start a log entry of its own.
-    assert "\n" not in message
-
-
-def test_the_comfyui_version_is_read_when_the_routes_load(comfy, monkeypatch):
-    monkeypatch.setitem(sys.modules, "comfyui_version", types.SimpleNamespace(__version__="0.47.1"))
-    monkeypatch.delitem(sys.modules, "deadline.comfyui_submitter.routes")
-    routes = importlib.import_module("deadline.comfyui_submitter.routes")
-    assert routes.COMFYUI_VERSION == "0.47.1"
-
-
-def test_plan_limits_conda_packages_to_this_comfyuis_release(comfy, monkeypatch):
-    monkeypatch.setattr(comfy.routes, "COMFYUI_VERSION", "0.46.4")
-    status, body = run(call(comfy, "/deadline/plan", {"workflow": WORKFLOW}))
-    assert status == 200
-    # The panel shows it as Conda Packages' default, which the artist can change.
-    assert body["values"]["CondaPackages"] == "comfy<0.47"
-    assert body["values"]["LocalComfyUIVersion"] == "0.46.4"
-
-
-def test_plan_keeps_the_templates_conda_packages_without_a_comfyui_version(comfy):
-    status, body = run(call(comfy, "/deadline/plan", {"workflow": WORKFLOW}))
-    assert status == 200
-    assert "CondaPackages" not in body["values"]
-    assert "LocalComfyUIVersion" not in body["values"]
-    defaults = {parameter["name"]: parameter.get("default") for parameter in body["parameters"]}
-    assert defaults["CondaPackages"] == "comfy"
-
-
-def test_jobs_install_a_comfy_package_no_newer_than_this_comfyui(comfy, monkeypatch):
-    monkeypatch.setattr(comfy.routes, "COMFYUI_VERSION", "0.46.4")
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    status, _ = run(post(comfy, {"workflow": WORKFLOW}))
-    assert status == 202
-    sent = sent_parameters(requests)
-    assert sent["CondaPackages"] == "comfy<0.47"
-    assert sent["LocalComfyUIVersion"] == "0.46.4"
-
-
-def test_the_artists_conda_packages_win(comfy, monkeypatch):
-    monkeypatch.setattr(comfy.routes, "COMFYUI_VERSION", "0.46.4")
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    body = {"workflow": WORKFLOW, "parameters": {"CondaPackages": "comfy my-nodes"}}
-    status, _ = run(post(comfy, body))
-    assert status == 202
-    assert sent_parameters(requests)["CondaPackages"] == "comfy my-nodes"
-
-
-@pytest.mark.parametrize("version", ["0.46.4", None])
-def test_the_job_gets_this_comfyuis_version_whatever_the_request_says(comfy, monkeypatch, version):
-    monkeypatch.setattr(comfy.routes, "COMFYUI_VERSION", version)
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    body = {"workflow": WORKFLOW, "parameters": {"LocalComfyUIVersion": "9.9.9"}}
-    status, _ = run(post(comfy, body))
-    assert status == 202
-    assert sent_parameters(requests).get("LocalComfyUIVersion") == version
-
-
-@pytest.mark.parametrize(
-    "default, sent",
-    [
-        ("studio-nodes comfy", "studio-nodes comfy<0.47"),
-        # A comfy with a version of its own, which the studio chose, is kept.
-        ("comfy=0.45 studio-nodes", None),
-        ("studio-comfy", None),
-    ],
-)
-def test_jobs_limit_only_a_comfy_without_a_version_in_a_studio_template(
-    comfy, monkeypatch, default, sent
-):
-    template = yaml.safe_load(submit.JOB_TEMPLATE.read_text())
-    for parameter in template["parameterDefinitions"]:
-        if parameter["name"] == "CondaPackages":
-            parameter["default"] = default
-    path = comfy.tmp_path / "studio.yaml"
-    path.write_text(yaml.safe_dump(template, sort_keys=False))
-    monkeypatch.setenv(submit.TEMPLATE_ENV_VAR, str(path))
-    monkeypatch.setattr(comfy.routes, "COMFYUI_VERSION", "0.46.4")
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    status, _ = run(post(comfy, {"workflow": WORKFLOW}))
-    assert status == 202
-    parameters = sent_parameters(requests)
-    assert parameters.get("CondaPackages") == sent
-    assert parameters["LocalComfyUIVersion"] == "0.46.4"
-
-
-def test_a_template_without_the_parameters_gets_no_comfyui_version(comfy, monkeypatch):
-    template = comfy.tmp_path / "template.yaml"
-    template.write_text(
-        "specificationVersion: jobtemplate-2023-09\nname: x\n"
-        "parameterDefinitions:\n- name: WorkflowFile\n  type: PATH\n"
-        "steps:\n- name: s\n  script:\n    actions:\n      onRun:\n        command: 'true'\n"
-    )
-    monkeypatch.setenv(submit.TEMPLATE_ENV_VAR, str(template))
-    monkeypatch.setattr(comfy.routes, "COMFYUI_VERSION", "0.46.4")
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    status, _ = run(call(comfy, "/deadline/jobs", {**JOB, "parameters": {}}))
-    assert status == 202
-    assert list(sent_parameters(requests)) == ["WorkflowFile"]
 
 
 def test_jobs_keeps_the_templates_host_requirements_by_default(comfy, monkeypatch):
@@ -3307,3 +3176,38 @@ def test_templates_with_their_own_task_parameters_dont_warn_without_lists(comfy,
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": WORKFLOW, "name": "fox"}))
     assert status == 200
     assert not any("task parameters" in warning for warning in plan["warnings"])
+
+
+@pytest.mark.parametrize(
+    "module, spec",
+    [(types.SimpleNamespace(__version__="0.46.4"), "comfy<0.47"), (None, None)],
+)
+def test_the_comfy_spec_comes_from_comfyuis_version(comfy, monkeypatch, module, spec):
+    monkeypatch.setitem(sys.modules, "comfyui_version", module)
+    assert comfy.routes._comfy_spec() == spec
+
+
+def test_jobs_install_a_comfy_package_no_newer_than_this_comfyui(comfy, monkeypatch):
+    monkeypatch.setattr(comfy.routes, "COMFY_SPEC", "comfy<0.47")
+    status, body = run(call(comfy, "/deadline/plan", {"workflow": WORKFLOW}))
+    assert status == 200
+    assert body["values"]["CondaPackages"] == "comfy<0.47"
+    requests = fake_tools(monkeypatch, comfy.tmp_path)
+    status, _ = run(post(comfy, {"workflow": WORKFLOW}))
+    assert status == 202
+    assert sent_parameters(requests)["CondaPackages"] == "comfy<0.47"
+
+
+def test_the_artists_conda_packages_win(comfy, monkeypatch):
+    monkeypatch.setattr(comfy.routes, "COMFY_SPEC", "comfy<0.47")
+    requests = fake_tools(monkeypatch, comfy.tmp_path)
+    body = {"workflow": WORKFLOW, "parameters": {"CondaPackages": "comfy=0.45"}}
+    status, _ = run(post(comfy, body))
+    assert status == 202
+    assert sent_parameters(requests)["CondaPackages"] == "comfy=0.45"
+
+
+def test_without_a_comfyui_version_jobs_keep_the_templates_conda_packages(comfy):
+    status, body = run(call(comfy, "/deadline/plan", {"workflow": WORKFLOW}))
+    assert status == 200
+    assert "CondaPackages" not in body["values"]

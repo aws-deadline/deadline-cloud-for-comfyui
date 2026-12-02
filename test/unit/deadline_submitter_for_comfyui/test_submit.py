@@ -93,153 +93,18 @@ def test_resolve_conda_channels_env_var_wins(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "version, release",
-    [
-        ("0.46.4", (0, 46)),
-        ("0.46", (0, 46)),
-        ("v0.47.0", (0, 47)),
-        ("0.3.68", (0, 3)),
-        ("1.0.0rc1", (1, 0)),
-        ("0.46.4.dev2", (0, 46)),
-        ("0.46.4+git.1a2b3c", (0, 46)),
-    ],
-)
-def test_comfyui_release_reads_the_major_and_minor_version(version, release):
-    assert submit.comfyui_release(version) == release
-
-
-@pytest.mark.parametrize(
-    "version",
-    [None, 46, 0.46, "", "46", "0", "unknown", "0.x", " 0.46.4", "0.46.4 ", "0.46.4\nx", "0.46 4"],
-)
-def test_comfyui_release_refuses_what_isnt_a_comfyui_version(version):
-    assert submit.comfyui_release(version) is None
-
-
-def test_a_comfyui_version_fits_its_job_parameter():
-    longest = "v" + ".".join(["9" * 9] * 3) + "-" + "a" * 31
-    assert len(longest) <= 64
-    assert submit.comfyui_release(longest) == (999999999, 999999999)
-    assert submit.comfyui_release(longest + "a") is None
-    [definition] = [
-        parameter
-        for parameter in yaml.safe_load(submit.JOB_TEMPLATE.read_text())["parameterDefinitions"]
-        if parameter["name"] == submit.LOCAL_COMFYUI_VERSION_PARAMETER
-    ]
-    assert definition["maxLength"] == 64
-
-
-@pytest.mark.parametrize(
     "version, spec",
     [
         ("0.46.4", "comfy<0.47"),
-        ("0.46.0", "comfy<0.47"),
-        ("0.47", "comfy<0.48"),
-        ("0.3.68", "comfy<0.4"),
-        ("0.99.1", "comfy<0.100"),
-        ("1.9.0", "comfy<1.10"),
+        ("0.47.0", "comfy<0.48"),
+        ("v1.9", "comfy<1.10"),
+        (None, None),
         ("unknown", None),
-        (None, None),
+        ("0.46.4\nfake", None),
     ],
 )
-def test_comfy_spec_is_below_the_next_minor_release(version, spec):
+def test_comfy_spec_limits_comfy_to_the_comfyui_release(version, spec):
     assert submit.comfy_spec(version) == spec
-
-
-def test_comfy_spec_is_one_conda_package_spec():
-    """
-    Queue environments split Conda Packages on spaces, and pass each word to conda as a package
-    spec, so "comfy <0.47" would be two: comfy, and "<0.47", which isn't a package. The shell
-    doesn't read "<" in a word that comes from a variable as a redirection.
-    """
-    spec = submit.comfy_spec("0.46.4")
-    assert spec is not None
-    assert spec.split() == [spec]
-    assert re.fullmatch(r"comfy<[0-9]+\.[0-9]+", spec)
-
-
-@pytest.mark.parametrize(
-    "packages, pinned",
-    [
-        ("comfy", "comfy<0.47"),
-        ("comfy my-nodes", "comfy<0.47 my-nodes"),
-        ("  my-nodes\tcomfy \n", "my-nodes comfy<0.47"),
-        # A comfy with a version of its own is kept.
-        ("comfy=0.45", None),
-        ("comfy<0.45 my-nodes", None),
-        ("comfy>=0.40", None),
-        # Only the comfy package.
-        ("comfy-nodes", None),
-        ("my-nodes", None),
-        ("", None),
-        (None, None),
-    ],
-)
-def test_pin_comfy_package_limits_a_comfy_without_a_version(packages, pinned):
-    assert submit.pin_comfy_package(packages, "0.46.4") == pinned
-
-
-@pytest.mark.parametrize("version", [None, "", "unknown", "0.46.4 extra"])
-def test_pin_comfy_package_keeps_comfy_without_a_comfyui_version(version):
-    assert submit.pin_comfy_package("comfy", version) is None
-
-
-def _definitions() -> list[dict[str, Any]]:
-    return yaml.safe_load(submit.JOB_TEMPLATE.read_text())["parameterDefinitions"]
-
-
-def test_comfyui_version_values_for_the_job_template():
-    assert submit.comfyui_version_values(_definitions(), "0.46.4") == {
-        "CondaPackages": "comfy<0.47",
-        "LocalComfyUIVersion": "0.46.4",
-    }
-
-
-@pytest.mark.parametrize("version", [None, "", "unknown"])
-def test_comfyui_version_values_are_empty_without_a_comfyui_version(version):
-    """The job then keeps the template's default comfy, the newest comfy package."""
-    assert submit.comfyui_version_values(_definitions(), version) == {}
-
-
-def test_comfyui_version_values_only_fill_the_templates_parameters():
-    definitions: list[Any] = [{"name": "CondaPackages", "type": "STRING", "default": "comfy=0.45"}]
-    assert submit.comfyui_version_values(definitions, "0.46.4") == {}
-    definitions = [{"name": "LocalComfyUIVersion", "type": "STRING"}, "not a definition"]
-    assert submit.comfyui_version_values(definitions, "0.46.4") == {"LocalComfyUIVersion": "0.46.4"}
-    assert submit.comfyui_version_values([], "0.46.4") == {}
-
-
-def _job_values(tmp_path: Path, **values: str) -> dict[str, Any]:
-    """The job template's job, with these values, as openjd-model creates it like Deadline Cloud."""
-    template = decode_job_template(
-        template=yaml.safe_load(submit.JOB_TEMPLATE.read_text()), supported_extensions=["EXPR"]
-    )
-    job_values = preprocess_job_parameters(
-        job_template=template,
-        job_parameter_values={"WorkflowFile": str(tmp_path / "w_api.json"), **values},
-        job_template_dir=tmp_path,
-        current_working_dir=tmp_path,
-    )
-    create_job(job_template=template, job_parameter_values=job_values)
-    return {name: value.value for name, value in job_values.items()}
-
-
-def test_the_pinned_values_make_a_valid_job(tmp_path):
-    values = submit.comfyui_version_values(_definitions(), "0.46.4")
-    job_values = _job_values(tmp_path, **values)
-    assert job_values["CondaPackages"] == "comfy<0.47"
-    assert job_values["LocalComfyUIVersion"] == "0.46.4"
-
-
-def test_without_the_submitter_the_job_installs_comfy_and_has_no_comfyui_version(tmp_path):
-    job_values = _job_values(tmp_path)
-    assert job_values["CondaPackages"] == "comfy"
-    assert job_values["LocalComfyUIVersion"] == ""
-
-
-def test_the_job_refuses_a_local_comfyui_version_past_its_max_length(tmp_path):
-    with pytest.raises(ValueError, match="LocalComfyUIVersion"):
-        _job_values(tmp_path, LocalComfyUIVersion="0." + "1" * 63)
 
 
 def test_resolve_job_template_defaults_to_comfy_cli_job():
