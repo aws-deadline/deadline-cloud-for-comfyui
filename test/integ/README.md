@@ -83,6 +83,14 @@ hatch run integ:test test/integ -k quick
 
 ## What the mock workflow checks
 
+`test_comfy_version_default.py` checks the supported-version happy path separately:
+it reads the running ComfyUI's `/system_stats`, independently calculates the next-minor
+upper bound, and checks both the real `/deadline/plan` response and the parameters
+captured after quick submission. On ComfyUI 0.47.0, both must contain
+`CondaPackages: comfy<0.48`. It does not call the production version-spec helper
+to calculate its expectation. This case skips on versions older than 0.45, whose
+fallback is covered by unit tests.
+
 Both `test_quick_submit.py` and `test_panel_submit.py` run the same canonical
 synthetic graph from `workflows/mock_image_workflow_ui.json`:
 
