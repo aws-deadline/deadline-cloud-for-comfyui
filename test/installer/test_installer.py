@@ -21,7 +21,9 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.skipif(
-    sys.platform not in ("darwin", "win32"), reason="The installers are for macOS and Windows"
+    sys.platform not in ("darwin", "win32", "linux")
+    or (sys.platform == "linux" and platform.machine().lower() != "x86_64"),
+    reason="The installers are for Linux x86_64, macOS Apple Silicon and Windows x64",
 )
 
 EXTENSION_NAME = "deadline-cloud-for-comfyui"
@@ -38,6 +40,10 @@ class Installation:
 
     @property
     def extension(self) -> Path:
+        return self.prefix / "custom_nodes" / EXTENSION_NAME
+
+    @property
+    def registration(self) -> Path:
         return self.comfyui / "custom_nodes" / EXTENSION_NAME
 
 
@@ -46,6 +52,8 @@ def installer_path() -> Path:
     path = "DeadlineCloudForComfyUISubmitter-{platform}-installer.{ext}"
     if platform.system() == "Darwin":
         path = path.format(platform="osx", ext="app")
+    elif platform.system() == "Linux":
+        path = path.format(platform="linux-x64", ext="run")
     else:
         path = path.format(platform="windows-x64", ext="exe")
 
@@ -75,7 +83,7 @@ def _make_comfyui(path: Path) -> Path:
     return comfyui
 
 
-def _installer_args(installer_path: Path, prefix: Path, comfyui: Path) -> list[str]:
+def _installer_args(installer_path: Path, prefix: Path, comfyui: Path | None) -> list[str]:
     return [
         str(installer_path),
         # The Deadline Cloud submitter installer runs this installer with these options.
@@ -87,8 +95,7 @@ def _installer_args(installer_path: Path, prefix: Path, comfyui: Path) -> list[s
         "user",
         "--prefix",
         str(prefix),
-        "--comfyui-directory",
-        str(comfyui),
+        *(["--comfyui-directory", str(comfyui)] if comfyui is not None else []),
         "--enable-components",
         COMPONENT_NAME,
     ]
@@ -106,6 +113,8 @@ def _run_installer(installer_path: Path, tmp_path: Path) -> Installation:
 def _validate_files(installation: Installation) -> None:
     if platform.system() == "Darwin":
         uninstaller = "uninstall.app"
+    elif platform.system() == "Linux":
+        uninstaller = "uninstall"
     else:
         uninstaller = "uninstall.exe"
 
@@ -113,6 +122,18 @@ def _validate_files(installation: Installation) -> None:
     top_level_dir = [f.name for f in installation.prefix.iterdir()]
     assert "installer_version.txt" in top_level_dir
     assert uninstaller in top_level_dir
+    assert (installation.prefix / "comfyui_directory.txt").read_text(encoding="utf-8") == str(
+        installation.comfyui.resolve()
+    )
+
+    assert (installation.prefix / "comfyui_loader_sha256.txt").is_file()
+    assert (installation.registration / "deadline_payload_path.txt").read_text(
+        encoding="utf-8"
+    ) == str(installation.extension)
+    assert {f.name for f in installation.registration.iterdir()} == {
+        "__init__.py",
+        "deadline_payload_path.txt",
+    }
 
     for name in (
         "__init__.py",
@@ -187,6 +208,8 @@ def per_test_user_installation(installer_path: Path, tmp_path: Path) -> Installa
 def uninstaller_path() -> Path:
     if platform.system() == "Darwin":
         return Path("uninstall.app", "Contents", "MacOS", "installbuilder.sh")
+    if platform.system() == "Linux":
+        return Path("uninstall")
     return Path("uninstall.exe")
 
 
@@ -388,6 +411,18 @@ class TestUserInstall:
     def test_uninstall(self, per_test_user_installation: Installation, uninstaller_path: Path):
         # GIVEN
         installation = per_test_user_installation
+        # These files are created after unpacking and are not in InstallBuilder's file list.
+        # The owned payload must still be removed in full, along with its generated host cache.
+        for runtime_file in (
+            installation.extension
+            / "src/deadline/comfyui_submitter/__pycache__/routes.cpython-313.pyc",
+            installation.extension
+            / "dependencies/deadline/client/__pycache__/runtime.cpython-313.pyc",
+            installation.extension / "deadline_cloud_submitter.json",
+            installation.registration / "__pycache__/__init__.cpython-313.pyc",
+        ):
+            runtime_file.parent.mkdir(parents=True, exist_ok=True)
+            runtime_file.write_bytes(b"runtime-created fixture")
 
         # WHEN
         result = subprocess.run(
@@ -402,17 +437,106 @@ class TestUserInstall:
         # If necessary, wait for up to 1 minute 40 seconds before timing out.
         if platform.system() == "Windows":
             for _ in range(10):
-                if not installation.prefix.exists() and not installation.extension.exists():
+                if not installation.prefix.exists() and not installation.registration.exists():
                     break
                 time.sleep(10)
         assert not installation.prefix.exists()
         assert not installation.extension.exists()
+        assert not installation.registration.exists()
         # The rest of ComfyUI, including other extensions, is left alone.
         assert (installation.comfyui / "main.py").is_file()
         assert (installation.comfyui / "custom_nodes" / "other-node" / "__init__.py").is_file()
 
 
-@pytest.mark.parametrize("problem", ["no custom_nodes", "a clone of the extension"])
+def test_upgrade_recovers_target_and_preserves_settings(installer_path: Path, tmp_path: Path):
+    """The combined installer upgrades directly, without running the old uninstaller."""
+    installation = _run_installer(installer_path, tmp_path / "Artist installation é")
+    config = installation.extension / "deadline_cloud_submitter.json"
+    settings = '{"conda_channels": "studio conda-forge"}\n'
+    config.write_text(settings, encoding="utf-8")
+    stale_panel = installation.extension / "src/deadline/comfyui_submitter/web/obsolete.js"
+    stale_panel.write_text("// no longer part of this release\n")
+    stale_dependency = installation.extension / "dependencies/obsolete_dependency.py"
+    stale_dependency.write_text("# no longer part of this release\n")
+
+    # Omit the target, as a later combined-installer run does. The stored prefix
+    # must recover the original host rather than fall back to another ComfyUI.
+    subprocess.run(_installer_args(installer_path, installation.prefix, None), check=True)
+
+    _validate_files(installation)
+    assert config.read_text(encoding="utf-8") == settings
+    assert not stale_panel.exists()
+    assert not stale_dependency.exists()
+    assert (installation.comfyui / "custom_nodes/other-node/__init__.py").is_file()
+
+
+def test_upgrade_cannot_change_the_managed_target(installer_path: Path, tmp_path: Path):
+    installation = _run_installer(installer_path, tmp_path / "First installation")
+    other_comfyui = _make_comfyui(tmp_path / "Second installation")
+    config = installation.extension / "deadline_cloud_submitter.json"
+    config.write_text('{"conda_channels": "studio"}', encoding="utf-8")
+    before = config.read_bytes()
+
+    result = subprocess.run(
+        _installer_args(installer_path, installation.prefix, other_comfyui),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    _validate_files(installation)
+    assert config.read_bytes() == before
+    assert not (other_comfyui / "custom_nodes" / EXTENSION_NAME).exists()
+
+
+def test_a_different_prefix_cannot_take_over_an_installation(installer_path: Path, tmp_path: Path):
+    installation = _run_installer(installer_path, tmp_path / "First installer")
+    other_prefix = tmp_path / "Other installer"
+
+    result = subprocess.run(
+        _installer_args(installer_path, other_prefix, installation.comfyui),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    _validate_files(installation)
+    assert not (other_prefix / "installer_version.txt").exists()
+
+
+@pytest.mark.parametrize("relative", [".", "src", "dependencies"])
+def test_upgrade_rejects_redirected_directories(
+    installer_path: Path, tmp_path: Path, relative: str
+):
+    installation = _run_installer(installer_path, tmp_path / "Original installer")
+    redirected = installation.extension / relative
+    protected = tmp_path / "Protected directory"
+    shutil.move(str(redirected), protected)
+    if platform.system() == "Windows":
+        # Junction creation needs no Developer Mode or administrator permission.
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(redirected), str(protected)], check=True)
+    else:
+        redirected.symlink_to(protected, target_is_directory=True)
+    sentinel = protected / "must-survive.txt"
+    sentinel.write_text("must survive", encoding="utf-8")
+
+    result = subprocess.run(
+        _installer_args(installer_path, installation.prefix, installation.comfyui),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert sentinel.read_text(encoding="utf-8") == "must survive"
+    assert (protected / ("__init__.py" if relative == "." else "deadline")).exists()
+
+
+@pytest.mark.parametrize(
+    "problem", ["no custom_nodes", "a clone of the extension", "a clone with dependencies"]
+)
 def test_invalid_comfyui_folders_are_rejected(installer_path: Path, tmp_path: Path, problem: str):
     # GIVEN
     prefix = tmp_path / "dne"
@@ -421,9 +545,11 @@ def test_invalid_comfyui_folders_are_rejected(installer_path: Path, tmp_path: Pa
     if problem == "no custom_nodes":
         shutil.rmtree(comfyui / "custom_nodes")
     else:
-        # Uninstalling removes the extension folder, so the installer mustn't take over a clone.
+        # The installer must not replace a clone with its owned loader.
         extension.mkdir()
         (extension / "__init__.py").write_text("# a clone\n")
+        if problem == "a clone with dependencies":
+            (extension / "dependencies").mkdir()
 
     # WHEN
     result = subprocess.run(
@@ -439,7 +565,10 @@ def test_invalid_comfyui_folders_are_rejected(installer_path: Path, tmp_path: Pa
     if problem == "no custom_nodes":
         assert not extension.exists()
     else:
-        assert [f.name for f in extension.iterdir()] == ["__init__.py"]
+        expected_files = {"__init__.py"}
+        if problem == "a clone with dependencies":
+            expected_files.add("dependencies")
+        assert {f.name for f in extension.iterdir()} == expected_files
         assert (extension / "__init__.py").read_text() == "# a clone\n"
 
 
@@ -573,3 +702,18 @@ class TestVerifySigning:
         assert spctl_result.returncode == 0
         # success message is sent to stderr
         assert "accepted" in spctl_result.stderr, "File was not accepted by MacOS"
+
+    @pytest.mark.skipif(platform.system() != "Linux", reason="Only run on Linux")
+    def test_linux_signing(self, installer_path: Path):
+        """The release build supplies a detached signature and trusted signing public key."""
+        gpg = shutil.which("gpg")
+        assert gpg, "gpg not found in PATH"
+        result = subprocess.run(
+            [gpg, "--verify", f"{installer_path}.sig", str(installer_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert "Can't check signature: No public key" not in result.stderr
+        assert result.returncode == 0, result.stderr
+        assert 'Good signature from "AWS Deadline Cloud <aws-deadline@amazon.com>"' in result.stderr

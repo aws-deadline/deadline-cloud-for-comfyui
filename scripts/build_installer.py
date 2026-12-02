@@ -2,6 +2,7 @@
 """Script to create platform-specific ComfyUI submitter installers using InstallBuilder."""
 
 import os
+import platform
 import shutil
 import sys
 import tempfile
@@ -14,6 +15,7 @@ from find_installbuilder import InstallBuilderSelection, get_builder_exe_name
 # This is derived from <installerFilename> in installer/DeadlineCloudForComfyUISubmitter.xml
 # See "Supported Platforms" table in https://releases.installbuilder.com/installbuilder/docs/installbuilder-userguide.html
 INSTALLER_FILENAMES = {
+    "Linux": "DeadlineCloudForComfyUISubmitter-linux-x64-installer.run",
     "Windows": "DeadlineCloudForComfyUISubmitter-windows-x64-installer.exe",
     "MacOS": "DeadlineCloudForComfyUISubmitter-osx-installer.app",
 }
@@ -63,6 +65,9 @@ def setup_install_builder(
 def build_panel(root: Path) -> None:
     """Compile the panel's TypeScript into the web folder that the installer packs."""
     frontend = root / "frontend"
+    node_version = run(["node", "--version"], cwd=frontend).strip()
+    if int(node_version.removeprefix("v").split(".", 1)[0]) < 22:
+        raise RuntimeError(f"The installer build needs Node.js 22 or later; found {node_version}.")
     # The panel only needs TypeScript, so no package's install scripts have to run.
     run("npm ci --ignore-scripts --no-audit --no-fund", cwd=frontend)
     run("npm run build", cwd=frontend)
@@ -89,7 +94,19 @@ def build_installer(
             f"InstallBuilder path '{install_builder_location}' must be a directory containing 'bin/builder'."
         )
 
-    if installer_platform == "MacOS":
+    if installer_platform == "Linux":
+        # Native dependencies are resolved for the build host, not cross-compiled.
+        if (
+            platform.system() != "Linux"
+            or platform.machine().lower() != "x86_64"
+            or platform.libc_ver()[0] != "glibc"
+        ):
+            raise RuntimeError(
+                "Linux installers must be built on a glibc-based Linux x86_64 host "
+                "so the bundled native dependencies match the target."
+            )
+        installbuilder_platform = "linux-x64"
+    elif installer_platform == "MacOS":
         installbuilder_platform = "osx"
     elif installer_platform == "Windows":
         installbuilder_platform = "windows-x64"

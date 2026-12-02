@@ -33,7 +33,7 @@ test = "pytest --no-cov {args:test/integ} -vvv"
 [[envs.all.matrix]]
 python = ["3.13", "3.14"]
 
-# Builds the Windows and macOS installers, as in the other Deadline Cloud integrations.
+# Builds the Linux, Windows and macOS installers, as in the other Deadline Cloud integrations.
 [envs.installer]
 # boto3 downloads InstallBuilder for release builds. click runs the build command.
 dependencies = [

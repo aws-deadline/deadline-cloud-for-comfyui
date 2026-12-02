@@ -9,6 +9,7 @@ on:
         default: Windows
         type: choice
         options:
+        - Linux
         - MacOS
         - Windows
       ref_type:
@@ -27,6 +28,10 @@ on:
         type: choice
         options:
         - mainline
+
+concurrency:
+  group: comfyui-installer-release
+  cancel-in-progress: false
 
 permissions: {}
 

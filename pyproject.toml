@@ -32,7 +32,7 @@ classifiers = [
 # separately. See the README.
 dependencies = []
 
-# The Deadline Cloud library and its dependencies that the Windows and macOS installers bundle.
+# The Deadline Cloud library and its dependencies that the installers bundle.
 # The installer unpacks them next to the extension, outside ComfyUI's environment, and the bridge
 # runs them with ComfyUI's Python. See scripts/deps_bundle.py.
 [dependency-groups]
@@ -118,3 +118,41 @@ source = [
 
 [tool.coverage.report]
 show_missing = true
+
+[tool.semantic_release]
+allow_zero_version = true
+tag_format = "{version}"
+
+[tool.semantic_release.commit_parser_options]
+allowed_tags = [
+    "build",
+    "chore",
+    "ci",
+    "docs",
+    "feat",
+    "fix",
+    "perf",
+    "style",
+    "refactor",
+    "test",
+]
+minor_tags = ["feat"]
+patch_tags = [
+  "chore",
+  "fix",
+  "refactor",
+  "perf",
+]
+
+[tool.semantic_release.publish]
+upload_to_vcs_release = false
+
+[tool.semantic_release.changelog]
+template_dir = ".semantic_release"
+
+[tool.semantic_release.changelog.environment]
+trim_blocks = true
+lstrip_blocks = true
+
+[tool.semantic_release.branches.release]
+match = "(main|release|patch_.*)"

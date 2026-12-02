@@ -1,0 +1,84 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+name: "Release: Publish"
+run-name: "Release: Publish ${{ inputs.tag }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Prepared release tag to build, test, and promote
+        required: true
+        type: string
+
+# Promotion reads mutable staging paths. Hold this lock from the tag rebuild
+# through promotion, including against manual Build Installers runs.
+concurrency:
+  group: comfyui-installer-release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  ValidateRelease:
+    if: >-
+      github.repository == 'aws-deadline/deadline-cloud-for-comfyui' &&
+      github.ref == 'refs/heads/main'
+    uses: aws-deadline/.github/.github/workflows/reusable_tag_release.yml@mainline
+    permissions:
+      contents: read
+    secrets: inherit
+    with:
+      tag: ${{ inputs.tag }}
+
+  UnitTests:
+    needs: ValidateRelease
+    uses: ./.github/workflows/code_quality.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ needs.ValidateRelease.outputs.tag }}
+
+  BuildInstaller:
+    needs: [ValidateRelease, UnitTests]
+    uses: aws-deadline/.github/.github/workflows/reusable_build_installers.yml@mainline
+    permissions:
+      contents: read
+      id-token: write
+    secrets: inherit
+    with:
+      ref_type: tags
+      ref: ${{ needs.ValidateRelease.outputs.tag }}
+      oses: "['Linux', 'Windows', 'MacOS']"
+      environment: release
+      project_name: deadline-cloud-for-comfyui
+
+  ReleaseInstaller:
+    needs: [ValidateRelease, BuildInstaller]
+    uses: aws-deadline/.github/.github/workflows/reusable_release_installers.yml@mainline
+    permissions:
+      contents: read
+      id-token: write
+    secrets: inherit
+    with:
+      tag: ${{ needs.ValidateRelease.outputs.tag }}
+      oses: "['Linux', 'Windows', 'MacOS']"
+      project_name: deadline-cloud-for-comfyui
+
+  Release:
+    needs: [ValidateRelease, ReleaseInstaller]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.ValidateRelease.outputs.tag }}
+          persist-credentials: false
+      - name: Create release completion record
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          RELEASE_TAG: ${{ needs.ValidateRelease.outputs.tag }}
+        run: |
+          python .github/scripts/get_latest_changelog.py > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
