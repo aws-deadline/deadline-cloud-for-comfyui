@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import difflib
 import json
-import os
 import re
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
-from conftest import MOCK_MODEL_BYTES, MOCK_MODEL_NAME, QUEUE_PARAMETERS, TEST_NODE_PACK
+from conftest import MOCK_MODEL_BYTES, MOCK_MODEL_NAME, QUEUE_PARAMETERS, TEST_NODE_PACK, ComfyUI
 from openjd.model import create_job, decode_job_template, preprocess_job_parameters
 
 from deadline.comfyui_submitter import submit
@@ -109,11 +109,7 @@ def check_parameters(
     # The queue environment installs the comfy conda package, which provides ComfyUI and
     # comfy-cli on the worker, from CondaPackages, and from the channels in CondaChannels: the
     # queue's, with deadline-cloud-v2 before deadline-cloud, as the other submitters send them.
-    # The package is no newer than the ComfyUI checkout's release, such as comfy<0.47 for 0.46.4.
-    version_file = Path(os.environ["COMFYUI_PATH"]).expanduser() / "comfyui_version.py"
-    version = re.search(r'__version__\s*=\s*["\']([^"\']+)', version_file.read_text())
     expected = {
-        "CondaPackages": submit.comfy_spec(version[1] if version else None) or "comfy",
         "CondaChannels": "deadline-cloud-v2 deadline-cloud",
         **expected,
     }
@@ -162,17 +158,30 @@ def check_asset_references(submission: Submission) -> None:
 
 def check_bundle(
     submission: Submission,
-    base_directory: Path,
+    comfy: ComfyUI,
     description: str | None = None,
     host_requirements: dict[str, Any] | None = None,
     parameters: dict[str, str] | None = None,
 ) -> None:
     """
-    Every check of a submitted bundle, for a ComfyUI started with this --base-directory. The
-    template's replaced fields and the parameter values are the ones the test changed.
+    Every check of a submitted bundle. The template's replaced fields and the parameter values
+    are the ones the test changed.
     """
     template = check_template(submission, description, host_requirements)
+    # Use the running server's version, independently of the submitter's version-spec helper.
+    with urllib.request.urlopen(f"{comfy.url}/system_stats", timeout=10) as response:
+        version = json.load(response)["system"]["comfyui_version"]
+    release = (
+        re.fullmatch(r"v?(\d+)\.(\d+)(?:\.\d+)?", version) if isinstance(version, str) else None
+    )
+    conda_packages = "comfy"
+    if release is not None:
+        major, minor = int(release[1]), int(release[2])
+        if (major, minor) >= (0, 45):
+            conda_packages = f"comfy<{major}.{minor + 1}"
+    base_directory = comfy.base_directory
     expected = {
+        "CondaPackages": conda_packages,
         "InputDir": str(base_directory / "input"),
         "OutputDir": str(base_directory / "output"),
         "ModelDirectory": str(Path(submission.request["bundleDir"]) / "local_models"),
