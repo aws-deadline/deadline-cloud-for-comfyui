@@ -1915,6 +1915,8 @@ def test_plan_warns_about_models_with_no_local_file(comfy, monkeypatch):
     assert status == 200
     assert body["localModels"] == []
     assert "m.safetensors won't be attached" in body["warnings"][0]
+    # The artist can act on it: the default template has no setting for models on the workers.
+    assert "Put it in this machine's ComfyUI models folder" in body["warnings"][0]
 
 
 def test_jobs_attaches_local_models_through_model_directory(comfy, monkeypatch):

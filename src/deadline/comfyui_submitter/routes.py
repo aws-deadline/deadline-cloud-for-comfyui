@@ -708,8 +708,9 @@ def _model_warnings(workflow: dict[str, Any], attached: dict[str, Path]) -> list
         return []
     return [
         (
-            f"{', '.join(missing)} won't be attached. The job fails unless the workers already "
-            "have it, for example in a shared models folder."
+            f"{', '.join(missing)} won't be attached. Put it in this machine's ComfyUI models "
+            "folder so that the job attaches it. Otherwise, the job fails unless the workers "
+            "already have it."
         )
     ]
 

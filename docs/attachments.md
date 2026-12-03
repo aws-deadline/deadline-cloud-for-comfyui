@@ -62,9 +62,11 @@ mapped, by the name already in the workflow.
 The panel lists each model by its folder and name, such as `loras/style.safetensors`, since two
 folders can hold files of the same name.
 
-When a model isn't on this machine, the panel warns about it, and the job fails unless the workers
-already have the model. Workers can have models on shared storage through a
-[custom job template](configuration.md#custom-job-templates) that sets `ExtraModelPathsConfig`.
+When a model isn't in ComfyUI's model folders on this machine, the panel warns about it. Put it
+in the right folder, such as `models/diffusion_models`, so that the job attaches it. Otherwise,
+the job fails unless the workers already have the model. Workers can have models on shared
+storage through a [custom job template](configuration.md#custom-job-templates) that sets
+`ExtraModelPathsConfig`.
 
 ## Custom nodes
 
