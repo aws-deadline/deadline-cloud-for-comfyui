@@ -97,11 +97,12 @@ installing without prompts, upgrading, uninstalling and installing from source, 
    <img src="docs/images/toolbar-submit-button.png" width="626" alt="The Submit to Deadline Cloud button in ComfyUI's action bar, next to the Run button.">
 
 3. If you aren't logged in, or your credentials don't work, the **Deadline Cloud** panel opens
-   instead of the popover, with **Job submission settings** open. For a Deadline Cloud monitor
-   profile, click **Log in** and finish logging in with Deadline Cloud monitor, which opens on the
-   desktop of the machine that runs ComfyUI.
+   instead of the popover, with **Job submission settings** open, and **Submit to Deadline Cloud**
+   stays off until you log in. For a Deadline Cloud monitor profile, click **Log in** and finish
+   logging in with Deadline Cloud monitor, which opens on the desktop of the machine that runs
+   ComfyUI.
 
-   <img src="docs/images/panel-not-logged-in.png" width="439" alt="The Deadline Cloud panel showing Not logged in with a Log in button, and Submit turned off.">
+   <img src="docs/images/panel-not-logged-in.png" width="439" alt="The Deadline Cloud panel with Job Properties open and Job submission settings showing Not logged in with a Log in button, and Submit turned off.">
 
 4. Choose the **Farm** and **Queue** under **Job submission settings**, if they aren't chosen yet.
    The panel saves them as your Deadline Cloud defaults. In the popover, **Additional settings**
