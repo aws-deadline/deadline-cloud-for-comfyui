@@ -238,7 +238,7 @@ The script:
    as `.npmrc`, credentials, logs or old builds, isn't copied. The script stops if one of those
    files is a symlink or a Windows junction, since a link can point anywhere. If you cloned the
    repository into `custom_nodes` yourself, it uses that copy where it is.
-3. Finds the Deadline Cloud CLI. If `deadline` 0.60.8 or later is on the `PATH`, and it runs on a
+3. Finds the Deadline Cloud CLI. If `deadline` 0.61.0 or later is on the `PATH`, and it runs on a
    Python the extension can find, it uses that. The panel runs the CLI's own Python, so a
    standalone build of the CLI without one isn't used. Otherwise it creates a Python environment
    inside the extension folder, in `.deadline-cli`, and installs `deadline[gui,console]` and a
@@ -256,7 +256,7 @@ button next to **Run** appear. If they don't, check the ComfyUI server log for l
 |---|---|
 | `--comfyui PATH` | Required. The ComfyUI directory that contains `custom_nodes`, the one with `main.py`. For Comfy Desktop, it's the `ComfyUI` folder inside the installation, such as `~/ComfyUI-Installs/ComfyUI/ComfyUI`. |
 | `--conda-channels "..."` | Optional. By default the submitter uses the queue's default **Conda Channels**, the Deadline Cloud channels, with `deadline-cloud-v2` added before `deadline-cloud`. Pass channels here only if your studio wants every ComfyUI job to use different ones, such as its own channel first, then `conda-forge`. They're used as you give them, without `deadline-cloud-v2` added. It's kept when you rerun the script without it. Pass `""` to go back to the default. |
-| `--deadline-cli PATH` | Use this Deadline Cloud CLI, 0.60.8 or later. The default is the first `deadline` on the `PATH`. |
+| `--deadline-cli PATH` | Use this Deadline Cloud CLI, 0.61.0 or later. The default is the first `deadline` on the `PATH`. |
 | `--private-cli` | Install a private copy of the CLI in the extension folder, even if one is on the `PATH`. |
 | `--link` | Symlink this checkout into `custom_nodes` instead of copying it, for development. |
 | `--force` | Replace a `custom_nodes/deadline-cloud-for-comfyui` folder that isn't a copy this installer made, such as another folder or a git checkout of the extension. Its files, including a checkout's history and uncommitted changes, are deleted. |
@@ -266,7 +266,7 @@ in `.deadline-cli` and its `deadline_cloud_submitter.json`. It doesn't prompt, s
 configuration management such as Ansible. To uninstall, delete the extension folder from
 `custom_nodes`.
 
-Both the script and the extension check that the CLI is version 0.60.8 or later. The job
+Both the script and the extension check that the CLI is version 0.61.0 or later. The job
 also needs botocore 1.43.105 or later in the CLI's Python, which the CLI itself doesn't
 require. The script checks it, and the panel stops before uploading if it's too old.
 

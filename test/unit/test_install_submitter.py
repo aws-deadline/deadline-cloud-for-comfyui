@@ -58,7 +58,7 @@ def installed_files(folder: Path) -> set[Path]:
     }
 
 
-def fake_cli(path: Path, version: str = "0.60.10", with_python: bool = True) -> Path:
+def fake_cli(path: Path, version: str = "0.61.0", with_python: bool = True) -> Path:
     """A CLI, by default with a python next to it, like a pip-installed one has."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -351,11 +351,11 @@ def test_install_extension_in_place(tmp_path):
 
 
 def test_check_cli(tmp_path):
-    assert install.check_cli(fake_cli(tmp_path / "deadline")) == "0.60.10"
+    assert install.check_cli(fake_cli(tmp_path / "deadline")) == "0.61.0"
 
 
 def test_check_cli_rejects_old_version(tmp_path):
-    with pytest.raises(install.InstallError, match="0.60.8 or later"):
+    with pytest.raises(install.InstallError, match="0.61.0 or later"):
         install.check_cli(fake_cli(tmp_path / "deadline", version="0.60.3"))
 
 
@@ -368,7 +368,7 @@ def _fake_cli_with_botocore(tmp_path, botocore_version):
 
 
 def test_check_cli_accepts_a_new_enough_sdk(tmp_path):
-    assert install.check_cli(_fake_cli_with_botocore(tmp_path, "1.43.105")) == "0.60.10"
+    assert install.check_cli(_fake_cli_with_botocore(tmp_path, "1.43.105")) == "0.61.0"
 
 
 def test_check_cli_rejects_an_old_sdk(tmp_path):
@@ -377,7 +377,7 @@ def test_check_cli_rejects_an_old_sdk(tmp_path):
 
 
 def test_check_cli_leaves_an_unreadable_sdk_to_submitting(tmp_path):
-    assert install.check_cli(_fake_cli_with_botocore(tmp_path, "unknown")) == "0.60.10"
+    assert install.check_cli(_fake_cli_with_botocore(tmp_path, "unknown")) == "0.61.0"
 
 
 def test_check_cli_rejects_a_cli_without_its_own_python(monkeypatch, tmp_path):
@@ -495,7 +495,7 @@ def test_install_cli_creates_env_and_installs_deadline(monkeypatch, tmp_path):
     env_dir = tmp_path / install.CLI_ENV_DIR_NAME
     assert created == [(env_dir, True)]
     assert commands[0][0] == str(env_dir / "bin" / "python")
-    assert commands[0][-2:] == ["deadline[gui,console]>=0.60.8,<0.61", "boto3>=1.43.105"]
+    assert commands[0][-2:] == ["deadline[gui,console]>=0.61.0,<0.62", "boto3>=1.43.105"]
     assert cli == env_dir / "bin" / "deadline"
 
 
