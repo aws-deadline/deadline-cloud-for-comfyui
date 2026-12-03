@@ -54,8 +54,8 @@ it asks.
 
 The installer keeps the extension, its compiled panel and license files, and the Deadline Cloud
 library and its dependencies, in its installation folder. It adds a small loader, an `__init__.py`
-and a `deadline_payload_path.txt` with the extension's path, to the `custom_nodes` folder of the
-ComfyUI folder you chose. When ComfyUI starts, the loader loads the extension and its panel from
+and a `deadline_payload_path.txt` with the extension's path, in a folder in the `custom_nodes`
+folder of the ComfyUI folder you chose. When ComfyUI starts, the loader loads the extension and its panel from
 the installation folder.
 
 The installer doesn't change ComfyUI's Python environment, its YAML files or its application
