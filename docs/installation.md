@@ -21,7 +21,8 @@ covers the usual installer steps. This page has the details.
 | macOS on Apple Silicon | `DeadlineCloudForComfyUISubmitter-osx-installer.app` |
 
 Quit ComfyUI before you run an installer, and restart it afterwards. The installers run as your
-regular user and don't need administrator rights.
+regular user and don't need administrator rights. The extension isn't part of the Deadline Cloud
+submitter installer, which installs the submitters for other applications: use these installers.
 
 The Linux installer is for glibc-based x86_64 systems. Linux on ARM, and musl-based systems such as
 Alpine, aren't supported. Make the installer executable before you run it:

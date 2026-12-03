@@ -5,7 +5,7 @@ A ComfyUI extension that submits the open workflow to
 next to **Run**, and the workflow runs on your Deadline Cloud workers, with the models, input files
 and custom nodes it uses attached to the job.
 
-![The quick submit popover under the Submit to Deadline Cloud button in ComfyUI's toolbar](docs/images/quick-submit-ready.png)
+<img src="docs/images/quick-submit-full-window.png" alt="ComfyUI with the default workflow open and the Submit to Deadline Cloud popover under the action bar.">
 
 ## How it works
 
@@ -82,7 +82,8 @@ Restart ComfyUI. The **Submit to Deadline Cloud** button appears next to **Run**
 [Troubleshooting](docs/troubleshooting.md#the-button-or-the-panel-doesnt-appear).
 
 Keep the installation folder (`~/DeadlineCloudForComfyUISubmitter` by default) in place: ComfyUI
-loads the extension from there. For installing without prompts, upgrading, uninstalling and
+loads the extension from there. The extension has its own installers: it isn't part of the
+Deadline Cloud submitter installer, which installs the submitters for other applications. For installing without prompts, upgrading, uninstalling and
 installing from source, see [Installation](docs/installation.md).
 
 ## Submit your first job
@@ -91,14 +92,14 @@ installing from source, see [Installation](docs/installation.md).
 2. Click **Submit to Deadline Cloud** next to **Run**. You can also choose
    **Workflow > Submit to Deadline Cloud**.
 
-   ![ComfyUI's toolbar with the Submit to Deadline Cloud button next to Run](docs/images/toolbar-submit-button.png)
+   <img src="docs/images/toolbar-submit-button.png" width="626" alt="The Submit to Deadline Cloud button in ComfyUI's action bar, next to the Run button.">
 
 3. If you aren't logged in, or your credentials don't work, the **Deadline Cloud** panel opens
    instead of the popover, with **Job submission settings** open. For a Deadline Cloud monitor
    profile, click **Log in** and finish logging in with Deadline Cloud monitor, which opens on the
    desktop of the machine that runs ComfyUI.
 
-   ![Job submission settings when you aren't logged in, with Log in](docs/images/panel-not-logged-in.png)
+   <img src="docs/images/panel-not-logged-in.png" width="439" alt="The Deadline Cloud panel showing Not logged in with a Log in button, and Submit turned off.">
 
 4. Choose the **Farm** and **Queue** under **Job submission settings**, if they aren't chosen yet.
    The panel saves them as your Deadline Cloud defaults. In the popover, **Additional settings**
@@ -106,16 +107,18 @@ installing from source, see [Installation](docs/installation.md).
 5. In the popover, the **Job name** is `ComfyUI - <workflow name>` until you change it. Click
    **Submit**, or press Enter in **Job name**. When something has to be set first, a note says
    what, and **Submit** stays off until then.
+
+   <img src="docs/images/quick-submit-ready.png" width="626" alt="The quick submit popover with the job name ComfyUI - text-to-image and an enabled Submit button.">
 6. The popover shows the hashing and upload progress, with **Cancel**. Files that earlier jobs
    uploaded aren't uploaded again. If Deadline Cloud asks you to confirm something, such as
    uploading files outside the storage profile's locations, answer with **Continue** or
    **Don't submit**.
 
-   ![The popover uploading the job's files, with a progress bar and Cancel](docs/images/quick-submit-uploading.png)
+   <img src="docs/images/quick-submit-uploading.png" width="626" alt="The popover while submitting, showing Uploading input files at 42 percent, a progress bar and a Cancel button.">
 
 7. The popover then shows **Submitted** with the job's name and ID, and **Copy job ID**.
 
-   ![The popover after submitting, with the job ID and Copy job ID](docs/images/quick-submit-submitted.png)
+   <img src="docs/images/quick-submit-submitted.png" width="626" alt="The popover after submitting, showing Submitted ComfyUI - text-to-image as a job ID, with a copy button.">
 
 8. Follow the job in [Deadline Cloud monitor][monitor], and [download its outputs][download]
    there when it finishes.
@@ -129,7 +132,7 @@ Open the panel from the **Deadline Cloud** tab in ComfyUI's sidebar, with **Addi
 in the popover, or with **Workflow > Deadline Cloud Panel**. The popover submits with the panel's
 settings.
 
-![The Deadline Cloud panel in ComfyUI's sidebar, with Job Properties open](docs/images/panel-overview.png)
+<img src="docs/images/panel-full-window.png" alt="ComfyUI with the Deadline Cloud panel open in the sidebar beside the default workflow.">
 
 | Section | What it holds |
 |---|---|
@@ -145,21 +148,27 @@ or a choice that Submit needs. The **Read the workflow again** button in the hea
 attachments and warnings after you change the workflow. The panel's job settings are saved in the
 workflow when you submit. See [Using the submitter](docs/panel.md) for every field.
 
-![Job submission settings with the farm, queue, login status and the queue environment's parameters](docs/images/panel-job-submission-settings.png)
+<table>
+<tr>
+<td valign="top"><img src="docs/images/panel-job-submission-settings.png" width="423" alt="The Job submission settings section with the farm, queue, login status, storage profile, and Conda queue environment parameters."></td>
+<td valign="top"><img src="docs/images/panel-attachments.png" width="399" alt="The Attachments section listing three model files, a custom node pack, and an input image, with Add files and Add folder buttons."></td>
+</tr>
+<tr>
+<td valign="top"><img src="docs/images/panel-timeouts.png" width="399" alt="The Timeouts section with hours, minutes and seconds fields for Server Start Timeout and Workflow Timeout."></td>
+<td valign="top"><img src="docs/images/panel-host-requirements.png" width="399" alt="The Host requirements section with an example: Linux selected and a minimum of one GPU."></td>
+</tr>
+</table>
 
-![Advanced settings > Attachments, listing a model, a custom node pack and input files](docs/images/panel-attachments.png)
-
-![Advanced settings > Timeouts, with hours, minutes and seconds fields](docs/images/panel-timeouts.png)
-
-![Advanced settings > Host requirements, with operating system, CPU and GPU fields](docs/images/panel-host-requirements.png)
+The host requirements above are an example. The job template sets none.
 
 ## Choosing workers
 
 The extension's job template sets no host requirements, so the job can run on any worker in the
-queue's fleets. Under **Advanced settings > Host requirements**, set a minimum of 1 for **GPUs**
-and a **GPU memory (GiB)** minimum that fits the workflow's models. When the queue's fleets have
-other workers too, set **Operating system** to **linux**. A video model with a large text encoder
-can need 24 GiB of GPU memory and 64 GiB of memory, such as a g5.4xlarge (A10G) or larger. See
+queue's fleets. To ask for GPU workers, set a minimum of 1 for **GPUs** under
+**Advanced settings > Host requirements**, and a **GPU memory (GiB)** minimum that fits the
+workflow's models. When the queue's fleets also have workers that can't run the job, such as
+Windows workers, set **Operating system** to **linux**. A video model with a large text encoder can
+need 24 GiB of GPU memory and 64 GiB of memory, such as a g5.4xlarge (A10G) or larger. See
 [Host requirements](docs/job-reference.md#host-requirements).
 
 ## Limitations

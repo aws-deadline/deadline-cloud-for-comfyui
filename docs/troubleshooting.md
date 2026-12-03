@@ -67,8 +67,8 @@ The warnings are under **Job name** in the panel. The popover says how many ther
 
 - "… won't be attached. The job fails unless the workers already have it …": the workflow loads a
   model that isn't in ComfyUI's model folders on this machine, or that you removed. Put the model
-  in ComfyUI's model folder, such as `models/checkpoints`, and click **Read the workflow again**,
-  or make sure the workers have it.
+  in the right folder in ComfyUI's `models` folder, such as `models/diffusion_models` or
+  `models/vae`, and click **Read the workflow again**, or make sure the workers have it.
 - A custom node pack that can't be found, or that you removed: the job fails unless the workers
   already have the pack, such as from a custom nodes conda package.
 - A custom node pack over 1 GB or 10,000 files: the job uploads the whole pack. Remove it under

@@ -8,7 +8,7 @@ The extension adds:
 - **Workflow > Submit to Deadline Cloud**, which opens the popover, and
   **Workflow > Deadline Cloud Panel**, which opens the panel
 
-![The Workflow menu with Submit to Deadline Cloud and Deadline Cloud Panel](images/workflow-menu.png)
+<img src="images/workflow-menu.png" width="424" alt="The ComfyUI menu with the Workflow submenu open, showing Submit to Deadline Cloud and Deadline Cloud Panel.">
 
 The popover and the panel show the same job: a job name or setting that you change in one is the
 other's too.
@@ -24,6 +24,8 @@ other's too.
 - [Settings remembered in the browser](#settings-remembered-in-the-browser)
 
 ## The quick submit popover
+
+<img src="images/quick-submit-ready.png" width="626" alt="The quick submit popover with the job name ComfyUI - text-to-image and an enabled Submit button.">
 
 The popover has:
 
@@ -41,12 +43,14 @@ When the panel has warnings about the workflow, such as a model that isn't on th
 says how many: "This job has 2 warnings. See Additional settings." The warnings are under
 **Job name** in the panel.
 
-![The popover with a note to choose a farm and queue first, and Submit turned off](images/quick-submit-needs-queue.png)
+<img src="images/quick-submit-needs-queue.png" width="626" alt="The quick submit popover with a warning to choose a farm and queue in Additional settings first, and Submit turned off.">
 
 When you submit, the popover shows one row for the submission: the hashing and then the upload
 progress, with **Cancel**. When Deadline Cloud asks you to confirm something, such as uploading
 files outside the storage profile's locations, the row shows the question with **Continue** and
 **Don't submit**. A question that nobody answers is declined after 10 minutes.
+
+<img src="images/quick-submit-confirmation.png" width="626" alt="The popover asking for confirmation because files are outside known asset paths, with Continue and Don't submit buttons.">
 
 Once the job is created, the row shows **Submitted** with the job's name and ID, and
 **Copy job ID**, until you submit again. A notification shows the job ID too.
@@ -66,7 +70,7 @@ update the attachments and warnings. While the panel or the popover is open, it 
 workflow again a second after you change it. If you submit before it has read your latest change,
 a notification says "The workflow changed since it was read. Check the job again, then submit."
 
-![The Deadline Cloud panel in ComfyUI's sidebar, with Job Properties open](images/panel-overview.png)
+<img src="images/panel-overview.png" width="439" alt="The Deadline Cloud panel with the job name, the Job Properties section open, and the Submit to Deadline Cloud button.">
 
 **Job Properties** starts open. The other sections start closed, and open by themselves when they
 hold a value to fix or a choice that Submit needs. For example, **Job submission settings** opens
@@ -96,7 +100,7 @@ ComfyUI's.
 
 ### Job submission settings
 
-![Job submission settings with the farm, queue, login status and the queue environment's parameters](images/panel-job-submission-settings.png)
+<img src="images/panel-job-submission-settings.png" width="423" alt="The Job submission settings section with the farm, queue, login status, storage profile, and Conda queue environment parameters.">
 
 - **Farm** and **Queue**.
 - Your login status, such as "Logged in (default)". For a Deadline Cloud monitor profile that isn't
@@ -143,7 +147,7 @@ packages, keep the `comfy` spec in the list, as in `comfy<0.47 my-custom-nodes`.
 
 #### Attachments
 
-![Advanced settings > Attachments, listing a model, a custom node pack and input files](images/panel-attachments.png)
+<img src="images/panel-attachments.png" width="399" alt="The Attachments section listing three model files, a custom node pack, and an input image, with Add files and Add folder buttons.">
 
 The input files and folders, models and custom node packs the job attaches. Each model is listed by
 its folder and name, such as `loras/style.safetensors`. Each custom node pack is listed with its
@@ -163,7 +167,7 @@ What you add and remove belongs to the workflow tab you changed it in. See
 
 #### Timeouts
 
-![Advanced settings > Timeouts, with hours, minutes and seconds fields](images/panel-timeouts.png)
+<img src="images/panel-timeouts.png" width="399" alt="The Timeouts section with hours, minutes and seconds fields for Server Start Timeout and Workflow Timeout.">
 
 Each timeout is entered in hours, minutes and seconds:
 
@@ -174,12 +178,13 @@ Each timeout is entered in hours, minutes and seconds:
 
 #### Host requirements
 
-![Advanced settings > Host requirements, with operating system, CPU and GPU fields](images/panel-host-requirements.png)
+<img src="images/panel-host-requirements.png" width="399" alt="The Host requirements section with an example: Linux selected and a minimum of one GPU.">
 
 Which workers can run the job, such as the operating system, CPUs, memory and GPUs, and custom
 amounts and attributes under **Custom host requirements**. The form starts from the job template's
-host requirements. **Reset all to defaults** goes back to them. See
-[Host requirements](job-reference.md#host-requirements).
+host requirements. The extension's template sets none, so the form starts empty: the **linux**
+and **GPUs** values above are an example. **Reset all to defaults** goes back to the template's.
+See [Host requirements](job-reference.md#host-requirements).
 
 #### Job parameters
 
@@ -190,10 +195,8 @@ parameters. They're under a heading for each of their groups.
 
 **Submit to Deadline Cloud** at the bottom of the panel submits the job, and says why when it's
 off. While the job is submitted, the panel shows its progress and **Cancel**, and any question to
-confirm, as the popover does. Once the job is created, Cancel can't stop it. A notification then
-shows the job's name and ID.
-
-![The panel asking to confirm the submission, with Continue and Don't submit](images/panel-confirmation.png)
+confirm, in the same box as the popover's. Once the job is created, Cancel can't stop it. A
+notification then shows the job's name and ID.
 
 ## Settings saved in the workflow
 

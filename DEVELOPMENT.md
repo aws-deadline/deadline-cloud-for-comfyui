@@ -30,7 +30,7 @@ npm ci
 | `installer/` | The InstallBuilder project for the Linux, Windows and macOS installers, with its images and icons. |
 | `install_builder/` | The InstallBuilder component that keeps the extension and dependencies under the installation prefix and registers the loader in the selected ComfyUI folder. |
 | `scripts/` | The installer build: `build_installer_cli.py` and `build_installer.py` run it, `deps_bundle.py` builds the dependency bundle, and `find_installbuilder.py` finds InstallBuilder. |
-| `pipeline/` | The build and test entry points that the shared installer build runs. |
+| `pipeline/` | The build and test entry points that the organization's reusable installer build workflow runs. |
 | `test/unit/` | Unit tests. |
 | `test/installer/` | Tests that run a built installer and its uninstaller. |
 | `test/integ/` | Playwright tests that submit from the panel and the quick submit popover in a real ComfyUI, with the Deadline Cloud tools faked. See [Integration tests](#integration-tests). |
@@ -89,7 +89,7 @@ is missing or invalid. They skip if a Desktop registry or `~/ComfyUI` already ex
 to preserve user files.
 
 The manually triggered **Build Installers** workflow supports Linux, Windows and macOS and runs
-the AWS Deadline Cloud organization's shared installer build. The local build and test commands
+the AWS Deadline Cloud organization's reusable installer build workflow. The local build and test commands
 above work on each platform. The source installer and ComfyUI/OpenJD integration tests run on Linux
 in CI; packaged installer lifecycle tests are separate manual checks.
 
