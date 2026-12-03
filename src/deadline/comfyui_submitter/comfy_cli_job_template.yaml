@@ -689,6 +689,21 @@ steps:
                 return True
 
 
+        def model_memory_hint(error):
+            details = error.get("details")
+            messages = [error.get("message", "")]
+            if isinstance(details, dict):
+                messages.append(details.get("exception_message", ""))
+            if not any(isinstance(message, str) and "ModelMMAP allocation failed" in message for message in messages):
+                return None
+            return (
+                "ComfyUI may require more system RAM to run this workflow. "
+                "Use a fleet with higher-RAM workers and resubmit. "
+                "Start with system RAM at least twice the GPU VRAM. "
+                "Larger workflows may require more."
+            )
+
+
         def comfy_run(*args, timeout=None):
             try:
                 result = subprocess.run(
@@ -717,7 +732,10 @@ steps:
                 fail(f"comfy run printed no result (exit code {result.returncode}). See its output above.")
             if result.returncode != 0 or not envelope.get("ok"):
                 error = envelope.get("error") or {}
-                fail(f"comfy run failed: {error.get('code', result.returncode)} {error.get('message', '')}")
+                fail(
+                    model_memory_hint(error)
+                    or f"comfy run failed: {error.get('code', result.returncode)} {error.get('message', '')}"
+                )
             return envelope
 
 
