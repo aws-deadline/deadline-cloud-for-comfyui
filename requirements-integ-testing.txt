@@ -5,4 +5,4 @@ pytest-playwright == 0.*
 openjd-cli == 0.8.*
 comfy-cli == 1.29.*
 # Compare local and worker PNG pixels with the checked-in golden, ignoring PNG metadata.
-pillow == 12.*
+pillow == 13.*
