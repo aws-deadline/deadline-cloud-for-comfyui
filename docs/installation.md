@@ -1,9 +1,9 @@
 # Installation
 
-You can install the extension with an installer or from source. The [README](../README.md#install)
-covers the usual installer steps. This page has the details.
+Install the extension with the Deadline Cloud submitter installer, or from source. The
+[README](../README.md#install) covers the usual steps. This page has the details.
 
-- [The installers](#the-installers)
+- [The Deadline Cloud submitter installer](#the-deadline-cloud-submitter-installer)
   - [Choosing the ComfyUI folder](#choosing-the-comfyui-folder)
   - [Installing without prompts](#installing-without-prompts)
   - [What the installer installs](#what-the-installer-installs)
@@ -12,104 +12,59 @@ covers the usual installer steps. This page has the details.
   - [Uninstalling](#uninstalling)
 - [Installing from source](#installing-from-source)
 
-## The installers
+## The Deadline Cloud submitter installer
 
-| Platform | Installer |
-|---|---|
-| Linux x86_64 | `DeadlineCloudForComfyUISubmitter-linux-x64-installer.run` |
-| Windows x64 | `DeadlineCloudForComfyUISubmitter-windows-x64-installer.exe` |
-| macOS on Apple silicon | `DeadlineCloudForComfyUISubmitter-osx-installer.app` |
+The ComfyUI submitter is part of the Deadline Cloud submitter installer, which installs the
+Deadline Cloud submitters for ComfyUI and other applications on Windows, Linux and macOS.
 
-Quit ComfyUI before you run an installer, and restart it afterwards. The installers run as your
-regular user and don't need administrator rights. The extension isn't part of the Deadline Cloud
-submitter installer, which installs the submitters for other applications: use these installers.
-
-The Linux installer is for glibc-based x86_64 systems. Linux on ARM, and musl-based systems such as
-Alpine, aren't supported. Make the installer executable before you run it:
-
-```sh
-chmod u+x DeadlineCloudForComfyUISubmitter-linux-x64-installer.run
-./DeadlineCloudForComfyUISubmitter-linux-x64-installer.run
-```
-
-On a Linux machine without a desktop, pass `--mode text` to answer the installer's questions in the
-terminal, or install [without prompts](#installing-without-prompts).
+1. Quit ComfyUI.
+2. Download the Deadline Cloud submitter installer for your operating system from the
+   **Downloads** page of the AWS Deadline Cloud console, and run it as
+   [Install the Deadline Cloud submitter](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/submitter.html#submitter-installation)
+   in the AWS Deadline Cloud User Guide describes.
+3. When the installer lists the submitters, select the ComfyUI submitter.
+4. On the installer's **ComfyUI** page, choose the **ComfyUI folder**. See
+   [Choosing the ComfyUI folder](#choosing-the-comfyui-folder).
+5. Finish the installer, then start ComfyUI. The **Submit to Deadline Cloud** button appears next
+   to **Run**. If it doesn't, see
+   [Troubleshooting](troubleshooting.md#the-button-or-the-panel-doesnt-appear).
 
 ### Choosing the ComfyUI folder
 
-The installer asks for the folder whose `custom_nodes` folder ComfyUI loads extensions from:
+The ComfyUI submitter asks for one thing: the folder whose `custom_nodes` folder ComfyUI loads
+extensions from.
 
 | How you run ComfyUI | Folder to choose |
 |---|---|
-| Comfy Desktop | The `ComfyUI` folder inside the build's folder, such as `~/ComfyUI-Installs/ComfyUI/ComfyUI` |
+| Comfy Desktop | The `ComfyUI` folder inside the build's folder in `ComfyUI-Installs`, such as `~/ComfyUI-Installs/ComfyUI/ComfyUI` |
 | A git clone or the Windows portable build | The `ComfyUI` folder that contains `main.py` |
 | ComfyUI started with `--base-directory` | That folder |
 
-The installer suggests a folder. It's the one this installation already uses, when you upgrade.
-Otherwise it's `~/ComfyUI` when that folder has a `custom_nodes` folder, or else the first build
-that Comfy Desktop lists, when that build's `ComfyUI/custom_nodes` folder exists. Comfy Desktop
-lists its builds in this file:
-
-| Platform | Comfy Desktop's list of builds |
-|---|---|
-| Linux | `~/.local/share/comfyui-desktop-2/installations.json`, Comfy Desktop's [default data directory](https://github.com/Comfy-Org/Comfy-Desktop/blob/v1.1.10/src/main/lib/paths.ts) |
-| macOS | `~/Library/Application Support/Comfy Desktop/installations.json` |
-| Windows | `%APPDATA%\Comfy Desktop\installations.json` |
-
-If Comfy Desktop keeps its data somewhere else, choose the folder yourself.
+The installer can suggest a folder, such as the one you chose when you installed before. Check
+that it's the folder you run ComfyUI from.
 
 ### Installing without prompts
 
-Pass `--mode unattended` and the ComfyUI folder. On Linux, for example:
-
-```sh
-./DeadlineCloudForComfyUISubmitter-linux-x64-installer.run \
-  --mode unattended --comfyui-directory "$HOME/ComfyUI"
-```
-
-`--prefix` sets the installation folder. It's `~/DeadlineCloudForComfyUISubmitter` by default.
+When you run the Deadline Cloud submitter installer without prompts, give the ComfyUI submitter its
+folder with `--comfyui-directory`, for example `--comfyui-directory "$HOME/ComfyUI"`. That's the
+ComfyUI submitter's only option. It checks the folder before it installs anything, as it does when
+it asks.
 
 ### What the installer installs
 
-The installer keeps the extension in its installation folder, and adds a small loader to ComfyUI's
-`custom_nodes` folder that points to it. It doesn't change ComfyUI's Python environment, its YAML
-files or its application bundle. Keep the installation folder in place while the extension is
-installed: if you move or delete it, ComfyUI can't load the extension.
+The installer keeps the extension, its compiled panel and license files, and the Deadline Cloud
+library and its dependencies, in its installation folder. It adds a small loader, an `__init__.py`
+and a `deadline_payload_path.txt` with the extension's path, to the `custom_nodes` folder of the
+ComfyUI folder you chose. When ComfyUI starts, the loader loads the extension and its panel from
+the installation folder.
 
-The installation folder holds the extension, the compiled panel, the Deadline Cloud library and
-its dependencies, and the uninstaller:
+The installer doesn't change ComfyUI's Python environment, its YAML files or its application
+bundle. The extension runs the Deadline Cloud library from its own `dependencies` folder with
+ComfyUI's Python, in a separate process, so ComfyUI's environment doesn't need boto3 or the
+`deadline` package.
 
-```text
-<installation folder>/
-├── uninstall, uninstall.exe or uninstall.app
-├── installer_version.txt
-├── comfyui_directory.txt              # the ComfyUI folder you chose
-├── comfyui_loader_sha256.txt          # the loader's fingerprint, checked before an upgrade
-├── registration/comfyui_loader.py
-└── custom_nodes/deadline-cloud-for-comfyui/
-    ├── __init__.py
-    ├── LICENSE, NOTICE and THIRD_PARTY_LICENSES
-    ├── deadline_cloud_submitter.json  # optional settings, if you create them
-    ├── src/deadline/comfyui_submitter/
-    │   └── web/                       # the compiled panel
-    └── dependencies/                  # the Deadline Cloud library and its dependencies
-```
-
-The ComfyUI folder you chose gets only the loader:
-
-```text
-<ComfyUI folder>/custom_nodes/deadline-cloud-for-comfyui/
-├── __init__.py                        # the loader
-├── deadline_payload_path.txt          # the path of the extension in the installation folder
-└── __pycache__/                       # written by Python when ComfyUI loads the loader
-```
-
-When ComfyUI loads the loader, it reads the path in `deadline_payload_path.txt` and loads the
-extension and its panel from the installation folder.
-
-The installer doesn't install the `deadline` command. The extension runs the Deadline Cloud library
-from the `dependencies` folder with ComfyUI's Python, in a separate process, so ComfyUI's
-environment doesn't need boto3 or the `deadline` package.
+Keep the installation folder in place while the extension is installed: if you move or delete it,
+ComfyUI can't load the extension.
 
 ### When the installer needs the Deadline Cloud CLI
 
@@ -139,25 +94,16 @@ own doesn't work.
 
 ### Upgrading
 
-Run a newer installer with the same installation folder (`--prefix`). It uses the ComfyUI folder
-saved in `comfyui_directory.txt`, replaces the extension and its dependencies, and keeps
-`deadline_cloud_submitter.json`. Restart ComfyUI afterwards.
-
-To use another ComfyUI folder, uninstall first, then install again and choose the new folder.
+Run a newer Deadline Cloud submitter installer with the same installation folder, and select the
+ComfyUI submitter again. It replaces the extension and its dependencies, keeps
+`deadline_cloud_submitter.json`, and suggests the ComfyUI folder you chose before. Restart ComfyUI
+afterwards.
 
 ### Uninstalling
 
-Run `uninstall` on Linux, `uninstall.exe` on Windows or `uninstall.app` on macOS, in the
-installation folder. On Linux, add `--mode unattended` to uninstall without prompts.
-
-The uninstaller removes the installation folder's extension, including its
-`deadline_cloud_submitter.json`, and the loader in ComfyUI's `custom_nodes` folder. It keeps your
-Deadline Cloud settings, such as your default farm and queue, a config file that
-`COMFYUI_DEADLINE_CONFIG` points to, and any other files in ComfyUI's extension folder.
-
-The installer and the uninstaller stop before they change anything when the loader in ComfyUI's
-folder was edited, when that folder holds an extension that the installer didn't install, or when
-another installation folder's loader is registered there.
+Uninstall with the Deadline Cloud submitter installer's uninstaller, in its installation folder. It
+removes the extension from the installation folder, including its `deadline_cloud_submitter.json`.
+Your Deadline Cloud settings, such as your default farm and queue, are kept.
 
 ## Installing from source
 

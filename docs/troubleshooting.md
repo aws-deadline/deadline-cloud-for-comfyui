@@ -18,9 +18,9 @@
 - Restart ComfyUI after installing or upgrading, and reload the browser page.
 - Check that ComfyUI is 0.45 or later.
 - Check the ComfyUI server log for lines that start with `Deadline Cloud Submitter:`.
-- With the installer, check that the installation folder is still where you installed it. If you
-  moved or deleted it, the log says "Deadline Cloud payload is missing at …". Run the installer
-  again.
+- With the Deadline Cloud submitter installer, check that its installation folder is still where
+  you installed it. If you moved or deleted it, the log says "Deadline Cloud payload is missing at
+  …". Run the submitter installer again.
 - Check that you chose the right ComfyUI folder when you installed: the one whose `custom_nodes`
   folder ComfyUI loads extensions from. See
   [Choosing the ComfyUI folder](installation.md#choosing-the-comfyui-folder).
@@ -54,8 +54,8 @@ into a field such as **Output Directory**. Attachments can only be added with th
 
 ### The Deadline Cloud CLI wasn't found
 
-With the installer, this means that ComfyUI's Python or CPU doesn't match the installer's
-dependencies. The message starts with why. See
+With the Deadline Cloud submitter installer, this means that ComfyUI's Python or CPU doesn't match
+the installer's dependencies. The message starts with why. See
 [When the installer needs the Deadline Cloud CLI](installation.md#when-the-installer-needs-the-deadline-cloud-cli).
 
 In a source installation, run the setup script again. See

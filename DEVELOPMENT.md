@@ -27,8 +27,8 @@ npm ci
 | `frontend/src/extensions/deadline-cloud/` | The frontend extension's TypeScript. `deadline_submit.ts` registers the commands, the action bar button and the sidebar tab; `deadline_ui.ts` is the panel and the quick submit popover, in plain DOM with ComfyUI's theme variables. The folder mirrors where ComfyUI serves the extension. Imports such as `../../scripts/app.js` load ComfyUI's runtime modules; their ambient types are declared in `frontend/src/comfy_app.d.ts` and `frontend/src/comfy_api.d.ts`. |
 | `src/deadline/comfyui_submitter/web/` | The compiled JavaScript that ComfyUI serves. It's built by `npm run build` in `frontend/`, which `install_submitter.py` runs, and isn't committed. |
 | `src/deadline/comfyui_submitter/comfy_cli_job_template.yaml` | The job template. Each submission copies it into a new job bundle in `deadline_submissions/` in ComfyUI's user directory, with the workflow, the models and custom nodes it attaches and the list of input files. See [The job bundle](docs/job-reference.md#the-job-bundle). |
-| `installer/` | The InstallBuilder project for the Linux, Windows and macOS installers, with its images and icons. |
-| `install_builder/` | The InstallBuilder component that keeps the extension and dependencies under the installation prefix and registers the loader in the selected ComfyUI folder. |
+| `installer/` | The InstallBuilder project for the standalone Linux, Windows and macOS installers that developers build and test, with its images and icons. |
+| `install_builder/` | The InstallBuilder component that keeps the extension and dependencies under the installation prefix and registers the loader in the selected ComfyUI folder. The standalone installers and the Deadline Cloud submitter installer, which customers use, both include it. |
 | `scripts/` | The installer build: `build_installer_cli.py` and `build_installer.py` run it, `deps_bundle.py` builds the dependency bundle, and `find_installbuilder.py` finds InstallBuilder. |
 | `pipeline/` | The build and test entry points that the organization's reusable installer build workflow runs. |
 | `test/unit/` | Unit tests. |
@@ -54,6 +54,10 @@ The panel tests in `test/unit` compile the TypeScript into a temporary folder an
 They're skipped until `npm ci` has run in `frontend/`.
 
 ## Building the installer
+
+Customers install the extension with the Deadline Cloud submitter installer, which includes
+`install_builder/deadline-cloud-for-comfyui.xml`. The standalone installer that this section builds
+is for development and testing.
 
 The installer is built on the operating system and CPU it's for: Linux x86_64, Windows x64 or
 macOS on Apple silicon. The dependency bundle's compiled modules are for the build machine's CPU.

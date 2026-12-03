@@ -14,7 +14,7 @@ The extension reads `deadline_cloud_submitter.json` in its own folder:
 
 | Installation | Config file |
 |---|---|
-| Installer | `<installation folder>/custom_nodes/deadline-cloud-for-comfyui/deadline_cloud_submitter.json`, which you create if you need it |
+| Deadline Cloud submitter installer | In the extension's folder in the installer's installation folder, next to its `dependencies` folder. Create it if you need it. |
 | From source | `ComfyUI/custom_nodes/deadline-cloud-for-comfyui/deadline_cloud_submitter.json`, which the setup script writes |
 
 It's a JSON object with these keys, both optional:
@@ -33,8 +33,8 @@ For example:
 }
 ```
 
-Upgrading with the installer, or running the setup script again, keeps the file. The setup script
-writes it so that only your user can read it.
+Upgrading with the submitter installer, or running the setup script again, keeps the file. The
+setup script writes it so that only your user can read it.
 
 ## Environment variables
 
@@ -48,8 +48,8 @@ These override the config file. Set them in the environment that starts ComfyUI.
 | `COMFYUI_DEADLINE_CONFIG` | `deadline_cloud_submitter.json` in the extension's folder | Another config file to read. |
 | `COMFYUI_DEADLINE_JOB_TEMPLATE` | The extension's job template | A job template file, YAML or JSON, to submit instead. See [Custom job templates](#custom-job-templates). |
 
-The extension uses the CLI only in a source installation, or when the installer's dependencies
-don't match ComfyUI's Python. See
+The extension uses the CLI only in a source installation, or when the submitter installer's
+dependencies don't match ComfyUI's Python. See
 [When the installer needs the Deadline Cloud CLI](installation.md#when-the-installer-needs-the-deadline-cloud-cli).
 
 ## Conda channels

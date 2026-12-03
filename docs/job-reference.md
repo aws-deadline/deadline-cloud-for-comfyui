@@ -24,8 +24,9 @@ queue and fleets.
    upload files outside the storage profile's locations, and creates the job.
 4. It deletes the job bundle once the job is created.
 
-The library runs in a separate process: with ComfyUI's Python and the installer's `dependencies`
-folder, or with the Deadline Cloud CLI's own Python in a source installation. ComfyUI's
+The library runs in a separate process: with ComfyUI's Python and the `dependencies` folder that
+the Deadline Cloud submitter installer installs, or with the Deadline Cloud CLI's own Python in a
+source installation. ComfyUI's
 environment doesn't need boto3 or the `deadline` package.
 
 ## The job template

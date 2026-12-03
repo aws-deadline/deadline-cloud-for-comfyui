@@ -24,9 +24,9 @@ and custom nodes it uses attached to the job.
 
 - **ComfyUI 0.45 or later**, from a git clone, the Windows portable build or Comfy Desktop, with
   the frontend that comes with it.
-- **Linux x86_64, Windows x64 or macOS on Apple silicon** for the installers. With the
-  installer, ComfyUI must run on Python 3.13 or 3.14. On another Python, or on an Intel Mac, also
-  install the Deadline Cloud CLI. See
+- **Windows x64, Linux x86_64 or macOS on Apple silicon** for the Deadline Cloud submitter
+  installer. With the installer, ComfyUI must run on Python 3.13 or 3.14. On another Python, or on
+  an Intel Mac, also install the Deadline Cloud CLI. See
   [Installation](docs/installation.md#when-the-installer-needs-the-deadline-cloud-cli). You can
   also [install from source](docs/installation.md#installing-from-source).
 - **Deadline Cloud credentials**: a Deadline Cloud monitor profile, with
@@ -54,39 +54,33 @@ Customer-managed fleets can run the job with a ComfyUI that you install on the w
 
 ## Install
 
-<!-- TODO(launch): link to where customers download the installers. -->
-Quit ComfyUI, then run the installer for your platform:
+The ComfyUI submitter is part of the Deadline Cloud submitter installer, which installs the
+Deadline Cloud submitters for ComfyUI and other applications. For the installer's steps on each
+operating system, see
+[Install the Deadline Cloud submitter](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/submitter.html#submitter-installation)
+in the AWS Deadline Cloud User Guide.
 
-| Platform | Installer |
-|---|---|
-| Linux x86_64 (glibc) | `DeadlineCloudForComfyUISubmitter-linux-x64-installer.run` |
-| Windows x64 | `DeadlineCloudForComfyUISubmitter-windows-x64-installer.exe` |
-| macOS on Apple silicon | `DeadlineCloudForComfyUISubmitter-osx-installer.app` |
+1. Quit ComfyUI.
+2. Download the Deadline Cloud submitter installer for your operating system from the
+   **Downloads** page of the AWS Deadline Cloud console, and run it.
+3. When the installer lists the submitters, select the ComfyUI submitter.
+4. On the installer's **ComfyUI** page, choose the folder whose `custom_nodes` folder ComfyUI
+   loads extensions from:
 
-On Linux, make the installer executable and run it as your regular user:
+   | How you run ComfyUI | Folder to choose |
+   |---|---|
+   | Comfy Desktop | The `ComfyUI` folder inside the build's folder, such as `~/ComfyUI-Installs/ComfyUI/ComfyUI` |
+   | A git clone or the Windows portable build | The `ComfyUI` folder that contains `main.py` |
+   | ComfyUI started with `--base-directory` | That folder |
 
-```sh
-chmod u+x DeadlineCloudForComfyUISubmitter-linux-x64-installer.run
-./DeadlineCloudForComfyUISubmitter-linux-x64-installer.run
-```
+5. Finish the installer, then start ComfyUI. The **Submit to Deadline Cloud** button appears next
+   to **Run**. If it doesn't, see
+   [Troubleshooting](docs/troubleshooting.md#the-button-or-the-panel-doesnt-appear).
 
-When the installer asks for the ComfyUI folder, choose the folder whose `custom_nodes` folder
-ComfyUI loads extensions from:
-
-| How you run ComfyUI | Folder to choose |
-|---|---|
-| Comfy Desktop | The `ComfyUI` folder inside the build's folder, such as `~/ComfyUI-Installs/ComfyUI/ComfyUI` |
-| A git clone or the Windows portable build | The `ComfyUI` folder that contains `main.py` |
-| ComfyUI started with `--base-directory` | That folder |
-
-Restart ComfyUI. The **Submit to Deadline Cloud** button appears next to **Run**. If it doesn't, see
-[Troubleshooting](docs/troubleshooting.md#the-button-or-the-panel-doesnt-appear).
-
-Keep the installation folder (`~/DeadlineCloudForComfyUISubmitter` by default) in place: ComfyUI
-loads the extension from there. The extension has its own installers: it isn't part of the
-Deadline Cloud submitter installer, which installs the submitters for other applications. For
-installing without prompts, upgrading, uninstalling and installing from source, see
-[Installation](docs/installation.md).
+Keep the installer's installation folder in place: ComfyUI loads the extension from there. For
+installing without prompts, upgrading and uninstalling, see [Installation](docs/installation.md).
+To install from source instead, see
+[Installing from source](docs/installation.md#installing-from-source).
 
 ## Submit your first job
 
@@ -197,8 +191,8 @@ can use the queue can read the files a job attaches, including custom node packs
 
 ## Documentation
 
-- [Installation](docs/installation.md): installer options, upgrading, uninstalling and installing
-  from source
+- [Installation](docs/installation.md): the Deadline Cloud submitter installer's ComfyUI folder,
+  installing without prompts, upgrading, uninstalling and installing from source
 - [Using the submitter](docs/panel.md): the popover and every section of the panel
 - [Attachments](docs/attachments.md): how input files, models and custom nodes are attached
 - [Job reference](docs/job-reference.md): the job template, workers, parameters, timeouts and
