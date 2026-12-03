@@ -99,9 +99,9 @@ SAVED_JOB_SETTINGS = (
 _SUBMISSION_ID = re.compile(r"[0-9a-f]{32}")
 
 BRIDGE = Path(__file__).resolve().parent / "bridge.py"
-# The Deadline Cloud library and its dependencies, which the Windows and macOS installers unpack
-# next to the extension's __init__.py. A source installation doesn't have them, and runs the bridge
-# with the Deadline Cloud CLI's Python instead.
+# The Deadline Cloud library and its dependencies, which the Linux, Windows and macOS installers
+# unpack next to the extension's __init__.py. A source installation doesn't have them, and runs the
+# bridge with the Deadline Cloud CLI's Python instead.
 INSTALLED_DEPENDENCIES = Path(__file__).resolve().parents[3] / "dependencies"
 # Which Pythons and CPU their compiled modules are for, written by scripts/deps_bundle.py.
 DEPENDENCIES_DESCRIPTION = INSTALLED_DEPENDENCIES / "bundle.json"
@@ -429,7 +429,8 @@ def _redact_aws(text: str) -> str:
 
 # Headers that identify a forwarded request. A local proxy can connect from loopback on
 # behalf of other browsers. A proxy that adds none of them can't be told apart from a local
-# client, which is why the README says to reach ComfyUI through localhost only.
+# client, which is why the README and docs/security.md say to reach ComfyUI through localhost
+# only.
 _FORWARDING_HEADERS = (
     "Forwarded",
     "X-Forwarded-For",
@@ -708,7 +709,7 @@ def _model_warnings(workflow: dict[str, Any], attached: dict[str, Path]) -> list
     return [
         (
             f"{', '.join(missing)} won't be attached. The job fails unless the workers already "
-            "have it, for example through Extra Model Paths Config."
+            "have it, for example in a shared models folder."
         )
     ]
 

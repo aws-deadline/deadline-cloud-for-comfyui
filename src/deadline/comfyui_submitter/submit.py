@@ -1115,7 +1115,7 @@ def workflow_models(api_workflow: dict[str, Any]) -> list[str]:
     """
     Lists the model files the workflow loads: every string input that names a model file. The
     submitter attaches a local copy when this machine has the file. Otherwise the job fails unless
-    the workers already have it, for example through Extra Model Paths Config.
+    the workers already have it, for example in a shared models folder.
     """
     models = {
         value.replace("\\", "/")
