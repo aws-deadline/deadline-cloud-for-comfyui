@@ -21,12 +21,12 @@ npm ci
 | `__init__.py` | The source custom-node entry point. A source installation imports it from `custom_nodes/`; the packaged installer imports its owned payload through the loader below. |
 | `installer/comfyui_loader.py` | The small registration installed in ComfyUI's `custom_nodes/`. It reads the pointer to the payload owned by the installation prefix. |
 | `install_submitter.py` | The setup script for users. It's tested in `test/unit/test_install_submitter.py`. |
-| `src/deadline/comfyui_submitter/submit.py` | Pure helpers for building the submitter command. They don't import ComfyUI, so they're unit tested. |
+| `src/deadline/comfyui_submitter/submit.py` | Helpers for the job bundle, its parameters and validating the request. They don't import ComfyUI, so they're unit tested. |
 | `src/deadline/comfyui_submitter/routes.py` | The `/deadline/...` routes on the ComfyUI server: `plan`, `cloud/<command>`, `bundle`, `jobs`, `jobs/confirm`, `jobs/cancel` and `choose`. |
 | `src/deadline/comfyui_submitter/bridge.py` | Calls `deadline.client.api` for the routes. It runs in the Deadline Cloud CLI's Python (`python -I bridge.py <command>`), or, in an installer's installation, in ComfyUI's Python with the extension's `dependencies` folder (`python -I -S bridge.py --dependencies <folder> <command>`). It speaks JSON lines, so it only imports the standard library and `deadline`. |
 | `frontend/src/extensions/deadline-cloud/` | The frontend extension's TypeScript. `deadline_submit.ts` registers the commands, the action bar button and the sidebar tab; `deadline_ui.ts` is the panel and the quick submit popover, in plain DOM with ComfyUI's theme variables. The folder mirrors where ComfyUI serves the extension. Imports such as `../../scripts/app.js` load ComfyUI's runtime modules; their ambient types are declared in `frontend/src/comfy_app.d.ts` and `frontend/src/comfy_api.d.ts`. |
 | `src/deadline/comfyui_submitter/web/` | The compiled JavaScript that ComfyUI serves. It's built by `npm run build` in `frontend/`, which `install_submitter.py` runs, and isn't committed. |
-| `src/deadline/comfyui_submitter/comfy_cli_job_template.yaml` | The job template. Each submission copies it into a new job bundle under `ComfyUI/user/deadline_submissions/`, with the workflow, the models and custom nodes it attaches and the list of input files. |
+| `src/deadline/comfyui_submitter/comfy_cli_job_template.yaml` | The job template. Each submission copies it into a new job bundle in `deadline_submissions/` in ComfyUI's user directory, with the workflow, the models and custom nodes it attaches and the list of input files. See [The job bundle](docs/job-reference.md#the-job-bundle). |
 | `installer/` | The InstallBuilder project for the Linux, Windows and macOS installers, with its images and icons. |
 | `install_builder/` | The InstallBuilder component that keeps the extension and dependencies under the installation prefix and registers the loader in the selected ComfyUI folder. |
 | `scripts/` | The installer build: `build_installer_cli.py` and `build_installer.py` run it, `deps_bundle.py` builds the dependency bundle, and `find_installbuilder.py` finds InstallBuilder. |
@@ -34,6 +34,7 @@ npm ci
 | `test/unit/` | Unit tests. |
 | `test/installer/` | Tests that run a built installer and its uninstaller. |
 | `test/integ/` | Playwright tests that submit from the panel and the quick submit popover in a real ComfyUI, with the Deadline Cloud tools faked. See [Integration tests](#integration-tests). |
+| `docs/` | The user documentation that the README links to. Its screenshots are in `docs/images/`. |
 
 ## Commands
 
@@ -54,7 +55,8 @@ They're skipped until `npm ci` has run in `frontend/`.
 
 ## Building the installer
 
-The installer is built on the operating system it's for: Linux x86-64, macOS or Windows.
+The installer is built on the operating system and CPU it's for: Linux x86_64, Windows x64 or
+macOS on Apple Silicon. The dependency bundle's compiled modules are for the build machine's CPU.
 It needs [InstallBuilder](https://installbuilder.com/), Node.js 22 or later with npm, and Hatch:
 
 ```
@@ -66,17 +68,17 @@ The build:
 1. Runs `npm ci` and `npm run build` in `frontend/`, so the installer includes the compiled panel.
 2. Builds `dependency_bundle/deadline_cloud_for_comfyui_submitter-deps.zip` from the `installer`
    dependency group in `pyproject.toml`. Packages with compiled modules are installed for Python
-   3.13 and 3.14 and flattened into one folder, as in Cinema 4D.
+   3.13 and 3.14 and flattened into one folder.
 3. Runs InstallBuilder on `installer/DeadlineCloudForComfyUISubmitter.xml`.
 
 Without a license, InstallBuilder builds an evaluation installer, which `--local-dev` allows.
 Release builds use `--dev` or `--install-builder-license-path`, with `--install-builder-s3-bucket`
-to download InstallBuilder, like Cinema 4D's.
+to download InstallBuilder.
 
 To test the installer, copy it into the repository root and run `hatch run test-installer`, or set
-`COMFYUI_INSTALLER_PATH` to it. The tests install into temporary folders and uninstall again. Linux uses the
-`linux-x64` InstallBuilder target and a `.run` executable with an `uninstall`
-executable. Native dependencies are built on Linux so the bundle matches the host.
+`COMFYUI_INSTALLER_PATH` to it. The tests install into temporary folders and uninstall again. Linux
+uses the `linux-x64` InstallBuilder target and a `.run` executable with an `uninstall` executable.
+Native dependencies are built on Linux so the bundle matches the host.
 
 Run the installer tests manually against a built installer. They cover installation,
 compiled dependency imports, file ownership/permissions, invalid destinations,
@@ -86,10 +88,10 @@ the home-directory registry, ignoring a custom `XDG_DATA_HOME`, first-build sele
 is missing or invalid. They skip if a Desktop registry or `~/ComfyUI` already exists
 to preserve user files.
 
-The manually triggered **Build Installers** workflow supports Linux, Windows and
-macOS and delegates to the shared CodeBuild build. The local build and test commands
-above work on each platform. The source installer and ComfyUI/OpenJD integration tests
-run on Linux in CI; packaged installer lifecycle tests are separate manual checks.
+The manually triggered **Build Installers** workflow supports Linux, Windows and macOS and runs
+the AWS Deadline Cloud organization's shared installer build. The local build and test commands
+above work on each platform. The source installer and ComfyUI/OpenJD integration tests run on Linux
+in CI; packaged installer lifecycle tests are separate manual checks.
 
 ## Testing in ComfyUI
 
@@ -98,7 +100,7 @@ The route tests in `test/unit` stub ComfyUI's `server` and `folder_paths` module
 tests use a stand-in for `deadline.client.api`. The frontend extension and the real library need
 a running ComfyUI, so test them by hand:
 
-1. Install ComfyUI 0.38.0 or later into a virtual environment.
+1. Install ComfyUI 0.45 or later into a virtual environment.
 2. Link this checkout into it and set up a private CLI:
    `python install_submitter.py --comfyui /path/to/ComfyUI --link --conda-channels "..."`.
    Or run `npm ci` and `npm run build` in `frontend/`, link the checkout by hand, install the
@@ -197,19 +199,23 @@ quick submission's captured parameters. It calculates the expected next-minor
 bound independently of the submitter's helper.
 
 The tests need Node.js 22 or later, to build the panel, and a ComfyUI checkout with its
-requirements and PyTorch installed into a virtual environment in it. On macOS, PyPI's PyTorch
-wheels are the MPS builds, without CUDA, which is fine since the tests start ComfyUI with
-`--cpu`:
+requirements and PyTorch installed into a virtual environment in it. On Linux, install them as CI
+does, with uv's `--torch-backend=cpu`, which picks the CPU build of the PyTorch that ComfyUI's
+requirements resolve to:
 
 ```
 git clone --depth 1 --branch v0.46.0 https://github.com/Comfy-Org/ComfyUI /path/to/ComfyUI
 python3.13 -m venv /path/to/ComfyUI/.venv
-/path/to/ComfyUI/.venv/bin/python -m pip install torch torchvision torchaudio
-/path/to/ComfyUI/.venv/bin/python -m pip install -r /path/to/ComfyUI/requirements.txt
+/path/to/ComfyUI/.venv/bin/python -m pip install --upgrade pip uv
+/path/to/ComfyUI/.venv/bin/python -m uv pip install --python /path/to/ComfyUI/.venv/bin/python \
+  --torch-backend=cpu -r /path/to/ComfyUI/requirements.txt
 COMFYUI_PATH=/path/to/ComfyUI hatch run integ:test
 ```
 
-On Linux, add `--index-url https://download.pytorch.org/whl/cpu` to the PyTorch install.
+On macOS, install ComfyUI's requirements with pip instead:
+`/path/to/ComfyUI/.venv/bin/python -m pip install -r /path/to/ComfyUI/requirements.txt`. PyPI's
+PyTorch wheels for macOS are the MPS builds, without CUDA, which is fine since the tests start
+ComfyUI with `--cpu`.
 
 Arguments after `hatch run integ:test` or `hatch run test` replace the default test path, so
 name it when you pass any: `hatch run integ:test test/integ -k quick` or
