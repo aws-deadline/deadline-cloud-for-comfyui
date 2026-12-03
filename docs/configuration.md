@@ -94,7 +94,7 @@ template can give other defaults:
   that enable CORS or TLS, serve or download another front end, move the user or temp directory or
   the database, add an extra model paths file, or enable ComfyUI-Manager are refused.
 
-The panel shows the template's other visible parameters under **Advanced settings > Job parameters**,
-and its host requirements under **Advanced settings > Host requirements**. When a template's step
-has task parameters of its own, the workflow's lists run whole in each of its tasks, and the panel
-warns about it.
+The panel shows the template's other visible parameters under
+**Advanced settings > Job parameters**, and its host requirements under
+**Advanced settings > Host requirements**. When a template's step has task parameters of its own,
+the workflow's lists run whole in each of its tasks, and the panel warns about it.

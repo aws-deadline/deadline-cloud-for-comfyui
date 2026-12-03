@@ -18,7 +18,7 @@ covers the usual installer steps. This page has the details.
 |---|---|
 | Linux x86_64 | `DeadlineCloudForComfyUISubmitter-linux-x64-installer.run` |
 | Windows x64 | `DeadlineCloudForComfyUISubmitter-windows-x64-installer.exe` |
-| macOS on Apple Silicon | `DeadlineCloudForComfyUISubmitter-osx-installer.app` |
+| macOS on Apple silicon | `DeadlineCloudForComfyUISubmitter-osx-installer.app` |
 
 Quit ComfyUI before you run an installer, and restart it afterwards. The installers run as your
 regular user and don't need administrator rights. The extension isn't part of the Deadline Cloud

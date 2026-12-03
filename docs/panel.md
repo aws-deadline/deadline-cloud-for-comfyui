@@ -135,7 +135,7 @@ workers can break your custom nodes:
 | Older than 0.45 | `comfy`, the newest release, and the panel warns that your custom nodes might not work on it |
 | A version the submitter can't read | `comfy`, the newest release |
 
-The Deadline Cloud conda channels have `comfy` 0.45 and later. To choose another release, change
+The `deadline-cloud-v2` channel has `comfy` 0.45 and later. To choose another release, change
 **Job submission settings > Queue Environment: Conda > Conda Packages**, for example to
 `comfy=0.47` or `comfy`. Write a version limit without a space, as in `comfy<0.47`. To add
 packages, keep the `comfy` spec in the list, as in `comfy<0.47 my-custom-nodes`.

@@ -24,10 +24,11 @@ and custom nodes it uses attached to the job.
 
 - **ComfyUI 0.45 or later**, from a git clone, the Windows portable build or Comfy Desktop, with
   the frontend that comes with it.
-- **Linux x86_64, Windows x64 or macOS on Apple Silicon** for the installers. With the installer,
-  ComfyUI must run on Python 3.13 or 3.14. On another Python, or on an Intel Mac, also install the
-  Deadline Cloud CLI. See [Installation](docs/installation.md#when-the-installer-needs-the-deadline-cloud-cli).
-  You can also [install from source](docs/installation.md#installing-from-source).
+- **Linux x86_64, Windows x64 or macOS on Apple silicon** for the installers. With the
+  installer, ComfyUI must run on Python 3.13 or 3.14. On another Python, or on an Intel Mac, also
+  install the Deadline Cloud CLI. See
+  [Installation](docs/installation.md#when-the-installer-needs-the-deadline-cloud-cli). You can
+  also [install from source](docs/installation.md#installing-from-source).
 - **Deadline Cloud credentials**: a Deadline Cloud monitor profile, with
   [Deadline Cloud monitor](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/submitter.html)
   installed on the machine that runs ComfyUI so that you can log in, or an AWS profile.
@@ -35,8 +36,8 @@ and custom nodes it uses attached to the job.
   Deadline Cloud credentials of the machine that runs the ComfyUI server, so it only accepts a
   browser on that machine. Use a browser on the machine running ComfyUI and access it through
   `localhost`.
-- **On Linux, a desktop with `zenity`** for the file dialogs of **Add files…**, **Add folder…** and
-  **Browse…**.
+- **On Linux, a desktop with `zenity`** for the file dialogs of **Add files…**,
+  **Add folder…** and **Browse…**.
 
 ### Your Deadline Cloud queue
 
@@ -60,7 +61,7 @@ Quit ComfyUI, then run the installer for your platform:
 |---|---|
 | Linux x86_64 (glibc) | `DeadlineCloudForComfyUISubmitter-linux-x64-installer.run` |
 | Windows x64 | `DeadlineCloudForComfyUISubmitter-windows-x64-installer.exe` |
-| macOS on Apple Silicon | `DeadlineCloudForComfyUISubmitter-osx-installer.app` |
+| macOS on Apple silicon | `DeadlineCloudForComfyUISubmitter-osx-installer.app` |
 
 On Linux, make the installer executable and run it as your regular user:
 
@@ -83,8 +84,9 @@ Restart ComfyUI. The **Submit to Deadline Cloud** button appears next to **Run**
 
 Keep the installation folder (`~/DeadlineCloudForComfyUISubmitter` by default) in place: ComfyUI
 loads the extension from there. The extension has its own installers: it isn't part of the
-Deadline Cloud submitter installer, which installs the submitters for other applications. For installing without prompts, upgrading, uninstalling and
-installing from source, see [Installation](docs/installation.md).
+Deadline Cloud submitter installer, which installs the submitters for other applications. For
+installing without prompts, upgrading, uninstalling and installing from source, see
+[Installation](docs/installation.md).
 
 ## Submit your first job
 
@@ -178,8 +180,8 @@ need 24 GiB of GPU memory and 64 GiB of memory, such as a g5.4xlarge (A10G) or l
 - A workflow runs as one task. Lists, such as a **Create List** node's items, run in that task.
 - The panel can't log out or switch the AWS profile it uses. Use `deadline config gui` from the
   [Deadline Cloud CLI](https://github.com/aws-deadline/deadline-cloud) for those.
-- Logging in, and the file dialogs of **Add files…**, **Add folder…** and **Browse…**, open on the
-  desktop of the machine that runs ComfyUI, not in the browser.
+- Logging in, and the file dialogs of **Add files…**, **Add folder…** and **Browse…**, open on
+  the desktop of the machine that runs ComfyUI, not in the browser.
 - Custom nodes are attached from your machine: each job uses your local copy of the packs it
   needs. A single-file custom node's own imports have to exist on the workers.
 - A job whose workflow saves no files fails when its task finishes.

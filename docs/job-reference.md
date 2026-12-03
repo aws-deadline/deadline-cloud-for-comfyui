@@ -60,7 +60,8 @@ in **Job Properties**.
   **Conda Packages**, `comfy` by default, on these workers too, so use a queue without one, or
   channels with a `comfy` package built for them. You can build the `comfy` package from the
   [`conda_recipes/comfy`](https://github.com/aws-deadline/deadline-cloud-samples/tree/mainline/conda_recipes/comfy)
-  sample.
+  sample. The sample pins ComfyUI 0.44.0: set `version` in its `recipe/recipe.yaml` to a ComfyUI
+  release of 0.45 or later, such as `0.45.0`, before you build it.
 - **Windows workers** can't run the job yet. Its scripts run with `bash`, and use a Python virtual
   environment's `bin` folder, which is `Scripts` on Windows.
 

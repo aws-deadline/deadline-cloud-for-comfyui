@@ -56,7 +56,7 @@ They're skipped until `npm ci` has run in `frontend/`.
 ## Building the installer
 
 The installer is built on the operating system and CPU it's for: Linux x86_64, Windows x64 or
-macOS on Apple Silicon. The dependency bundle's compiled modules are for the build machine's CPU.
+macOS on Apple silicon. The dependency bundle's compiled modules are for the build machine's CPU.
 It needs [InstallBuilder](https://installbuilder.com/), Node.js 22 or later with npm, and Hatch:
 
 ```
@@ -89,9 +89,9 @@ is missing or invalid. They skip if a Desktop registry or `~/ComfyUI` already ex
 to preserve user files.
 
 The manually triggered **Build Installers** workflow supports Linux, Windows and macOS and runs
-the AWS Deadline Cloud organization's reusable installer build workflow. The local build and test commands
-above work on each platform. The source installer and ComfyUI/OpenJD integration tests run on Linux
-in CI; packaged installer lifecycle tests are separate manual checks.
+the AWS Deadline Cloud organization's reusable installer build workflow. The local build and test
+commands above work on each platform. The source installer and ComfyUI/OpenJD integration tests
+run on Linux in CI; packaged installer lifecycle tests are separate manual checks.
 
 ## Testing in ComfyUI
 
