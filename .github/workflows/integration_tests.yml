@@ -81,10 +81,9 @@ jobs:
           printf 'Verified ComfyUI release %s at Git commit %s (Git SHA, not source-archive SHA256).\n' \
             "$COMFYUI_RELEASE" "$COMFYUI_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
           python -m venv "$COMFYUI_PATH/.venv"
-          "$COMFYUI_PYTHON" -m pip install --upgrade pip
-          "$COMFYUI_PYTHON" -m pip install \
-            torch==2.12.1 torchvision==0.27.1 --index-url https://download.pytorch.org/whl/cpu
-          "$COMFYUI_PYTHON" -m pip install -r "$COMFYUI_PATH/requirements.txt"
+          "$COMFYUI_PYTHON" -m pip install --upgrade pip uv
+          "$COMFYUI_PYTHON" -m uv pip install --python "$COMFYUI_PYTHON" \
+            --torch-backend=cpu -r "$COMFYUI_PATH/requirements.txt"
           "$COMFYUI_PYTHON" -c \
             'import torch; assert torch.version.cuda is None, torch.__version__; print(torch.__version__)'
 
