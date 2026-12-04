@@ -69,8 +69,14 @@ The warnings are under **Job name** in the panel. The popover says how many ther
   model that isn't in ComfyUI's model folders on this machine. Put the model in the right folder
   in ComfyUI's `models` folder, such as `models/diffusion_models` or `models/vae`, and click
   **Read the workflow again**. Otherwise, the job fails unless the workers already have it.
-- "Not attaching …": you removed the model under **Advanced settings > Attachments**.
-  **Add back** attaches it again.
+- "Not attaching …", or "… won't be attached, since you removed it under Attachments …": you
+  removed the model under **Advanced settings > Attachments**. **Add back** attaches it again.
+- "… won't be attached, since it couldn't be copied into the job bundle …": the model is on this
+  machine, but copying it into the job bundle failed, for example when the disk is full. The
+  ComfyUI server log says why. Fix that, then submit again.
+- "… won't be attached, since the job template has no ModelDirectory parameter …": a
+  [custom job template](configuration.md#custom-job-templates) can't attach models unless it
+  defines `ModelDirectory`.
 - A custom node pack that can't be found, or that you removed: the job fails unless the workers
   already have the pack, such as from a custom nodes conda package.
 - A custom node pack over 1 GB or 10,000 files: the job uploads the whole pack. Remove it under

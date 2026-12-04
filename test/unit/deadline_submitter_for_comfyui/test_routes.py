@@ -447,7 +447,7 @@ def test_jobs_reports_missing_cli(comfy, monkeypatch):
     monkeypatch.setenv("PATH", str(comfy.tmp_path))
     status, body = run(post(comfy, {"workflow": WORKFLOW}))
     assert status == 400
-    assert "deadline[gui]" in body["error"]
+    assert f'"deadline[gui]{submit.CLI_VERSION_RANGE}"' in body["error"]
 
 
 def test_jobs_rejects_a_body_that_isnt_an_object(comfy, monkeypatch):
@@ -1786,6 +1786,9 @@ def test_jobs_submits_when_local_model_staging_fails(comfy, monkeypatch):
     assert status == 202
     assert len(body["warnings"]) == 1
     assert "m.safetensors won't be attached" in body["warnings"][0]
+    # The model is in the models folder, so the warning gives the real reason.
+    assert "couldn't be copied into the job bundle" in body["warnings"][0]
+    assert "models folder" not in body["warnings"][0]
 
 
 def test_save_asset_references_merges_staged_files_with_the_workflows_inputs(comfy):
@@ -1882,6 +1885,8 @@ def test_jobs_warns_about_models_it_cant_attach(comfy, monkeypatch):
     assert status == 202
     assert len(body["warnings"]) == 1
     assert "m.safetensors won't be attached" in body["warnings"][0]
+    # Only a model with no file on this machine gets the models folder advice.
+    assert "Put it in this machine's ComfyUI models folder" in body["warnings"][0]
 
 
 def _local_checkpoint(comfy, name="m.safetensors"):
@@ -1952,6 +1957,9 @@ def test_jobs_doesnt_attach_a_local_model_the_artist_removed(comfy, monkeypatch)
     assert status == 202
     assert len(response["warnings"]) == 1
     assert "m.safetensors won't be attached" in response["warnings"][0]
+    # It's in the models folder: the artist removed it, as the panel's own warning says.
+    assert "since you removed it under Attachments" in response["warnings"][0]
+    assert "models folder" not in response["warnings"][0]
     bundle = Path(response["job_bundle"])
     assert not (bundle / "local_models").exists()
     references = yaml.safe_load((bundle / "asset_references.yaml").read_text())
@@ -2022,6 +2030,25 @@ def test_jobs_ignore_hidden_paths_from_the_request(comfy, monkeypatch):
     assert sent["OutputDir"] == "/renders"
 
 
+def test_jobs_warns_about_each_unattached_model_with_its_own_reason(comfy, monkeypatch):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    _local_checkpoint(comfy)
+    fake_bridge(monkeypatch, comfy.tmp_path, {"submit": [result({"jobId": "job-1"})]})
+    workflow = {
+        **WORKFLOW,
+        "5": {"class_type": "LoraLoader", "inputs": {"lora_name": "gone.safetensors"}},
+    }
+    body = {**JOB, "workflow": workflow, "excludedModels": ["checkpoints/m.safetensors"]}
+    status, response = run(call(comfy, "/deadline/jobs", body))
+    assert status == 202
+    missing = [w for w in response["warnings"] if "gone.safetensors" in w]
+    removed = [w for w in response["warnings"] if "m.safetensors won't" in w]
+    assert len(missing) == len(removed) == 1
+    assert "Put it in this machine's ComfyUI models folder" in missing[0]
+    assert "since you removed it under Attachments" in removed[0]
+    assert "models folder" not in removed[0]
+
+
 def test_jobs_warns_when_a_planned_local_model_cant_be_staged(comfy, monkeypatch):
     fake_cli(monkeypatch, comfy.tmp_path, "")
     _local_checkpoint(comfy)
@@ -2035,6 +2062,8 @@ def test_jobs_warns_when_a_planned_local_model_cant_be_staged(comfy, monkeypatch
     assert status == 202
     assert len(response["warnings"]) == 1
     assert "m.safetensors won't be attached" in response["warnings"][0]
+    assert "couldn't be copied into the job bundle" in response["warnings"][0]
+    assert "models folder" not in response["warnings"][0]
     assert "ModelDirectory" not in bridge_requests(requests)[0]["request"]["parameters"]
 
 
@@ -2051,6 +2080,9 @@ def test_templates_without_model_directory_dont_attach_local_models(comfy, monke
     status, body = run(post(comfy, {"workflow": WORKFLOW}))
     assert status == 202
     assert "m.safetensors won't be attached" in body["warnings"][0]
+    # The file is on this machine; it's the template that can't attach it.
+    assert "the job template has no ModelDirectory parameter" in body["warnings"][0]
+    assert "models folder" not in body["warnings"][0]
     assert not (Path(body["job_bundle"]) / "local_models").exists()
     assert "ModelDirectory" not in sent_parameters(requests)
 

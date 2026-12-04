@@ -36,6 +36,9 @@ MODEL_EXTENSIONS = (".ckpt", ".pt", ".pt2", ".bin", ".pth", ".safetensors", ".pk
 # before 0.61.0 they fail with a TypeError when the service returns new fields in a queue's job
 # attachment settings.
 MIN_CLI_VERSION = (0, 61, 0)
+# The CLI releases to install: the supported ones, below the next minor release, which the
+# submitter isn't tested with. The installer dependency group in pyproject.toml pins the same.
+CLI_VERSION_RANGE = ">={},<0.62".format(".".join(map(str, MIN_CLI_VERSION)))
 # The first botocore whose Deadline Cloud API can send BOOL job parameters. The CLI accepts older
 # ones, which only fail when they create the job.
 MIN_BOTOCORE_VERSION = (1, 43, 105)
@@ -92,8 +95,9 @@ def resolve_deadline_cli(config: dict[str, Any] | None = None) -> str:
     if not found:
         raise SubmitError(
             "The Deadline Cloud CLI wasn't found. Run install_submitter.py to set it up, or install "
-            f'it into its own Python environment with pip install "deadline[gui]>=0.61.0" and put '
-            f"it on the PATH or set {CLI_ENV_VAR} to its `deadline` executable."
+            "it into its own Python environment with pip install "
+            f'"deadline[gui]{CLI_VERSION_RANGE}" and put it on the PATH or set {CLI_ENV_VAR} to its '
+            "`deadline` executable."
         )
     return found
 
@@ -261,7 +265,7 @@ def check_cli_version(cli: str, version_output: str) -> None:
         raise SubmitError(
             f"The Deadline Cloud CLI at {cli} is version {'.'.join(map(str, version))}, which the "
             f"submitter doesn't support. Upgrade it to {minimum} or later with "
-            f'pip install --upgrade "deadline[gui]>={minimum}".'
+            f'pip install --upgrade "deadline[gui]{CLI_VERSION_RANGE}".'
         )
 
 
@@ -1116,8 +1120,9 @@ def _dump_template(job_template: dict[str, Any]) -> str:
 def workflow_models(api_workflow: dict[str, Any]) -> list[str]:
     """
     Lists the model files the workflow loads: every string input that names a model file. The
-    submitter attaches a local copy when this machine has the file, in ComfyUI's models folder.
-    Otherwise the job fails unless the workers already have it.
+    submitter attaches a local copy of each one this machine has in ComfyUI's model folders,
+    unless the job template can't attach models or the artist removed it. The job fails unless
+    the workers already have the models it doesn't attach.
     """
     models = {
         value.replace("\\", "/")

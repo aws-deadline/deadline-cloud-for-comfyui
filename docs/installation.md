@@ -79,7 +79,7 @@ says why the dependencies weren't used:
 
    ```sh
    python -m venv ~/deadline-cli
-   ~/deadline-cli/bin/python -m pip install "deadline[gui]>=0.61.0" "boto3>=1.43.105"
+   ~/deadline-cli/bin/python -m pip install "deadline[gui]>=0.61.0,<0.62" "boto3>=1.43.105"
    ```
 
    On Windows, the environment's programs are in its `Scripts` folder instead of `bin`.

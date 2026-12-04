@@ -171,6 +171,11 @@ class _Prepared:
     local_models: dict[str, Path] = field(default_factory=dict)
     model_directories: dict[str, str] = field(default_factory=dict)
     model_warnings: list[str] = field(default_factory=list)
+    # Whether the job template can attach models, the names of the models this machine has a
+    # file for, and those the artist chose not to attach, so each warning gives its own reason.
+    attaches_models: bool = True
+    found_models: set[str] = field(default_factory=set)
+    removed_models: set[str] = field(default_factory=set)
     # The custom node packs the workflow uses, by folder or file name.
     local_nodes: dict[str, Path] = field(default_factory=dict)
     installed_nodes: _InstalledNodes | None = None
@@ -594,11 +599,13 @@ def _prepare(
         elif warning := old_comfyui_warning(COMFYUI_VERSION):
             prepared.warnings.append(warning)
     # A template without Model Directory can't map attached models on the worker.
-    if template_defines_parameter(template, "ModelDirectory"):
+    prepared.attaches_models = template_defines_parameter(template, "ModelDirectory")
+    if prepared.attaches_models:
         prepared.local_models, prepared.model_directories = _local_model_paths(
             body.get("ui_workflow"), workflow
         )
-    prepared.model_warnings = _model_warnings(workflow, prepared.local_models)
+        prepared.found_models = {model_name(key) for key in prepared.local_models}
+    prepared.model_warnings = _model_warnings(workflow, prepared.local_models, prepared)
     prepared.warnings.extend(prepared.model_warnings)
     # A template without Custom Nodes Directory can't load attached packs on the worker.
     if template_defines_parameter(template, "CustomNodesDirectory"):
@@ -623,7 +630,7 @@ def _stage_prepared(
     if set(staged) != set(prepared.local_models):
         # The plan counted on attaching these, so warn about the ones that couldn't be.
         prepared.warnings = [w for w in prepared.warnings if w not in prepared.model_warnings]
-        prepared.model_warnings = _model_warnings(workflow, staged)
+        prepared.model_warnings = _model_warnings(workflow, staged, prepared)
         prepared.warnings.extend(prepared.model_warnings)
 
     node_dir = bundle_dir / "local_nodes"
@@ -700,19 +707,50 @@ def _node_warnings(
     return warnings
 
 
-def _model_warnings(workflow: dict[str, Any], attached: dict[str, Path]) -> list[str]:
-    """A warning for loaded models that aren't attached. attached is by model ID."""
+def _model_warnings(
+    workflow: dict[str, Any], attached: dict[str, Path], prepared: _Prepared
+) -> list[str]:
+    """
+    Warnings for loaded models that aren't attached, one for each reason. attached is by model
+    ID. Only a model with no file on this machine gets the advice to put it in the models folder.
+    """
     names = {model_name(key) for key in attached}
-    missing = [name for name in workflow_models(workflow) if name not in names]
-    if not missing:
+    unattached = [name for name in workflow_models(workflow) if name not in names]
+    if not unattached:
         return []
-    return [
-        (
+    fails = "The job fails unless the workers already have it."
+    if not prepared.attaches_models:
+        return [
+            (
+                f"{', '.join(unattached)} won't be attached, since the job template has no "
+                f"ModelDirectory parameter to attach models through. {fails}"
+            )
+        ]
+    missing = [name for name in unattached if name not in prepared.found_models]
+    removed = [name for name in unattached if name in prepared.removed_models]
+    failed = [
+        name
+        for name in unattached
+        if name in prepared.found_models and name not in prepared.removed_models
+    ]
+    warnings = []
+    if missing:
+        warnings.append(
             f"{', '.join(missing)} won't be attached. Put it in this machine's ComfyUI models "
             "folder so that the job attaches it. Otherwise, the job fails unless the workers "
             "already have it."
         )
-    ]
+    if removed:
+        warnings.append(
+            f"{', '.join(removed)} won't be attached, since you removed it under Attachments. "
+            f"{fails}"
+        )
+    if failed:
+        warnings.append(
+            f"{', '.join(failed)} won't be attached, since it couldn't be copied into the job "
+            f"bundle. {fails}"
+        )
+    return warnings
 
 
 def _exclude_local_models(
@@ -734,9 +772,12 @@ def _exclude_local_models(
     }
     if kept == prepared.local_models:
         return
+    prepared.removed_models = {
+        model_name(key) for key in prepared.local_models if key not in kept
+    } - {model_name(key) for key in kept}
     prepared.local_models = kept
     prepared.warnings = [w for w in prepared.warnings if w not in prepared.model_warnings]
-    prepared.model_warnings = _model_warnings(workflow, prepared.local_models)
+    prepared.model_warnings = _model_warnings(workflow, prepared.local_models, prepared)
     prepared.warnings.extend(prepared.model_warnings)
 
 
