@@ -40,6 +40,10 @@ jobs:
 
   BuildInstaller:
     needs: [ValidateRelease, UnitTests]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [Linux, Windows, MacOS]
     uses: aws-deadline/.github/.github/workflows/reusable_build_installers.yml@mainline
     permissions:
       contents: read
@@ -48,7 +52,7 @@ jobs:
     with:
       ref_type: tags
       ref: ${{ needs.ValidateRelease.outputs.tag }}
-      oses: "['Linux', 'Windows', 'MacOS']"
+      oses: "['${{ matrix.os }}']"
       environment: release
       project_name: deadline-cloud-for-comfyui
 
