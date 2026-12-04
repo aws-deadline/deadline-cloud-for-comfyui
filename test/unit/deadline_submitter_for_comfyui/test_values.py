@@ -27,12 +27,6 @@ def test_int_ranges_include_their_end(start, end, step, expected):
     assert values.int_values("Range", start, end, step, "") == expected
 
 
-@pytest.mark.parametrize("step", [0, -1])
-def test_int_ranges_need_a_positive_step(step):
-    with pytest.raises(ValueError):
-        values.int_values("Range", 1, 4, step, "")
-
-
 @pytest.mark.parametrize(
     "text, expected",
     [
@@ -43,33 +37,19 @@ def test_int_ranges_need_a_positive_step(step):
         # Every seed KSampler takes, read exactly, which a JavaScript number couldn't hold.
         (f"0, {MAX_SEED}", [0, MAX_SEED]),
         ("-5, 5", [-5, 5]),
-        # A list can repeat a value, and keeps its order.
-        ("3, 1, 3", [3, 1, 3]),
+        # Empty items are skipped, as Text Values skips blank lines.
+        ("1,,2,", [1, 2]),
+        ("3, 1", [3, 1]),
     ],
 )
 def test_int_lists_are_comma_separated(text, expected):
     assert values.int_values("List", 0, 0, 1, text) == expected
 
 
-@pytest.mark.parametrize(
-    "text",
-    ["", "1,,2", "1, 2,", ",1", "1.5", "abc", "1 2", str(2**64), str(-(2**63) - 1), "0x10"],
-)
-def test_int_lists_refuse_what_isnt_a_whole_64_bit_number(text):
-    with pytest.raises(ValueError):
-        values.int_values("List", 0, 0, 1, text)
-
-
 def test_the_other_modes_widgets_are_ignored():
     assert values.int_values("Range", 1, 2, 1, "not, numbers") == [1, 2]
     assert values.int_values("List", 9, 1, 0, "4, 5") == [4, 5]
     assert values.float_values("List", 9.0, 1.0, 0.0, "4, 5") == [4.0, 5.0]
-
-
-@pytest.mark.parametrize("mode", ["", "range", "Pair"])
-def test_unknown_modes_are_refused(mode):
-    with pytest.raises(ValueError):
-        values.int_values(mode, 1, 2, 1, "1")
 
 
 @pytest.mark.parametrize(
@@ -97,18 +77,6 @@ def test_float_lists_are_comma_separated_floats():
     assert all(isinstance(value, float) for value in result)
 
 
-@pytest.mark.parametrize("text", ["", "5,,6", "five", "nan", "inf", "-inf", "1e999"])
-def test_float_lists_refuse_what_isnt_a_finite_number(text):
-    with pytest.raises(ValueError):
-        values.float_values("List", 0.0, 0.0, 1.0, text)
-
-
-@pytest.mark.parametrize("step", [0.0, -0.5])
-def test_float_ranges_need_a_positive_step(step):
-    with pytest.raises(ValueError):
-        values.float_values("Range", 5.0, 8.0, step, "")
-
-
 @pytest.mark.parametrize(
     "value, shown",
     [(5, "5.0"), (5.0, "5.0"), (6.5, "6.5"), (0.1, "0.1"), (-2.25, "-2.25"), (12.0, "12.0")],
@@ -134,11 +102,6 @@ def test_text_values_are_one_per_line(text, expected):
     assert values.text_values(text) == expected
 
 
-def test_text_values_need_a_line():
-    with pytest.raises(ValueError):
-        values.text_values("\n\n")
-
-
 def test_combinations_change_the_first_list_slowest():
     """Seed 1 with each cfg, then seed 2, as one list per input."""
     assert values.combinations([[1, 2], [5.0, 6.5, 8.0]]) == [
@@ -158,24 +121,65 @@ def test_value_nodes_have_a_limit_on_their_values():
     """A local Run can make more values than a job's 10,000 tasks, but not without bound."""
     limit = values.MAX_VALUES
     assert len(values.int_values("Range", 1, limit, 1, "")) == limit
-    with pytest.raises(ValueError, match="limit"):
+    with pytest.raises(ValueError, match="^More than 100,000 values$"):
         values.int_values("Range", 1, limit + 1, 1, "")
     with pytest.raises(ValueError):
         values.int_values("Range", 0, 2**64 - 1, 1, "")
     with pytest.raises(ValueError):
         values.float_values("Range", 0.0, 1e15, 1e-9, "")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^More than 100,000 combinations$"):
         values.combinations([list(range(1000)), list(range(1000))])
 
 
+# Each node says what's wrong in a few words that fit on it.
+NO_VALUES = "Type at least one value"
+BAD_SETTINGS = "Check the node's settings"
+
+
 @pytest.mark.parametrize(
-    "value, shown", [(42, "42"), (2**64 - 1, "18446744073709551615"), (5.0, "5.0"), ("x", "x")]
+    "make, args, message",
+    [
+        (values.int_values, ("List", 0, 0, 1, ""), NO_VALUES),
+        (values.int_values, ("List", 0, 0, 1, " , ,"), NO_VALUES),
+        (values.float_values, ("List", 0.0, 0.0, 1.0, ""), NO_VALUES),
+        (values.text_values, ("\n \n",), NO_VALUES),
+        (values.int_values, ("List", 0, 0, 1, "1, 1.5"), "'1.5' isn't a valid value"),
+        (values.int_values, ("List", 0, 0, 1, "abc"), "'abc' isn't a valid value"),
+        (values.int_values, ("List", 0, 0, 1, "1 2"), "'1 2' isn't a valid value"),
+        (values.int_values, ("List", 0, 0, 1, "0x10"), "'0x10' isn't a valid value"),
+        # Past the 64-bit numbers seeds use.
+        (values.int_values, ("List", 0, 0, 1, str(2**64)), f"'{2**64}' isn't a valid value"),
+        (
+            values.int_values,
+            ("List", 0, 0, 1, str(-(2**63) - 1)),
+            f"'{-(2**63) - 1}' isn't a valid value",
+        ),
+        (values.int_values, ("Range", 2**64 - 1, 2**64, 1, ""), f"'{2**64}' isn't a valid value"),
+        (values.float_values, ("List", 0.0, 0.0, 1.0, "five"), "'five' isn't a valid value"),
+        (values.float_values, ("List", 0.0, 0.0, 1.0, "nan"), "'nan' isn't a valid value"),
+        (values.float_values, ("List", 0.0, 0.0, 1.0, "-inf"), "'-inf' isn't a valid value"),
+        (values.float_values, ("List", 0.0, 0.0, 1.0, "1e999"), "'1e999' isn't a valid value"),
+        # Two tasks with the same value would write files with the same names.
+        (values.int_values, ("List", 0, 0, 1, "1, 2, 1"), "'1' is repeated"),
+        (values.int_values, ("List", 0, 0, 1, "7, +7"), "'7' is repeated"),
+        (values.float_values, ("List", 0.0, 0.0, 1.0, "5, 5.0"), "'5.0' is repeated"),
+        (values.float_values, ("List", 0.0, 0.0, 1.0, "0, -0"), "'0.0' is repeated"),
+        # What the widgets themselves don't allow, from API or hand-edited workflows.
+        (values.int_values, ("Range", 1, 4, 0, ""), BAD_SETTINGS),
+        (values.int_values, ("Range", 1, 4, -1, ""), BAD_SETTINGS),
+        (values.int_values, ("Range", 1.5, 4, 1, ""), BAD_SETTINGS),
+        (values.int_values, ("Range", 1, "4", 1, ""), BAD_SETTINGS),
+        (values.int_values, ("Range", True, 4, 1, ""), BAD_SETTINGS),
+        (values.int_values, ("range", 1, 2, 1, "1"), BAD_SETTINGS),
+        (values.int_values, ("List", 0, 0, 1, 7), BAD_SETTINGS),
+        (values.float_values, ("Range", 5.0, 8.0, 0.0, ""), BAD_SETTINGS),
+        (values.float_values, ("Range", 5.0, 8.0, -0.5, ""), BAD_SETTINGS),
+        (values.float_values, ("Range", "5", 8.0, 0.5, ""), BAD_SETTINGS),
+        (values.float_values, ("Pair", 5.0, 8.0, 0.5, ""), BAD_SETTINGS),
+        (values.text_values, (None,), BAD_SETTINGS),
+    ],
 )
-def test_values_are_named_by_the_value_itself(value, shown):
-    assert values.format_value(value) == shown
-
-
-@pytest.mark.parametrize("start, end, step", [(1.5, 4, 1), (1, "4", 1), (True, 4, 1)])
-def test_int_ranges_need_whole_numbers(start, end, step):
-    with pytest.raises(ValueError):
-        values.int_values("Range", start, end, step, "")
+def test_invalid_widgets_are_refused_with_what_to_change(make, args, message):
+    with pytest.raises(ValueError) as raised:
+        make(*args)
+    assert str(raised.value) == message

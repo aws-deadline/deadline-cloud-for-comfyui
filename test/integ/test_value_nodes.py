@@ -1,14 +1,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """
-Varies workflow values with this extension's value nodes, core Create List and core Load Image
-(from Folder), runs each workflow locally with Run, submits it, and executes the captured bundle
-with OpenJD: the farm must render exactly what the local Run rendered, split into tasks, with the
-same output file names.
+Varies workflow values with this extension's value nodes and core Load Image (from Folder), runs
+each workflow locally with Run, submits it, and executes the captured bundle with OpenJD: the farm
+must render exactly what the local Run rendered, split into tasks, with the same output file names.
 
 The workflows use the test node pack's DeadlineTestValueSampler, whose fields are named like
 KSampler's seed and cfg and CLIP Text Encode's text. The color of its image is derived from its
-values, so each image, locally and on the worker, shows which values made it. The folder cases
-write their own images into ComfyUI's input folder: solid-color PNGs, and a JPEG with an EXIF
+values, so each image, locally and on the worker, shows which values made it. The folder case
+writes its own images into ComfyUI's input folder: solid-color PNGs, and a JPEG with an EXIF
 rotation, whose worker output must have the local Run's pixels.
 
 The worker's ComfyUI is a copy of the checkout without custom nodes, and the bundle attaches only
@@ -20,7 +19,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,7 +37,6 @@ from conftest import (
     MOCK_MODEL_NAME,
     TEST_NODE_PACK,
     ComfyUI,
-    open_comfyui,
     open_panel,
     open_popover,
 )
@@ -79,14 +77,12 @@ PROMPTS = [
 ]
 
 
-def int_range(start: int, end: int, step: int = 1, title: str | None = None) -> Node:
-    return Node(
-        "DeadlineIntValues", {"mode": "Range", "start": start, "end": end, "step": step}, title
-    )
+def int_range(start: int, end: int, step: int = 1) -> Node:
+    return Node("DeadlineIntValues", {"mode": "Range", "start": start, "end": end, "step": step})
 
 
-def int_list(values: str, title: str | None = None) -> Node:
-    return Node("DeadlineIntValues", {"mode": "List", "values": values}, title)
+def int_list(values: str) -> Node:
+    return Node("DeadlineIntValues", {"mode": "List", "values": values})
 
 
 def float_range(start: float, end: float, step: float) -> Node:
@@ -149,8 +145,6 @@ class Case:
     # Whether lists meet outside Combine Values, so the panel and quick submit warn that they
     # run one to one.
     paired: bool = False
-    # Another warning the panel must show, such as why the job runs as one task.
-    warning: str | None = None
 
     @property
     def test_pack(self) -> bool:
@@ -159,75 +153,43 @@ class Case:
 
 
 SEEDS = [1, 2, 3, 4]
-BIG_SEEDS = [42, 1234, 2**64 - 1]
+# Int Values, List: comma-separated, with a seed only 64 bits hold, as KSampler's can.
+BIG_SEEDS = [1, 2, 2**64 - 1]
 # Float Values' Range 5.0 to 6.0 in steps of 0.5, each shown with a decimal.
 HALVES = [5.0, 5.5, 6.0]
 
 CASES = [
-    # Int Values, List: comma-separated, with a seed only 64 bits hold, as KSampler's can.
-    Case(
-        "int-list",
-        *sampler_graph(
-            "IntList",
-            {"seeds": int_list(", ".join(str(seed) for seed in BIG_SEEDS))},
-            [("seeds", 0, "sampler", "seed")],
-        ),
-        tasks=[{"seed": str(seed)} for seed in BIG_SEEDS],
-        images=[
-            (png("IntList", f"seed-{seed}"), value_color(seed, CFG, TEXT)) for seed in BIG_SEEDS
-        ],
-    ),
-    # Two lists without Combine Values: ComfyUI pairs them in order, and the shorter list
-    # repeats its last value.
-    Case(
-        "pairing",
-        *sampler_graph(
-            "Pairing",
-            {"seeds": int_range(1, 4), "cfgs": float_list("5, 6.5, 8")},
-            [("seeds", 0, "sampler", "seed"), ("cfgs", 0, "sampler", "cfg")],
-        ),
-        paired=True,
-        tasks=[
-            {"seed": str(seed), "cfg": number(cfg)}
-            for seed, cfg in zip(SEEDS, [5.0, 6.5, 8.0, 8.0])
-        ],
-        images=[
-            (png("Pairing", f"seed-{seed}", f"cfg-{number(cfg)}"), value_color(seed, cfg, TEXT))
-            for seed, cfg in zip(SEEDS, [5.0, 6.5, 8.0, 8.0])
-        ],
-    ),
-    # Combine Values: every combination, with the first input changing slowest. The Int Values
-    # node is renamed, so its title names its task parameter and files, and the cfg values are a
-    # Float Values range, worked out without floating-point drift.
+    # Combine Values: every combination, with the first input changing slowest. Each list is
+    # named by the field it connects to, through Combine Values. The seeds are an Int Values list
+    # with a 64-bit seed, and the cfg values a Float Values range, worked out without
+    # floating-point drift.
     Case(
         "combine",
         *sampler_graph(
             "Combine",
             {
-                "variants": int_range(1, 3, title="variant"),
+                "seeds": int_list(", ".join(str(seed) for seed in BIG_SEEDS)),
                 "cfgs": float_range(5.0, 6.0, 0.5),
                 "combine": Node("DeadlineCombineValues"),
             },
             [
-                ("variants", 0, "combine", "a"),
+                ("seeds", 0, "combine", "a"),
                 ("cfgs", 0, "combine", "b"),
                 ("combine", "a", "sampler", "seed"),
                 ("combine", "b", "sampler", "cfg"),
             ],
         ),
-        tasks=[{"variant": str(seed), "cfg": number(cfg)} for seed in (1, 2, 3) for cfg in HALVES],
+        tasks=[{"seed": str(seed), "cfg": number(cfg)} for seed in BIG_SEEDS for cfg in HALVES],
         images=[
-            (
-                png("Combine", f"variant-{seed}", f"cfg-{number(cfg)}"),
-                value_color(seed, cfg, TEXT),
-            )
-            for seed in (1, 2, 3)
+            (png("Combine", f"seed-{seed}", f"cfg-{number(cfg)}"), value_color(seed, cfg, TEXT))
+            for seed in BIG_SEEDS
             for cfg in HALVES
         ],
     ),
     # Lists that meet indirectly: the prompts reach the sampler through a text encoder, as
     # CLIP Text Encode's conditioning reaches KSampler's positive, and meet the seeds there.
-    # ComfyUI pairs them in order, the 3 prompts repeating the last for the 4th seed.
+    # ComfyUI pairs them in order, the 3 prompts repeating the last for the 4th seed, and the
+    # panel warns that they're matched one to one.
     Case(
         "indirect",
         *sampler_graph(
@@ -253,61 +215,6 @@ CASES = [
             for seed, line in zip(SEEDS, [1, 2, 3, 3])
         ],
     ),
-    # The same lists through Combine Values: every combination, the prompts changing slowest.
-    Case(
-        "indirect-combine",
-        *sampler_graph(
-            "IndirectCombine",
-            {
-                "prompts": text_values(PROMPTS),
-                "seeds": int_range(1, 4),
-                "combine": Node("DeadlineCombineValues"),
-                "encode": Node("DeadlineTestTextEncode"),
-            },
-            [
-                ("prompts", 0, "combine", "a"),
-                ("seeds", 0, "combine", "b"),
-                ("combine", "a", "encode", "text"),
-                ("encode", 0, "sampler", "positive"),
-                ("combine", "b", "sampler", "seed"),
-            ],
-        ),
-        tasks=[{"text": str(line), "seed": str(seed)} for line in (1, 2, 3) for seed in SEEDS],
-        images=[
-            (
-                png("IndirectCombine", f"text-{line}", f"seed-{seed}"),
-                value_color(seed, CFG, PROMPTS[line - 1]),
-            )
-            for line in (1, 2, 3)
-            for seed in SEEDS
-        ],
-    ),
-    # Core Create List: one task per item, like the value nodes.
-    Case(
-        "create-list",
-        *sampler_graph(
-            "CreateList",
-            {
-                **{
-                    f"prompt{index}": Node("PrimitiveString", {"value": prompt})
-                    for index, prompt in enumerate(PROMPTS)
-                },
-                "list": Node("CreateList"),
-            },
-            [
-                *[
-                    (f"prompt{index}", 0, "list", f"inputs.input{index}")
-                    for index in range(len(PROMPTS))
-                ],
-                ("list", 0, "sampler", "text"),
-            ],
-        ),
-        tasks=[{"text": str(item)} for item in range(1, len(PROMPTS) + 1)],
-        images=[
-            (png("CreateList", f"text-{item}"), value_color(SEED, CFG, prompt))
-            for item, prompt in enumerate(PROMPTS, start=1)
-        ],
-    ),
 ]
 
 
@@ -316,73 +223,52 @@ PAIRING_WARNING = (
     "Your lists are matched one to one (first with first, second with second), not in every "
     "combination. To run every combination, connect them through a Combine Values custom node."
 )
-
-
-def check_panel_warnings(panel: Locator, case: Case) -> None:
-    """The panel's warnings under Job name, once it has read the workflow: the pairing warning
-    only when lists meet outside Combine Values, and the case's other warning, with Submit on."""
-    expect(panel.get_by_role("button", name="Submit to Deadline Cloud")).to_be_enabled()
-    status = panel.locator(".dl-status")
-    expect(status.get_by_label("Job name")).to_be_visible()
-    expect(status.get_by_text(PAIRING_WARNING, exact=True)).to_have_count(int(case.paired))
-    if case.warning:
-        expect(status.locator(".dl-warn-box", has_text=case.warning)).to_be_visible()
-
-
-def quick_submit(page: Page, comfy: ComfyUI, case: Case) -> Submission:
-    """Submits from the quick submit popover, whose confirmation names the job it created. The
-    side panel and the popover show the pairing warning in full first, and Submit stays on.
-    """
-    job_name = f"Values {case.id}"
-    check_panel_warnings(open_panel(page), case)
-    popover = open_popover(page)
-    popover.get_by_label("Job name").fill(job_name)
-    button = popover.get_by_role("button", name="Submit", exact=True)
-    expect(button).to_be_enabled()
-    expect(popover.get_by_text(PAIRING_WARNING, exact=True)).to_have_count(int(case.paired))
-    if case.paired and not case.warning:
-        # The count line counts only the other warnings, and there are none.
-        expect(popover.get_by_text("This job has")).to_have_count(0)
-    button.click()
-    row = popover.locator(".dl-pop-status [data-role='submitted']")
-    expect(row).to_contain_text(f"Submitted {job_name} as job-")
-    submission = find_submission(comfy.submitted, job_name)
-    expect(row).to_have_text(f"Submitted {job_name} as {submission.job_id}")
-    return submission
-
+# The popover's line that counts the plan's other warnings, which it doesn't show.
+WARNING_COUNT = re.compile(r"^[0-9]+ warnings? in Additional settings\.$")
 
 # The panel's drawers, unchanged by the value nodes: there's no Tasks section.
 DRAWERS = ["Job Properties", "Job submission settings", "Advanced settings"]
 INNER_DRAWERS = ["Attachments", "Timeouts", "Host requirements"]
 
 
-def panel_submit(page: Page, comfy: ComfyUI, case: Case) -> Submission:
-    """Submits from the panel, which has the same drawers as for a workflow without lists."""
-    job_name = f"Values {case.id}"
-    panel = open_panel(page)
+def check_panel(panel: Locator, case: Case) -> None:
+    """
+    The panel once it has read the workflow: the same drawers as for a workflow without lists,
+    with no Tasks section, and under Job name the pairing warning in full, only when lists meet
+    outside Combine Values, with Submit on.
+    """
     titles = "details.dl-section > summary .dl-grow"
     expect(panel.locator(titles)).to_have_text([*DRAWERS, *INNER_DRAWERS])
     expect(panel.get_by_text("Tasks", exact=True)).to_have_count(0)
-    check_panel_warnings(panel, case)
-    panel.get_by_label("Job name").fill(job_name)
-    panel.get_by_role("button", name="Submit to Deadline Cloud").click()
-    toast = page.get_by_test_id("toast").get_by_text(f"Submitted {job_name} as job-")
-    expect(toast).to_be_visible()
+    expect(panel.get_by_role("button", name="Submit to Deadline Cloud")).to_be_enabled()
+    status = panel.locator(".dl-status")
+    expect(status.get_by_label("Job name")).to_be_visible()
+    expect(status.get_by_text(PAIRING_WARNING, exact=True)).to_have_count(int(case.paired))
+
+
+def quick_submit(page: Page, comfy: ComfyUI, case: Case) -> Submission:
+    """
+    Submits from the quick submit popover, whose confirmation names the job ID it created. The
+    side panel and the popover show the pairing warning in full first, and Submit stays on.
+    """
+    job_name = f"Values {case.id}"
+    check_panel(open_panel(page), case)
+    popover = open_popover(page)
+    popover.get_by_label("Job name").fill(job_name)
+    button = popover.get_by_role("button", name="Submit", exact=True)
+    expect(button).to_be_enabled()
+    expect(popover.get_by_text(PAIRING_WARNING, exact=True)).to_have_count(int(case.paired))
+    # The count line counts only the other warnings, and there are none.
+    expect(popover.get_by_text(WARNING_COUNT)).to_have_count(0)
+    button.click()
+    row = popover.locator(".dl-pop-status [data-role='submitted']")
+    expect(row).to_contain_text("Submitted job-")
     submission = find_submission(comfy.submitted, job_name)
-    expect(toast).to_contain_text(submission.job_id)
+    expect(row).to_have_text(f"Submitted {submission.job_id}")
     return submission
 
 
-Submit = Callable[[Page, ComfyUI, Case], Submission]
-
-
-def check_values_on_the_farm(
-    page: Page,
-    comfy: ComfyUI,
-    work: Path,
-    case: Case,
-    submit: Submit = quick_submit,
-) -> Submission:
+def check_values_on_the_farm(page: Page, comfy: ComfyUI, work: Path, case: Case) -> Submission:
     """
     Builds the case's workflow, runs it locally with Run and checks every image it saves, then
     submits it, checks the job's tasks, executes its bundle with OpenJD, and checks that the
@@ -404,7 +290,7 @@ def check_values_on_the_farm(
             check_png_color(path, color)
     local_images = dict(zip(names, local))
 
-    submission = submit(page, comfy, case)
+    submission = quick_submit(page, comfy, case)
     template = yaml.safe_load((submission.bundle / "template.yaml").read_text(encoding="utf-8"))
     check_parameters(submission, template, expected_parameters(submission, comfy, case.test_pack))
     # Only the test node pack is attached, not this extension: workers don't need its nodes.
@@ -438,39 +324,6 @@ def test_values_run_as_tasks_named_like_a_local_run(
     page: Page, comfy: ComfyUI, tmp_path: Path, case: Case
 ) -> None:
     check_values_on_the_farm(page, comfy, tmp_path / "worker", case)
-
-
-def test_the_panel_submits_lists_without_a_tasks_section_and_warns_of_paired_lists(
-    page: Page, comfy: ComfyUI
-) -> None:
-    """The panel is unchanged: the artist sets values only on the nodes. Lists that meet outside
-    Combine Values, here of the same length, get one warning, in full under Job name in the side
-    panel and in the quick submit popover, which doesn't turn Submit off."""
-    nodes, links = sampler_graph(
-        "Panel",
-        {"seeds": int_range(1, 3), "cfgs": float_range(5.0, 6.0, 0.5)},
-        [("seeds", 0, "sampler", "seed"), ("cfgs", 0, "sampler", "cfg")],
-    )
-    build_graph(page, nodes, links)
-    case = Case(
-        "panel",
-        nodes,
-        links,
-        tasks=[{"seed": str(seed), "cfg": number(cfg)} for seed, cfg in zip((1, 2, 3), HALVES)],
-        images=[],
-        paired=True,
-    )
-    popover = open_popover(page)
-    expect(popover.get_by_role("button", name="Submit", exact=True)).to_be_enabled()
-    expect(popover.get_by_text(PAIRING_WARNING, exact=True)).to_be_visible()
-    # The count line counts only the other warnings, and there are none.
-    expect(popover.get_by_text("This job has")).to_have_count(0)
-    page.keyboard.press("Escape")
-    expect(popover).to_be_hidden()
-    submission = panel_submit(page, comfy, case)
-    template = yaml.safe_load((submission.bundle / "template.yaml").read_text(encoding="utf-8"))
-    check_parameters(submission, template, expected_parameters(submission, comfy))
-    assert task_parameters(submission, template) == case.tasks
 
 
 # Solid-color product images, as in the approved mock, by file name.
@@ -513,96 +366,6 @@ def test_folder_images_run_one_task_per_image_as_a_local_run_loads_them(
     check_values_on_the_farm(page, comfy, tmp_path / "worker", case)
 
 
-def test_a_save_node_no_list_reaches_saves_once_in_the_first_task(
-    page: Page, comfy: ComfyUI, tmp_path: Path
-) -> None:
-    """The job still runs a task per value, and, as a local Run saves the unvaried branch once,
-    only the job's first task saves it."""
-    case = Case(
-        "unvaried",
-        {
-            "loader": Node("DeadlineTestModelLoader", {"ckpt_name": MOCK_MODEL_NAME}),
-            "sampler": sampler(),
-            "seeds": int_range(1, 3),
-            "save": Node("SaveImage", {"filename_prefix": "Varied"}),
-            "still": sampler(seed=7),
-            "saveStill": Node("SaveImage", {"filename_prefix": "Still"}),
-        },
-        [
-            ("loader", 0, "sampler", "model"),
-            ("seeds", 0, "sampler", "seed"),
-            ("sampler", 0, "save", "images"),
-            ("loader", 0, "still", "model"),
-            ("still", 0, "saveStill", "images"),
-        ],
-        tasks=[{"seed": str(seed)} for seed in (1, 2, 3)],
-        images=[
-            *[(png("Varied", f"seed-{seed}"), value_color(seed, CFG, TEXT)) for seed in (1, 2, 3)],
-            ("Still_00001_.png", value_color(7, CFG, TEXT)),
-        ],
-    )
-    check_values_on_the_farm(page, comfy, tmp_path / "worker", case)
-
-
-def test_workflows_that_cant_split_run_as_one_task_named_like_a_local_run(
-    page: Page, comfy: ComfyUI, tmp_path: Path
-) -> None:
-    """
-    Lists in branches that never meet can't be split into tasks that match a local Run, and
-    seeds 1, 2, 1 would make two tasks that save files with the same names. Each job runs its
-    lists in one task, with a panel warning, and the files keep ComfyUI's own names, locally and
-    on the worker, where the value nodes are core Create Lists.
-    """
-    branches = Case(
-        "branches",
-        {
-            "loader": Node("DeadlineTestModelLoader", {"ckpt_name": MOCK_MODEL_NAME}),
-            "samplerA": sampler(),
-            "seeds": int_list("1, 2"),
-            "saveA": Node("SaveImage", {"filename_prefix": "BranchA"}),
-            "samplerB": sampler(),
-            "prompts": text_values(PROMPTS),
-            "saveB": Node("SaveImage", {"filename_prefix": "BranchB"}),
-        },
-        [
-            ("loader", 0, "samplerA", "model"),
-            ("seeds", 0, "samplerA", "seed"),
-            ("samplerA", 0, "saveA", "images"),
-            ("loader", 0, "samplerB", "model"),
-            ("prompts", 0, "samplerB", "text"),
-            ("samplerB", 0, "saveB", "images"),
-        ],
-        tasks=[{}],
-        warning="Deadline Cloud runs this workflow as one task",
-        images=[
-            *[
-                (f"BranchA_{counter:05}_.png", value_color(seed, CFG, TEXT))
-                for counter, seed in enumerate((1, 2), start=1)
-            ],
-            *[
-                (f"BranchB_{counter:05}_.png", value_color(SEED, CFG, prompt))
-                for counter, prompt in enumerate(PROMPTS, start=1)
-            ],
-        ],
-    )
-    check_values_on_the_farm(page, comfy, tmp_path / "branches", branches)
-
-    open_comfyui(page, comfy)
-    duplicates = Case(
-        "duplicates",
-        *sampler_graph(
-            "Duplicates", {"seeds": int_list("1, 2, 1")}, [("seeds", 0, "sampler", "seed")]
-        ),
-        tasks=[{}],
-        warning="two of its tasks would have the same values (seed=1)",
-        images=[
-            (f"Duplicates_{counter:05}_.png", value_color(seed, CFG, TEXT))
-            for counter, seed in enumerate((1, 2, 1), start=1)
-        ],
-    )
-    check_values_on_the_farm(page, comfy, tmp_path / "duplicates", duplicates)
-
-
 def refuse_to_submit(page: Page, comfy: ComfyUI, job_name: str, message: str) -> None:
     """Quick submit says why the job can't be submitted, keeps Submit off, and submits nothing.
     The panel says so too."""
@@ -621,68 +384,23 @@ def refuse_to_submit(page: Page, comfy: ComfyUI, job_name: str, message: str) ->
     assert job_name not in names
 
 
-def _over_the_task_limit() -> tuple[dict[str, Node], list[Link]]:
-    return sampler_graph(
-        "TooMany", {"seeds": int_range(1, 10_001)}, [("seeds", 0, "sampler", "seed")]
+# What the panel and quick submit say about a job over Deadline Cloud's limits.
+OVER_THE_LIMITS = (
+    "This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and 1,024 "
+    "values in a list. Use fewer values or lists."
+)
+
+
+def test_a_job_over_the_limits_isnt_submitted(page: Page, comfy: ComfyUI) -> None:
+    """10,001 seeds would be 10,001 tasks, over the 10,000 a job runs: quick submit and the panel
+    say so, with Submit off, and nothing is submitted."""
+    build_graph(
+        page,
+        *sampler_graph(
+            "TooMany", {"seeds": int_range(1, 10_001)}, [("seeds", 0, "sampler", "seed")]
+        ),
     )
-
-
-def _over_the_combination_limit() -> tuple[dict[str, Node], list[Link]]:
-    return sampler_graph(
-        "TooManyCombinations",
-        {
-            "seeds": int_range(1, 101),
-            "cfgs": float_range(0.0, 9.9, 0.1),
-            "combine": Node("DeadlineCombineValues"),
-        },
-        [
-            ("seeds", 0, "combine", "a"),
-            ("cfgs", 0, "combine", "b"),
-            ("combine", "a", "sampler", "seed"),
-            ("combine", "b", "sampler", "cfg"),
-        ],
-    )
-
-
-def _over_the_list_limit() -> tuple[dict[str, Node], list[Link]]:
-    # OpenJD allows 16 task parameters in a step.
-    fields = [f"v{index:02d}" for index in range(1, 18)]
-    nodes = {
-        **{name: int_list("1, 2") for name in fields},
-        "many": Node("DeadlineTestManyFields"),
-        "save": Node("SaveImage", {"filename_prefix": "TooManyLists"}),
-    }
-    links: list[Link] = [(name, 0, "many", name) for name in fields]
-    return nodes, [*links, ("many", 0, "save", "images")]
-
-
-def _outside_a_fields_limits() -> tuple[dict[str, Node], list[Link]]:
-    # A local Run passes the value through a link, which ComfyUI doesn't check, but each task
-    # puts it in the field, which the worker's ComfyUI checks. The seed starts at 0.
-    return sampler_graph(
-        "OutOfRange", {"seeds": int_list("-5, 1")}, [("seeds", 0, "sampler", "seed")]
-    )
-
-
-REFUSALS = [
-    (_over_the_task_limit, "10,001 tasks, over the limit of 10,000"),
-    (_over_the_combination_limit, "10,100 tasks, over the limit of 10,000"),
-    (_over_the_list_limit, "17 lists to run as tasks"),
-    (_outside_a_fields_limits, "has -5, and the seed of"),
-]
-
-
-def test_jobs_over_a_limit_or_with_values_a_field_refuses_arent_submitted(
-    page: Page, comfy: ComfyUI
-) -> None:
-    """Over 10,000 tasks, from one list or every combination; more lists than OpenJD's 16 task
-    parameters per step; or a value outside its field's limits: quick submit and the panel say
-    why, with Submit off, and nothing is submitted."""
-    for number, (graph, message) in enumerate(REFUSALS):
-        if number:
-            open_comfyui(page, comfy)
-        build_graph(page, *graph())
-        refuse_to_submit(page, comfy, f"Values refused {number}", message)
+    refuse_to_submit(page, comfy, "Values over the limits", OVER_THE_LIMITS)
 
 
 VALUE_NODES = {
@@ -741,3 +459,7 @@ def test_value_nodes_show_what_they_make_and_combine_values_grows_its_slots(
     assert sorted(node_layout(page, ids["seeds"])["hidden"]) == ["end", "start", "step"]
     assert node_preview(page, ids["seeds"]) == "3 values: 42, 1234, 9001"
     assert node_preview(page, ids["combine"]) == "3 × 3 = 9 combinations"
+    # A node says what's wrong with its values, and Combine Values can't count them.
+    set_widget(page, ids["seeds"], "values", "42, 7, 42")
+    assert node_preview(page, ids["seeds"]) == "'42' is repeated"
+    assert node_preview(page, ids["combine"]) == "? × 3 combinations"

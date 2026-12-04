@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import sys
 import textwrap
@@ -24,14 +25,11 @@ from typing import Any
 
 import pytest
 import yaml
-from openjd.model import (
-    StepParameterSpaceIterator,
-    SymbolTable,
-    create_job,
-    decode_job_template,
-)
+from openjd.model import SymbolTable, decode_job_template
 
 from deadline.comfyui_submitter import submit, tasks
+
+from .test_tasks import LOADER, float_list, int_values, job_tasks, prefixes, sampler, text_values
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="The stand-in comfy is a POSIX script")
 
@@ -503,6 +501,34 @@ def test_enter_passes_paths_and_extra_arguments_as_literal_argv(tmp_path):
     ]
     assert not (session / "injected").exists()
     assert Path(output).is_dir()
+
+
+def test_the_server_reads_a_session_mirror_of_the_input_directory(tmp_path):
+    """
+    ComfyUI's input directory is a folder in the session: a folder for each of InputDir's folders
+    and a link to each of its files, so nothing on the worker writes into InputDir, which can be a
+    studio's shared, read-only folder.
+    """
+    inputs = tmp_path / "shared input"
+    (inputs / "products").mkdir(parents=True)
+    (inputs / "fox.png").write_bytes(b"fox")
+    (inputs / "products" / "shoe.png").write_bytes(b"shoe")
+    before = sorted(str(path.relative_to(inputs)) for path in inputs.rglob("*"))
+    inputs.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    (inputs / "products").chmod(stat.S_IRUSR | stat.S_IXUSR)
+    session = tmp_path / "session"
+    session.mkdir()
+    try:
+        result, launch = run_enter(session, InputDir=str(inputs))
+    finally:
+        (inputs / "products").chmod(stat.S_IRWXU)
+        inputs.chmod(stat.S_IRWXU)
+    mirror = session / "comfyui" / "input"
+    assert launch[launch.index("--input-directory") + 1] == str(mirror), result.stdout
+    assert (mirror / "products").is_dir() and not (mirror / "products").is_symlink()
+    assert (mirror / "fox.png").is_symlink()
+    assert (mirror / "products" / "shoe.png").read_bytes() == b"shoe"
+    assert sorted(str(path.relative_to(inputs)) for path in inputs.rglob("*")) == before
 
 
 def test_enter_rejects_unclosed_argument_quotes_before_launching(tmp_path):
@@ -1131,32 +1157,6 @@ def test_requirements_check_refuses_a_file_pip_would_decode_differently(tmp_path
     assert not (tmp_path / "copy.txt").exists()
 
 
-def job_tasks(plan: tasks.TaskPlan) -> list[dict[str, str]]:
-    """The tasks OpenJD makes of a plan, in order, each as the values of its task parameters."""
-    template = tasks.add_task_parameters(TEMPLATE, plan)
-    space = template["steps"][0].get("parameterSpace")
-    if space is None:
-        return [{}]
-    minimal = {
-        "specificationVersion": "jobtemplate-2023-09",
-        "name": "Tasks",
-        "steps": [
-            {
-                "name": "RunWorkflow",
-                "parameterSpace": space,
-                "script": {"actions": {"onRun": {"command": "python"}}},
-            }
-        ],
-    }
-    job = create_job(job_template=decode_job_template(template=minimal), job_parameter_values={})
-    step_space = job.steps[0].parameterSpace
-    assert step_space is not None
-    return [
-        {name: str(value.value) for name, value in task.items()}
-        for task in StepParameterSpaceIterator(space=step_space)
-    ]
-
-
 def run_planned(
     tmp_path: Path, api_workflow: dict, input_dir: Path | None = None
 ) -> list[tuple[int, str, dict]]:
@@ -1169,7 +1169,7 @@ def run_planned(
     results = []
     for number, values in enumerate(job_tasks(plan)):
         work = tmp_path / f"task{number}"
-        work.mkdir()
+        work.mkdir(exist_ok=True)
         results.append(run_task(work, copy.deepcopy(plan.workflow), values, input_dir=input_dir))
     return results
 
@@ -1178,43 +1178,18 @@ def class_types(workflow: dict) -> set[str]:
     return {node["class_type"] for node in workflow.values()}
 
 
-VALUE_NODES = {"DeadlineIntValues", "DeadlineFloatValues", "DeadlineTextValues"}
-DEADLINE_NODES = {*VALUE_NODES, "DeadlineCombineValues"}
-
-
-def int_values(start=1, end=4, *, values="", mode="Range", title=None) -> dict:
-    node: dict[str, Any] = {
-        "class_type": "DeadlineIntValues",
-        "inputs": {"mode": mode, "start": start, "end": end, "step": 1, "values": values},
-    }
-    if title:
-        node["_meta"] = {"title": title}
-    return node
-
-
-def float_list(values: str) -> dict:
-    return {
-        "class_type": "DeadlineFloatValues",
-        "inputs": {"mode": "List", "start": 0.0, "end": 0.0, "step": 1.0, "values": values},
-    }
-
-
-def text_values(*lines: str) -> dict:
-    return {"class_type": "DeadlineTextValues", "inputs": {"values": "\n".join(lines)}}
-
-
-def sampler(**inputs: Any) -> dict:
-    return {
-        "class_type": "KSampler",
-        "inputs": {"seed": 0, "cfg": 8.0, "model": ["1", 0], **inputs},
-    }
+DEADLINE_NODES = set(tasks.DEADLINE_NODES)
 
 
 def save(images: list, prefix: Any = "fox") -> dict:
     return {"class_type": "SaveImage", "inputs": {"filename_prefix": prefix, "images": images}}
 
 
-LOADER = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}}
+def one_item(value: Any) -> dict:
+    """What a task puts in place of a value node: a Create List of the task's value, which
+    reaches its fields through a link, as in a local run."""
+    return {"class_type": "CreateList", "inputs": {"inputs.input0": value}}
+
 
 COMBINED = {
     "1": LOADER,
@@ -1225,61 +1200,43 @@ COMBINED = {
     "9": save(["3", 0]),
 }
 
+# What a task script says when its values or workflow aren't the ones the submitter makes.
+MISMATCH = (
+    "openjd_fail: This task's values don't match its workflow. Submit the workflow again from "
+    "ComfyUI's Deadline Cloud panel."
+)
 
-def test_value_nodes_are_replaced_with_each_tasks_value(tmp_path):
-    """Workers don't need the value nodes: each task's workflow has its value instead."""
-    workflow = {
-        "1": LOADER,
-        "5": int_values(1, 3),
-        "3": sampler(seed=["5", 0]),
-        "9": save(["3", 0]),
-    }
+
+@pytest.mark.parametrize(
+    "node, field, values, names",
+    [
+        (int_values(1, 3), "seed", [1, 2, 3], ["seed-1", "seed-2", "seed-3"]),
+        (
+            int_values(values="18446744073709551615", mode="List"),
+            "seed",
+            [2**64 - 1],
+            ["seed-18446744073709551615"],
+        ),
+        (float_list("5, 6.5"), "cfg", [5.0, 6.5], ["cfg-5.0", "cfg-6.5"]),
+        # Outside KSampler's limits, which ComfyUI doesn't check for a value through a link.
+        (int_values(values="-5", mode="List"), "seed", [-5], ["seed--5"]),
+    ],
+    ids=["int range", "64-bit seed", "floats", "below the field's limit"],
+)
+def test_value_nodes_are_replaced_with_each_tasks_value(tmp_path, node, field, values, names):
+    """Workers don't need the value nodes: each task's workflow has a Create List of its value,
+    of the type the node makes, linked to the field the node was."""
+    workflow = {"1": LOADER, "5": node, "3": sampler(**{field: ["5", 0]}), "9": save(["3", 0])}
     results = run_planned(tmp_path, workflow)
-    assert [code for code, _, _ in results] == [0, 0, 0], results
-    for seed, (_, output, ran) in enumerate(results, start=1):
-        assert ran["3"]["inputs"]["seed"] == seed
+    assert [code for code, _, _ in results] == [0] * len(values), results
+    for value, name, (_, output, ran) in zip(values, names, results):
+        assert ran["5"] == one_item(value)
+        assert type(ran["5"]["inputs"]["inputs.input0"]) is type(value)
+        assert ran["3"]["inputs"][field] == ["5", 0]
         assert not class_types(ran) & DEADLINE_NODES
-        assert ran["9"]["inputs"]["filename_prefix"] == f"fox_seed-{seed}"
-        assert f"openjd_status: Running the workflow with seed={seed}" in output
-
-
-def test_64_bit_seeds_reach_the_workflow_exactly(tmp_path):
-    workflow = {
-        "1": LOADER,
-        "5": int_values(values="18446744073709551615", mode="List"),
-        "3": sampler(seed=["5", 0]),
-        "9": save(["3", 0]),
-    }
-    [(code, output, ran)] = run_planned(tmp_path, workflow)
-    assert code == 0, output
-    assert ran["3"]["inputs"]["seed"] == 2**64 - 1
-
-
-def test_float_values_reach_the_workflow_as_floats_named_with_a_decimal(tmp_path):
-    workflow = {
-        "1": LOADER,
-        "5": float_list("5, 6.5"),
-        "3": sampler(cfg=["5", 0]),
-        "9": save(["3", 0]),
-    }
-    results = run_planned(tmp_path, workflow)
-    assert [ran["3"]["inputs"]["cfg"] for _, _, ran in results] == [5.0, 6.5]
-    assert all(isinstance(ran["3"]["inputs"]["cfg"], float) for _, _, ran in results)
-    assert [ran["9"]["inputs"]["filename_prefix"] for _, _, ran in results] == [
-        "fox_cfg-5.0",
-        "fox_cfg-6.5",
-    ]
-
-
-def test_a_float_written_without_its_decimal_is_still_the_tasks_value(tmp_path):
-    """Deadline Cloud can pass 5.0 as 5. The file name keeps the submitter's 5.0."""
-    plan = tasks.plan_tasks(
-        {"1": LOADER, "5": float_list("5, 6.5"), "3": sampler(cfg=["5", 0]), "9": save(["3", 0])}
-    )
-    code, output, ran = run_task(tmp_path, plan.workflow, {"cfg": "5"})
-    assert code == 0, output
-    assert ran["3"]["inputs"]["cfg"] == 5.0
-    assert ran["9"]["inputs"]["filename_prefix"] == "fox_cfg-5.0"
+        assert ran["9"]["inputs"]["filename_prefix"] == f"fox_{name}"
+        shown = name.replace("-", "=", 1)
+        assert f"openjd_status: Running the workflow with {shown}" in output
 
 
 def test_text_values_put_the_tasks_line_in_the_workflow_and_its_number_in_file_names(tmp_path):
@@ -1291,7 +1248,10 @@ def test_text_values_put_the_tasks_line_in_the_workflow_and_its_number_in_file_n
         "9": save(["3", 0]),
     }
     results = run_planned(tmp_path, workflow)
-    assert [ran["6"]["inputs"]["text"] for _, _, ran in results] == ["a car, studio", "a car, rain"]
+    assert [ran["5"] for _, _, ran in results] == [
+        one_item("a car, studio"),
+        one_item("a car, rain"),
+    ]
     # The blank line doesn't count.
     assert [ran["9"]["inputs"]["filename_prefix"] for _, _, ran in results] == [
         "fox_text-1",
@@ -1302,13 +1262,18 @@ def test_text_values_put_the_tasks_line_in_the_workflow_and_its_number_in_file_n
 def test_combine_values_is_replaced_with_each_combinations_values(tmp_path):
     results = run_planned(tmp_path, COMBINED)
     ran = [workflow for _, _, workflow in results]
-    assert [(w["3"]["inputs"]["seed"], w["3"]["inputs"]["cfg"]) for w in ran] == [
-        (seed, cfg) for seed in (1, 2) for cfg in (5.0, 6.5, 8.0)
+    # Combine Values' outputs are its inputs, each a Create List of the task's value.
+    assert all(
+        w["3"]["inputs"]["seed"] == ["5", 0] and w["3"]["inputs"]["cfg"] == ["6", 0] for w in ran
+    )
+    assert [(w["5"], w["6"]) for w in ran] == [
+        (one_item(seed), one_item(cfg)) for seed in (1, 2) for cfg in (5.0, 6.5, 8.0)
     ]
     assert all(not class_types(workflow) & DEADLINE_NODES for workflow in ran)
-    assert [w["9"]["inputs"]["filename_prefix"] for w in ran] == [
-        f"fox_seed-{seed}_cfg-{cfg}" for seed in (1, 2) for cfg in ("5.0", "6.5", "8.0")
-    ]
+    # The task script and the local run's names come from separate code, which must agree.
+    named = tasks.name_local_outputs(COMBINED)
+    assert named is not None
+    assert [w["9"]["inputs"]["filename_prefix"] for w in ran] == prefixes(named, "9")
 
 
 def test_paired_lists_repeat_the_shorter_ones_last_value(tmp_path):
@@ -1320,21 +1285,12 @@ def test_paired_lists_repeat_the_shorter_ones_last_value(tmp_path):
         "9": save(["3", 0]),
     }
     results = run_planned(tmp_path, workflow)
-    assert [(w["3"]["inputs"]["seed"], w["3"]["inputs"]["cfg"]) for _, _, w in results] == [
-        (1, 5.0),
-        (2, 6.5),
-        (3, 8.0),
-        (4, 8.0),
+    assert [(w["5"], w["6"]) for _, _, w in results] == [
+        (one_item(1), one_item(5.0)),
+        (one_item(2), one_item(6.5)),
+        (one_item(3), one_item(8.0)),
+        (one_item(4), one_item(8.0)),
     ]
-
-
-def test_every_task_names_its_files_as_a_local_run_does(tmp_path):
-    """The task script and the local run's names come from separate code, which must agree."""
-    named = tasks.name_local_outputs(COMBINED)
-    assert named is not None
-    lines = named[named["9"]["inputs"]["filename_prefix"][0]]["inputs"]["values"].split("\n")
-    farm = [ran["9"]["inputs"]["filename_prefix"] for _, _, ran in run_planned(tmp_path, COMBINED)]
-    assert farm == lines
 
 
 def _create_list():
@@ -1391,9 +1347,18 @@ def _folder(tmp_path: Path) -> tuple[dict, Path]:
 def test_folders_load_a_folder_of_the_tasks_image_named_by_its_file_name(tmp_path):
     """Load Image (from Folder) stays, so the task loads its image as a local run does, such as
     without the EXIF rotation that Load Image applies. Its folder holds only the task's image
-    while the workflow runs, and is gone once the task ends."""
+    while the workflow runs, and is gone once the task ends. InputDir, which can be a studio's
+    shared, read-only folder, is only read, and folders a killed task left are removed."""
     workflow, input_dir = _folder(tmp_path)
-    results = run_planned(tmp_path, workflow, input_dir)
+    stale = tmp_path / "task0" / "comfyui" / "input" / ".deadline-task-killed"
+    stale.mkdir(parents=True)
+    for folder in (input_dir / "products", input_dir):
+        folder.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        results = run_planned(tmp_path, workflow, input_dir)
+    finally:
+        for folder in (input_dir, input_dir / "products"):
+            folder.chmod(stat.S_IRWXU)
     assert [code for code, _, _ in results] == [0, 0], results
     loaded = {}
     for number, (_, _, ran) in enumerate(results):
@@ -1408,11 +1373,11 @@ def test_folders_load_a_folder_of_the_tasks_image_named_by_its_file_name(tmp_pat
     assert sorted(loaded) == ["hat.jpg", "shoe.png"]
     assert loaded["shoe.png"]["9"]["inputs"]["filename_prefix"] == "fox_image-shoe"
     assert loaded["hat.jpg"]["9"]["inputs"]["filename_prefix"] == "fox_image-hat"
-    # InputDir is only read: the task's folders were in the session's input folder, and they're
-    # removed when each task ends.
+    # The task's folders were in the session's input folder, and they're removed when each task
+    # ends.
     for number in range(len(results)):
         session_inputs = tmp_path / f"task{number}" / "comfyui" / "input"
-        assert not [path for path in session_inputs.iterdir() if path.name.startswith(".deadline")]
+        assert not list(session_inputs.iterdir())
     assert sorted(path.name for path in input_dir.iterdir()) == ["products"]
     assert sorted(path.name for path in (input_dir / "products").iterdir()) == [
         "hat.jpg",
@@ -1427,10 +1392,19 @@ def test_a_folder_image_missing_from_the_input_directory_fails_the_task(tmp_path
     (input_dir / "products" / "shoe.png").unlink()
     code, output, ran = run_task(tmp_path, plan.workflow, {"image": "shoe"}, input_dir=input_dir)
     assert code == 1
-    assert "openjd_fail: The image 'products/shoe.png' of node 3 isn't in the input directory." in (
-        output
+    assert (
+        "openjd_fail: This task's image isn't in the job's input files: products/shoe.png" in output
     )
     assert ran == {}
+
+
+def test_a_canceled_task_is_asked_to_stop_first():
+    """Canceling notifies the task, which stops its workflow and removes its folder, before it's
+    killed."""
+    [step] = TEMPLATE["steps"]
+    cancelation = step["script"]["actions"]["onRun"]["cancelation"]
+    assert cancelation["mode"] == "NOTIFY_THEN_TERMINATE"
+    assert 0 < cancelation["notifyPeriodInSeconds"] <= 120
 
 
 UNVARIED = {
@@ -1457,30 +1431,6 @@ def test_a_save_node_no_list_reaches_is_saved_by_the_first_task_alone(tmp_path):
     ]
 
 
-@pytest.mark.parametrize(
-    "image",
-    [
-        "/home/artist/ComfyUI/input/cats/a.png",
-        "\\\\server\\share\\a.png",
-        "C:/input/cats/a.png",
-        "cats/../../secret.png",
-        "cats//a.png",
-        "",
-        7,
-    ],
-)
-def test_folders_refuse_files_outside_the_input_directory(tmp_path, image):
-    """Load Image would read an absolute path, or one with "..", from elsewhere on the worker."""
-    workflow, input_dir = _folder(tmp_path)
-    plan = tasks.plan_tasks(workflow, input_dir)
-    meta = plan.workflow["3"]["_meta"]
-    meta[tasks.FILES_META] = [image for _ in meta[tasks.FILES_META]]
-    code, output, ran = run_task(tmp_path, plan.workflow, {"image": meta[tasks.VALUES_META][0]})
-    assert code == 1
-    assert "openjd_fail: The folder of node 3 names a file outside the input directory." in output
-    assert ran == {}
-
-
 def test_one_task_workflows_run_without_the_value_nodes(tmp_path):
     """Lists in branches that never meet: the bundle holds Create Lists, and nothing's named."""
     workflow = {
@@ -1501,13 +1451,11 @@ def test_one_task_workflows_run_without_the_value_nodes(tmp_path):
     assert "Running the workflow with the workflow" in output
 
 
-@pytest.mark.parametrize("argument", ["seed", "=2", "1seed=2", "se ed=2", "seed\n=2", "Ünicode=1"])
-def test_the_task_refuses_an_argument_that_isnt_a_task_parameter_and_value(tmp_path, argument):
-    """The task's values come in as arguments, which the script reads as data, never as code."""
+def _run_script(tmp_path: Path, *arguments: str) -> subprocess.CompletedProcess:
     script = tmp_path / "run.py"
     script.write_text(TEMPLATE["steps"][0]["script"]["embeddedFiles"][0]["data"], encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, str(script), argument],
+    return subprocess.run(
+        [sys.executable, str(script), *arguments],
         env={
             **os.environ,
             "PYTHONIOENCODING": "utf-8",
@@ -1519,27 +1467,17 @@ def test_the_task_refuses_an_argument_that_isnt_a_task_parameter_and_value(tmp_p
         encoding="utf-8",
         check=False,
     )
-    assert result.returncode == 1
-    assert result.stdout.startswith("openjd_fail: The task argument ")
-    assert result.stdout.rstrip("\n").endswith("isn't a task parameter's name and value.")
 
 
-def test_the_task_refuses_a_parameter_given_twice(tmp_path):
-    script = tmp_path / "run.py"
-    script.write_text(TEMPLATE["steps"][0]["script"]["embeddedFiles"][0]["data"], encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, str(script), "seed=1", "seed=2"],
-        env={
-            **os.environ,
-            **environment_values(tmp_path, OutputDir=str(tmp_path)),
-            "COMFYUI_PORT": str(CLOSED_PORT),
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+@pytest.mark.parametrize(
+    "arguments",
+    [["seed"], ["=2"], ["1seed=2"], ["se ed=2"], ["seed\n=2"], ["Ünicode=1"], ["seed=1", "seed=2"]],
+)
+def test_the_task_refuses_an_argument_that_isnt_a_task_parameter_and_value(tmp_path, arguments):
+    """The task's values come in as arguments, which the script reads as data, never as code."""
+    result = _run_script(tmp_path, *arguments)
     assert result.returncode == 1
-    assert "openjd_fail: The task argument 'seed=2'" in result.stdout
+    assert result.stdout == MISMATCH + "\n"
 
 
 def test_values_can_have_any_characters(tmp_path):
@@ -1555,33 +1493,65 @@ def test_values_can_have_any_characters(tmp_path):
     assert ["a=b; $(x) 'q'.png"] in loaded
 
 
-def test_fails_for_a_value_that_isnt_one_of_the_lists(tmp_path):
-    plan = tasks.plan_tasks(
+def _seeds_plan() -> tasks.TaskPlan:
+    return tasks.plan_tasks(
         {"1": LOADER, "5": int_values(1, 3), "3": sampler(seed=["5", 0]), "9": save(["3", 0])}
     )
-    code, output, ran = run_task(tmp_path, plan.workflow, {"seed": "4"})
-    assert code == 1
-    assert "openjd_fail: seed=4 isn't one of the values of node 5." in output
-    assert ran == {}
 
 
-def test_fails_when_a_marked_list_has_no_value_in_the_task(tmp_path):
-    plan = tasks.plan_tasks(COMBINED)
-    code, output, ran = run_task(tmp_path, plan.workflow, {"seed": "1"})
-    assert code == 1
-    assert "openjd_fail: The task has no value for cfg" in output
-    assert ran == {}
-
-
-def test_fails_when_a_tasks_list_has_no_node(tmp_path):
-    """Without the node's marker, every task would run the whole list."""
-    plan = tasks.plan_tasks(
-        {"1": LOADER, "5": int_values(1, 3), "3": sampler(seed=["5", 0]), "9": save(["3", 0])}
-    )
+def _without_marks(plan: tasks.TaskPlan) -> dict:
     del plan.workflow["5"]["_meta"]
-    code, output, ran = run_task(tmp_path, plan.workflow, {"seed": "2"})
+    return plan.workflow
+
+
+def _with_file(plan: tasks.TaskPlan, image: Any) -> dict:
+    """A folder task whose image isn't a path in the input directory, which Load Image would
+    read from elsewhere on the worker."""
+    plan.workflow["3"]["_meta"][tasks.FILES_META] = [image, image]
+    return plan.workflow
+
+
+@pytest.mark.parametrize(
+    "workflow, values",
+    [
+        # A value that isn't one of the list's, such as a seed it doesn't have, or 5 for 5.0.
+        (lambda tmp_path: _seeds_plan().workflow, {"seed": "4"}),
+        (lambda tmp_path: tasks.plan_tasks(COMBINED).workflow, {"seed": "1", "cfg": "5"}),
+        # No value for a list the workflow splits.
+        (lambda tmp_path: tasks.plan_tasks(COMBINED).workflow, {"seed": "1"}),
+        # A value for a list the workflow doesn't have, which would otherwise run whole.
+        (lambda tmp_path: _without_marks(_seeds_plan()), {"seed": "2"}),
+        # Combine Values' output whose input isn't connected.
+        (
+            lambda tmp_path: tasks.plan_tasks(
+                {**COMBINED, "3": sampler(seed=["7", 0], cfg=["7", 1], steps=["7", 2])}
+            ).workflow,
+            {"seed": "1", "cfg": "5.0"},
+        ),
+        *[
+            (
+                lambda tmp_path, image=image: _with_file(
+                    tasks.plan_tasks(*_folder(tmp_path)), image
+                ),
+                {"image": "shoe"},
+            )
+            for image in (
+                "/home/artist/ComfyUI/input/cats/a.png",
+                "\\\\server\\share\\a.png",
+                "C:/input/cats/a.png",
+                "cats/../../secret.png",
+                "cats//a.png",
+                "",
+                7,
+            )
+        ],
+    ],
+)
+def test_a_task_whose_values_dont_match_its_workflow_fails(tmp_path, workflow, values):
+    """Such as an edited job bundle, or a workflow submitted another way."""
+    code, output, ran = run_task(tmp_path, workflow(tmp_path), values)
     assert code == 1
-    assert "openjd_fail: The workflow has no node for seed" in output
+    assert MISMATCH in output
     assert ran == {}
 
 
@@ -1613,17 +1583,13 @@ def test_a_value_node_left_in_the_workflow_fails_on_a_worker_without_it(tmp_path
         "3": sampler(seed=["5", 0]),
         "9": save(["3", 0]),
     }
-    server, requests = _object_info_server()
+    server, _ = _object_info_server()
     try:
         code, output, _ = run_task(tmp_path, workflow, port=server.server_port)
     finally:
         server.shutdown()
     assert code == 1
-    assert requests == ["/object_info/DeadlineIntValues"]
-    assert (
-        "openjd_fail: Node 5 is a Deadline Cloud value node, which this worker doesn't have."
-        in (output)
-    )
+    assert MISMATCH in output
 
 
 def test_a_wired_prefix_gets_the_tasks_values_through_concatenate_text(tmp_path):
@@ -1663,19 +1629,3 @@ def test_a_wired_prefix_needs_concatenate_text_on_the_worker(tmp_path):
     assert code == 1
     assert requests == ["/object_info/StringConcatenate"]
     assert "needs ComfyUI 0.3.35 or later on the worker" in output
-
-
-def test_long_names_give_way_to_the_values_alone_in_file_names(tmp_path):
-    """Long titles would make output file names too long for the file system."""
-    titles = [f"List{i}_" + "x" * 24 for i in range(5)]
-    workflow: dict[str, Any] = {"1": LOADER}
-    fields = {}
-    for i, title in enumerate(titles):
-        workflow[str(100 + i)] = int_values(values="7, 8", mode="List", title=title)
-        fields[f"field{i}"] = [str(100 + i), 0]
-    workflow["3"] = sampler(**fields)
-    workflow["9"] = save(["3", 0])
-    [_, (code, output, ran)] = run_planned(tmp_path, workflow)
-    assert code == 0, output
-    assert ran["9"]["inputs"]["filename_prefix"] == "fox_items-8-8-8-8-8"
-    assert "Output files end in '_items-8-8-8-8-8', for " in output

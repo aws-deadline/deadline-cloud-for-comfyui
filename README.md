@@ -17,12 +17,13 @@ custom nodes it uses attached to the job.
   - **Job name**, the same name as in the panel
   - **Additional settings**, which opens the panel, and **Submit**. When something has to be set
     or fixed first, such as the farm and queue, a note says what, and **Submit** stays off until
-    then. When the panel has warnings about the workflow, a line says how many. The warning that
-    the workflow's [lists](#workflows-with-lists) are matched one to one is shown in full.
+    then. When the panel has warnings about the workflow, a line says how many, such as
+    `2 warnings in Additional settings.` The warning that the workflow's
+    [lists](#workflows-with-lists) are matched one to one is shown in full.
   - one row for the submission: its hashing and upload progress, with **Cancel**, and any
-    question to confirm, then the job's name and ID, with **Copy job ID**, until you submit
-    again. Check the job in Deadline Cloud monitor, and download its outputs there or with
-    `deadline job download-output`.
+    question to confirm, then **Submitted** and the job ID, with **Copy job ID**, until you
+    submit again. A message also says `Submitted <job name>.` Check the job in Deadline Cloud
+    monitor, and download its outputs there or with `deadline job download-output`.
 
   When you aren't logged in, **Submit to Deadline Cloud** opens the panel instead, with
   **Job submission settings** open and **Log in**.
@@ -287,7 +288,7 @@ the environment that starts ComfyUI.
 | `COMFYUI_DEADLINE_CLI` | `deadline_cli` in the config, then `deadline` on the `PATH` | The Deadline Cloud CLI executable. |
 | `COMFYUI_DEADLINE_CONDA_CHANNELS` | `conda_channels` in the config | Optional **Conda Channels** to fill in. When neither is set, the job uses the queue's default with `deadline-cloud-v2` added, as described in [The job](#the-job). |
 | `COMFYUI_DEADLINE_CONFIG` | `deadline_cloud_submitter.json` in the payload/source root | Another config file to read. |
-| `COMFYUI_DEADLINE_JOB_TEMPLATE` | The extension's job template | A job template file, YAML or JSON, to submit instead, such as your studio's version of the extension's template. It needs the same parameters, such as `WorkflowFile`, `InputDir` and `OutputDir`. Local models are attached only when the template also defines `ModelDirectory`, and it has to point ComfyUI at that folder. Custom node packs are attached only when the template defines `CustomNodesDirectory`, and it has to add that folder to ComfyUI's `custom_nodes` paths. The extension's template does both. A workflow's [lists](#workflows-with-lists) run as tasks only when the template's task script has the extension's `TASK_VALUES = {}` line and that step has no task parameters of its own; otherwise they run in one task. The panel shows the template's other visible parameters under **Advanced settings > Job parameters**. |
+| `COMFYUI_DEADLINE_JOB_TEMPLATE` | The extension's job template | A job template file, YAML or JSON, to submit instead, such as your studio's version of the extension's template. It needs the same parameters, such as `WorkflowFile`, `InputDir` and `OutputDir`. Local models are attached only when the template also defines `ModelDirectory`, and it has to point ComfyUI at that folder. Custom node packs are attached only when the template defines `CustomNodesDirectory`, and it has to add that folder to ComfyUI's `custom_nodes` paths. The extension's template does both. A workflow's [lists](#workflows-with-lists) run as tasks only when the template's task script has the extension's `TASK_VALUES = {}` line and that step has no task parameters of its own; otherwise they run in one task, and a workflow with **Combine Values** can't be submitted with it. The panel shows the template's other visible parameters under **Advanced settings > Job parameters**. |
 
 ## The job
 
@@ -409,8 +410,8 @@ images of a **Load Image (from Folder)** folder run as tasks the same way.
   other: `ComfyUI_seed-1_cfg-6.5_00001_.png`. A local **Run** uses the same names.
 - Workers don't need the nodes installed. A job has up to 16 lists and 10,000 tasks.
 - When the lists can't be split into tasks that render what a local **Run** does, such as lists in
-  branches that never meet, or two tasks with the same values, the job runs them in one task, and
-  the panel warns about it.
+  branches that never meet, the job runs them in one task, and the panel warns about it. A
+  workflow with **Combine Values** can't run as one task, so the panel refuses it then.
 
 See [Run workflow values as tasks](docs/value-nodes.md) for each node, examples, output file
 names and troubleshooting.

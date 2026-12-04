@@ -422,10 +422,10 @@ def test_the_popover_shows_one_submission_and_then_the_job_it_created(run_scenar
     assert result["name"] == "Job name"
     assert result["uploading"] == [BUTTONS, "foxUploading input files · 42%Cancel"]
     # Until the next submit, and each time the popover opens. There's no list of jobs.
-    assert result["submitted"] == [BUTTONS, "Submitted fox as job-1"]
+    assert result["submitted"] == [BUTTONS, "Submitted job-1"]
     assert result["copied"] == ["job-1"]
-    assert result["reopened"] == [BUTTONS, "Submitted fox as job-1"]
-    assert result["next"] == [BUTTONS, "Submitted owl as job-2"]
+    assert result["reopened"] == [BUTTONS, "Submitted job-1"]
+    assert result["next"] == [BUTTONS, "Submitted job-2"]
     # A submit that fails or is canceled shows its toast, and leaves no row for the job before.
     assert result["afterFailure"] == [BUTTONS]
     assert result["afterCancel"] == [BUTTONS]

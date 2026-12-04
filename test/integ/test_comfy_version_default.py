@@ -40,6 +40,6 @@ def test_quick_submit_limits_comfy_to_local_release(page: Page, comfy: ComfyUI) 
     popover.get_by_label("Job name").fill(JOB_NAME)
     popover.get_by_role("button", name="Submit", exact=True).click()
     row = popover.locator(".dl-pop-status [data-role='submitted']")
-    expect(row).to_contain_text(f"Submitted {JOB_NAME} as job-")
+    expect(row).to_contain_text("Submitted job-")
     submission = find_submission(comfy.submitted, JOB_NAME)
     assert submission.parameters["CondaPackages"] == expected

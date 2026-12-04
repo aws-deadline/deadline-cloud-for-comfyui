@@ -21,30 +21,50 @@ const FLOAT = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 const LINE_BREAK = /\r\n|\r|\n/;
 const BLANK = /^[ \t]*$/;
 
+// What a node says is wrong, as values.py says it. They fit a node's width.
+const NO_VALUES = "Type at least one value";
+const TOO_MANY_VALUES = `More than ${MAX_VALUES.toLocaleString("en-US")} values`;
+// Widget values the widgets themselves don't allow, from API or hand-edited workflows.
+const BAD_SETTINGS = "Check the node's settings";
+
+function invalid(text: string): Error {
+  return new Error(`'${text}' isn't a valid value`);
+}
+
 // Strips spaces and tabs only, as values.py does with strip(" \t").
 function trimBlanks(text: string): string {
   return text.replace(/^[ \t]+|[ \t]+$/g, "");
 }
 
-function listItems(text: unknown, what: string): string[] {
+// The comma-separated items of a list. Empty ones, as in 1,,2, are skipped.
+function listItems(text: unknown): string[] {
   if (typeof text !== "string") {
-    throw new Error(`${what}: values must be text.`);
+    throw new Error(BAD_SETTINGS);
   }
-  if (!trimBlanks(text)) {
-    throw new Error(`${what} has no values. Type them separated by commas, such as 1, 2, 3.`);
-  }
-  const items = text.split(",").map(trimBlanks);
-  if (items.some((item) => !item)) {
-    throw new Error(`${what} has an empty value between commas.`);
+  const items = text
+    .split(",")
+    .map(trimBlanks)
+    .filter((item) => item);
+  if (!items.length) {
+    throw new Error(NO_VALUES);
   }
   return items;
 }
 
-function checkCount(count: bigint | number, what: string) {
+function checkCount(count: bigint | number) {
   if (BigInt(count) > BigInt(MAX_VALUES)) {
-    throw new Error(
-      `${what} makes ${BigInt(count).toLocaleString("en-US")} values, over the limit of ${MAX_VALUES.toLocaleString("en-US")}.`
-    );
+    throw new Error(TOO_MANY_VALUES);
+  }
+}
+
+// Refuses a value that's in the list twice, as file names show it, such as 5 and 5.0.
+function checkRepeats(shown: string[]) {
+  const seen = new Set<string>();
+  for (const text of shown) {
+    if (seen.has(text)) {
+      throw new Error(`'${text}' is repeated`);
+    }
+    seen.add(text);
   }
 }
 
@@ -54,40 +74,34 @@ function abs(value: bigint): bigint {
 
 // The whole numbers of an Int Values node, or an Error with what's wrong.
 export function intValues(mode: unknown, start: unknown, end: unknown, step: unknown, values: unknown): bigint[] {
-  const what = "Int Values";
   let numbers: bigint[];
   if (mode === LIST) {
-    numbers = listItems(values, what).map((item) => {
-      if (!INT.test(item)) {
-        throw new Error(`${what}: '${item}' isn't a whole number.`);
+    numbers = listItems(values).map((item) => {
+      if (!INT.test(item) || BigInt(item) < MIN_INT || BigInt(item) > MAX_INT) {
+        throw invalid(item);
       }
       return BigInt(item);
     });
-    checkCount(numbers.length, what);
+    checkCount(numbers.length);
   } else if (mode === RANGE) {
-    const parts: Record<string, unknown> = { start, end, step };
-    const whole: Record<string, bigint> = {};
-    for (const [name, value] of Object.entries(parts)) {
-      if (typeof value !== "number" || !Number.isInteger(value)) {
-        throw new Error(`${what}: ${name} must be a whole number.`);
+    const parts = [start, end, step];
+    if (parts.some((value) => typeof value !== "number" || !Number.isInteger(value)) || (step as number) < 1) {
+      throw new Error(BAD_SETTINGS);
+    }
+    const [first, last, size] = parts.map((value) => BigInt(value as number));
+    const count = abs(last - first) / size + 1n;
+    checkCount(count);
+    const direction = last >= first ? 1n : -1n;
+    numbers = Array.from({ length: Number(count) }, (_, index) => first + direction * size * BigInt(index));
+    for (const number of numbers) {
+      if (number < MIN_INT || number > MAX_INT) {
+        throw invalid(String(number));
       }
-      whole[name] = BigInt(value);
     }
-    if (whole.step < 1n) {
-      throw new Error(`${what}: step must be at least 1.`);
-    }
-    const count = abs(whole.end - whole.start) / whole.step + 1n;
-    checkCount(count, what);
-    const direction = whole.end >= whole.start ? 1n : -1n;
-    numbers = Array.from({ length: Number(count) }, (_, index) => whole.start + direction * whole.step * BigInt(index));
   } else {
-    throw new Error(`${what}: mode must be Range or List, not '${String(mode)}'.`);
+    throw new Error(BAD_SETTINGS);
   }
-  for (const number of numbers) {
-    if (number < MIN_INT || number > MAX_INT) {
-      throw new Error(`${what}: ${number} is outside the 64-bit range that seeds use.`);
-    }
-  }
+  checkRepeats(numbers.map(String));
   return numbers;
 }
 
@@ -98,7 +112,10 @@ interface Decimal {
   exponent: number;
 }
 
-function toDecimal(value: number): Decimal {
+function toDecimal(value: unknown): Decimal {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(BAD_SETTINGS);
+  }
   const [digits, power] = value.toExponential().split("e");
   const [whole, fraction = ""] = digits.split(".");
   return { mantissa: BigInt(whole + fraction), exponent: Number(power) - fraction.length };
@@ -116,55 +133,46 @@ function toFloat(mantissa: bigint, exponent: number): number {
 // The numbers of a Float Values node, or an Error with what's wrong. A range is worked out in
 // decimal, so 5.0 to 8.0 in steps of 0.5 is exactly 7 values.
 export function floatValues(mode: unknown, start: unknown, end: unknown, step: unknown, values: unknown): number[] {
-  const what = "Float Values";
   let numbers: number[];
   if (mode === LIST) {
-    numbers = listItems(values, what).map((item) => {
+    numbers = listItems(values).map((item) => {
       const number = FLOAT.test(item) ? Number(item) : NaN;
       if (!Number.isFinite(number)) {
-        throw new Error(`${what}: '${item}' isn't a number.`);
+        throw invalid(item);
       }
       return number;
     });
-    checkCount(numbers.length, what);
+    checkCount(numbers.length);
   } else if (mode === RANGE) {
-    const parts: Record<string, unknown> = { start, end, step };
-    const decimals: Record<string, Decimal> = {};
-    for (const [name, value] of Object.entries(parts)) {
-      if (typeof value !== "number" || !Number.isFinite(value)) {
-        throw new Error(`${what}: ${name} must be a number.`);
-      }
-      decimals[name] = toDecimal(value);
-    }
-    const exponent = Math.min(...Object.values(decimals).map((decimal) => decimal.exponent));
-    const first = scaled(decimals.start, exponent);
-    const last = scaled(decimals.end, exponent);
-    const size = scaled(decimals.step, exponent);
+    const decimals = [start, end, step].map(toDecimal);
+    const exponent = Math.min(...decimals.map((decimal) => decimal.exponent));
+    const [first, last, size] = decimals.map((decimal) => scaled(decimal, exponent));
     if (size <= 0n) {
-      throw new Error(`${what}: step must be more than 0.`);
+      throw new Error(BAD_SETTINGS);
     }
     const count = abs(last - first) / size + 1n;
-    checkCount(count, what);
+    checkCount(count);
     const direction = last >= first ? 1n : -1n;
     numbers = Array.from({ length: Number(count) }, (_, index) => toFloat(first + direction * size * BigInt(index), exponent));
   } else {
-    throw new Error(`${what}: mode must be Range or List, not '${String(mode)}'.`);
+    throw new Error(BAD_SETTINGS);
   }
   // -0.0 reads the same as 0.0.
-  return numbers.map((number) => number + 0);
+  numbers = numbers.map((number) => number + 0);
+  checkRepeats(numbers.map(formatFloat));
+  return numbers;
 }
 
 // The lines of a Text Values node, one value each. Blank lines are skipped.
 export function textValues(values: unknown): string[] {
-  const what = "Text Values";
   if (typeof values !== "string") {
-    throw new Error(`${what}: values must be text.`);
+    throw new Error(BAD_SETTINGS);
   }
   const lines = values.split(LINE_BREAK).filter((line) => !BLANK.test(line));
   if (!lines.length) {
-    throw new Error(`${what} has no values. Type one value on each line.`);
+    throw new Error(NO_VALUES);
   }
-  checkCount(lines.length, what);
+  checkCount(lines.length);
   return lines;
 }
 
@@ -210,31 +218,28 @@ export function listPreview(shown: string[]): string {
   return `${plural(shown.length, "value")}: ${values}`;
 }
 
-// What an Int Values node's preview line says.
-export function intPreview(mode: unknown, start: unknown, end: unknown, step: unknown, values: unknown): string {
-  try {
-    return listPreview(intValues(mode, start, end, step, values).map(String));
-  } catch (error) {
-    return messageOf(error);
-  }
+// What a value node's preview line says, and how many values it makes, or null when its widgets
+// don't make any: then the line says what's wrong.
+export interface ValuePreview {
+  count: number | null;
+  text: string;
 }
 
-// What a Float Values node's preview line says.
-export function floatPreview(mode: unknown, start: unknown, end: unknown, step: unknown, values: unknown): string {
+export function valuePreview(classType: string, widgets: Record<string, unknown>): ValuePreview {
+  const { mode, start, end, step, values } = widgets;
   try {
-    return listPreview(floatValues(mode, start, end, step, values).map(formatFloat));
+    if (classType === "DeadlineTextValues") {
+      // Its lines by number, as file names show them.
+      const count = textValues(values).length;
+      return { count, text: count === 1 ? "1 value: line 1" : `${plural(count, "value")}: lines 1–${count}` };
+    }
+    const shown =
+      classType === "DeadlineIntValues"
+        ? intValues(mode, start, end, step, values).map(String)
+        : floatValues(mode, start, end, step, values).map(formatFloat);
+    return { count: shown.length, text: listPreview(shown) };
   } catch (error) {
-    return messageOf(error);
-  }
-}
-
-// What a Text Values node's preview line says: its lines by number, as file names show them.
-export function textPreview(values: unknown): string {
-  try {
-    const count = textValues(values).length;
-    return count === 1 ? "1 value: line 1" : `${plural(count, "value")}: lines 1–${count}`;
-  } catch (error) {
-    return messageOf(error);
+    return { count: null, text: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -253,27 +258,4 @@ export function combinePreview(counts: (number | null)[]): string {
     return plural(total, "combination");
   }
   return `${shown.join(" × ")} = ${plural(total, "combination")}`;
-}
-
-// How many values a value node makes, or null when its widgets don't make any.
-export function valueCount(classType: string, widgets: Record<string, unknown>): number | null {
-  try {
-    const { mode, start, end, step, values } = widgets;
-    if (classType === "DeadlineIntValues") {
-      return intValues(mode, start, end, step, values).length;
-    }
-    if (classType === "DeadlineFloatValues") {
-      return floatValues(mode, start, end, step, values).length;
-    }
-    if (classType === "DeadlineTextValues") {
-      return textValues(values).length;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

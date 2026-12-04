@@ -25,11 +25,10 @@ RUN_BUTTON_TESTID = "queue-button"
 
 @dataclass
 class Node:
-    """A node to add: its type, the widget values to set in order, and a title to give it."""
+    """A node to add: its type, and the widget values to set in order."""
 
     type: str
     widgets: dict[str, Any] = field(default_factory=dict)
-    title: str | None = None
 
 
 # A connection: the source node's key, its output's name or index, the target node's key and
@@ -57,7 +56,6 @@ _BUILD_GRAPH = """async ({nodes, links}) => {
         node.pos = [(index % 4) * 380, Math.floor(index / 4) * 360];
         index++;
         graph.add(node);
-        if (spec.title !== null) node.title = spec.title;
         for (const [name, value] of spec.widgets) {
             const widget = await find(
                 () => node.widgets?.find((widget) => widget.name === name),
@@ -99,7 +97,7 @@ def build_graph(page: Page, nodes: dict[str, Node], links: list[Link]) -> dict[s
             "nodes": [
                 [
                     key,
-                    {"type": node.type, "widgets": list(node.widgets.items()), "title": node.title},
+                    {"type": node.type, "widgets": list(node.widgets.items())},
                 ]
                 for key, node in nodes.items()
             ],

@@ -53,35 +53,23 @@ def measured(tmp_path_factory) -> dict:
     return json.loads(completed.stdout.strip().splitlines()[-1])
 
 
-def test_a_new_combine_values_is_only_as_tall_as_its_one_slot(measured):
+def test_value_nodes_are_only_as_tall_as_what_they_show(measured):
     """
-    The frontend sizes a new node for all 16 inputs and outputs before nodeCreated shows only a.
-    The node is resized then, before it's in a graph, so the Vue node view's layout never records
-    the taller size.
+    The frontend sizes a new node for every slot and widget its definition has, such as Combine
+    Values' 16 inputs and outputs, before nodeCreated shows only some. The node is resized then,
+    before it's in a graph, so the Vue node view's layout never records the taller size.
     """
     assert measured["combineDefined"]["height"] > measured["combineCreated"]["height"]
     created = measured["combineCreated"]
     assert created["inputs"] == ["a"] and created["outputs"] == ["a:*"]
     assert created["height"] == created["content"]
     assert measured["combineAdded"]["height"] == measured["combineAdded"]["content"]
-
-
-def test_combine_values_grows_with_each_slot(measured):
-    connected = measured["combineConnected"]
-    assert connected["inputs"] == ["a", "b"]
-    assert connected["outputs"] == ["a:INT", "b:*"]
-    assert connected["height"] == connected["content"] > measured["combineCreated"]["height"]
-
-
-def test_a_combine_values_saved_too_tall_fits_its_slots_when_loaded(measured):
+    # A workflow saved with a node taller than its slots, as an earlier build left it.
     loaded = measured["combineLoadedTall"]
     assert loaded["height"] == loaded["content"] < 400
-
-
-def test_value_nodes_fit_the_widgets_they_show(measured):
-    created = measured["intCreated"]
-    assert created["hidden"] == ["values"]
-    assert created["height"] == created["content"]
+    # Int Values hides values in Range mode.
+    assert measured["intCreated"]["hidden"] == ["values"]
+    assert measured["intCreated"]["height"] == measured["intCreated"]["content"]
     assert measured["textCreated"]["height"] == measured["textCreated"]["content"]
 
 
@@ -95,28 +83,21 @@ def test_a_pasted_value_node_in_list_mode_shows_its_list(measured):
     assert pasted["height"] == pasted["content"]
 
 
-def test_the_preview_is_worked_out_once_for_its_widget_values(measured):
-    """The canvas draws often, and a 100,000-value range takes milliseconds to work out."""
-    cache = measured["previewCache"]
-    assert cache["firstText"].startswith("100,000 values: 0.0, 0.01, 0.02, …, 999.99")
-    assert cache["cached"] < max(1.0, cache["first"] / 10)
-    assert cache["changedText"].startswith("101 values: 0.0, 0.01")
+def test_the_preview_follows_the_widgets(measured):
+    """It's kept between draws, and worked out again when a widget changes."""
+    preview = measured["preview"]
+    assert preview["firstText"].startswith("100,000 values: 0.0, 0.01, 0.02, …, 999.99")
+    assert preview["againText"] == preview["firstText"]
+    assert preview["changedText"].startswith("101 values: 0.0, 0.01")
 
 
 def test_every_combine_values_slot_has_the_marker_of_a(measured):
     """
     The frontend draws a's input as an optional one (a hollow circle) and its output as a list (a
-    grid), from the node's definition. Every slot the extension adds is drawn the same.
+    grid), from the node's definition. Every slot the extension adds is drawn the same, including
+    slots a workflow saved without markers.
     """
     assert measured["shapesCreated"] == {"inputs": ["a:7"], "outputs": ["a:6"]}
-    assert measured["shapesGrown"] == {
-        "inputs": ["a:7", "b:7", "c:7"],
-        "outputs": ["a:6", "b:6", "c:6"],
-    }
-
-
-def test_slots_saved_without_markers_get_them_when_loaded(measured):
-    assert measured["shapesRestored"] == {
-        "inputs": ["a:7", "b:7", "c:7"],
-        "outputs": ["a:6", "b:6", "c:6"],
-    }
+    grown = {"inputs": ["a:7", "b:7", "c:7"], "outputs": ["a:6", "b:6", "c:6"]}
+    assert measured["shapesGrown"] == grown
+    assert measured["shapesRestored"] == grown

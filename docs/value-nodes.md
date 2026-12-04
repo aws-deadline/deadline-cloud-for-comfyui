@@ -47,7 +47,7 @@ Double-click the canvas and search for `values`. The four nodes are listed under
 **Deadline Cloud** category. Each node shows a line under its fields with what it produces, such as
 `4 values: 1, 2, 3, 4`, which updates as you change them. A longer list shows its first three
 values and its last, such as `100 values: 1, 2, 3, …, 100`. When the values aren't valid, the line
-says what's wrong, such as `Int Values has an empty value between commas.`
+says what's wrong, such as `'1' is repeated`. See [Troubleshooting](#troubleshooting).
 
 Connect a value node's output to the field you want to vary, such as KSampler's **seed**. You can
 drag the output onto the field itself; ComfyUI turns the field into an input.
@@ -62,7 +62,11 @@ output connects to any whole-number field. **mode** chooses how you give the val
   it: start 1, end 10, step 4 gives 1, 5 and 9. When **start** is more than **end**, the range
   counts down: start 4, end 1, step 1 gives 4, 3, 2 and 1.
 - **List**: the whole numbers in **values**, separated by commas, such as `42, 1234, 9001`
-  (`3 values: 42, 1234, 9001`). Spaces around the commas don't matter.
+  (`3 values: 42, 1234, 9001`). Spaces around the commas don't matter, and empty items are
+  skipped, so `1,,2` is 1 and 2.
+
+Each value can be in the list only once: `1, 2, 1` shows `'1' is repeated`, since two tasks with
+the same value would write files with the same names.
 
 The node shows only the fields of the mode you choose. Int Values takes any seed that KSampler
 does, up to 18446744073709551615, and negative numbers too. Like KSampler's own **seed** field,
@@ -96,7 +100,8 @@ The **start**, **end** and **step** fields go in hundredths and show two decimal
 For finer values, such as `0.005`, use **List** mode.
 
 A float value always shows at least one decimal, so 5 shows as `5.0`: in the node's preview, in
-file names (`cfg-5.0`) and in Deadline Cloud monitor (`cfg=5.0`).
+file names (`cfg-5.0`) and in Deadline Cloud monitor (`cfg=5.0`). So `5` and `5.0` are the same
+value, and `5, 5.0` shows `'5.0' is repeated`.
 
 ### Text Values
 
@@ -239,8 +244,8 @@ including runs that other tools queue through ComfyUI's API.
 ## Output file names
 
 Each task adds its values to the **filename_prefix** of every Save node that a list reaches, such
-as Save Image or Save Video, so tasks never overwrite each other's outputs. Each value is `_`, a
-name, `-` and the value:
+as Save Image or Save Video, so tasks never overwrite each other's outputs. Each value is `_`, the
+list's name, `-` and the value:
 
 | List | Added to the prefix | Example |
 |---|---|---|
@@ -249,27 +254,19 @@ name, `-` and the value:
 | Create List | The item's number | `ComfyUI_text-2_00001_.png` |
 | Load Image (from Folder) | The image's file name, without its extension | `ComfyUI_image-shoe_00001_.png` |
 
-The name is the field the list connects to, such as `seed`, `cfg`, CLIP Text Encode's `text` or
+A list's name is the field it connects to, such as `seed`, `cfg`, CLIP Text Encode's `text` or
 Upscale Image By's `image`, through Combine Values when the list goes through it. A
 Load Image (from Folder) connected straight to Save Image's **images** gives
-`ComfyUI_images-shoe_00001_.png`. When you rename
-the value node, Create List or Load Image (from Folder), its title is the name instead. For
-example, rename an Int Values node on **seed** to `variant`, and its files are named
-`ComfyUI_variant-1_00001_.png` and so on. Deadline Cloud monitor shows the same name. A list that
-connects to more than one field takes the name of the first, in the workflow's order.
+`ComfyUI_images-shoe_00001_.png`. Renaming a node doesn't change the name. A list that connects
+to more than one field takes the name of the first, in the workflow's order. When two lists
+connect to fields with the same name, such as the seeds of two KSamplers, the second is `seed_2`,
+the third `seed_3`, and so on. Deadline Cloud monitor shows the same names.
 
 With more than one list, the values are in the order of the inputs where the lists meet: the
 fields of the node they meet at, such as KSampler's **seed** before its **cfg**, or Combine Values'
 inputs, **a** before **b**. A node's fields, such as **seed**, come before the inputs that only
 take a connection, such as **positive**. So seeds on KSampler's **seed** and prompts that reach its
 **positive** through CLIP Text Encode give `ComfyUI_seed-1_text-1_00001_.png`.
-
-Names have only letters, digits and underscores, up to 32 characters. Other characters become
-`_`, so a node renamed `hero shot` gives `hero_shot-1`. When two lists have the same name, such as
-the seeds of two KSamplers, the second is `seed_2`, the third `seed_3`, and so on.
-
-When the names and values would add more than 100 characters to the prefix, the file names have
-the values only: `ComfyUI_items-1-5.0_00001_.png`.
 
 The `_00001_` counter is ComfyUI's own, counted for each prefix, so each value's first image ends
 in `_00001_`.
@@ -282,16 +279,13 @@ own name, such as `ComfyUI_00001_.png`, and the other tasks skip it.
 
 Submit as usual, with **Submit to Deadline Cloud** next to **Run** or from the **Deadline Cloud**
 panel. You set values only on the nodes; the panel has nothing to set for them. After a quick
-submit, the confirmation line names the job, as for any job:
-
-```text
-Submitted ComfyUI - seed-cfg-sweep as job-0123456789abcdef0123456789abcdef
-```
+submit, the popover's row shows **Submitted** and the job ID, with **Copy job ID**, and a message
+says `Submitted ComfyUI - seed-cfg-sweep.`, as for any job.
 
 In Deadline Cloud monitor, the job's `RunWorkflow` step lists one task for each value or
-combination, such as 12 tasks for the Combine Values example. While a task runs, its status message says which values it renders, such as
-`Running the workflow with seed=1, cfg=5.0`. Each task's parameters have the same names and values
-as its file names:
+combination, such as 12 tasks for the Combine Values example. While a task runs, its status
+message says which values it renders, such as `Running the workflow with seed=1, cfg=5.0`. Each
+task's parameters have the same names and values as its file names:
 
 | List | Task parameters in Deadline Cloud monitor |
 |---|---|
@@ -308,11 +302,15 @@ job.
 
 ## Workers don't need the nodes
 
-Before a task runs, the job replaces each value node and Combine Values in the workflow with that
-task's values. For example, the task with `seed=3, cfg=5.0` runs the workflow with KSampler's
-**seed** set to 3 and its **cfg** set to 5.0, and with no Int Values, Float Values or
-Combine Values left in it. A Create List keeps only the task's item. Workers only need what the
-workflow needs without these nodes.
+Before a task runs, the job replaces each value node with a core Create List that holds the task's
+value, and connects the fields after Combine Values straight to those values. For example, the
+task with
+`seed=3, cfg=5.0` runs the workflow with 3 reaching KSampler's **seed** and 5.0 its **cfg**, and
+with no Int Values, Float Values or Combine Values left in it. A Create List keeps only the task's
+item. Workers only need what the workflow needs without these nodes.
+
+Each value reaches its field through a connection, on the worker as in a local **Run**, so a value
+that the field doesn't take, such as a seed of -5, renders or fails the same way in both.
 
 A Load Image (from Folder) loads a folder that holds only the task's image, so the worker loads
 it as a local **Run** does, turned the same way by its EXIF orientation. The worker makes that
@@ -321,96 +319,111 @@ even when it's on shared storage.
 
 ## Limits
 
-- **16 lists per job.** Deadline Cloud allows 16 task parameters in a step, and each list is one.
-- **10,000 tasks per job.** Combine Values multiplies: 100 seeds with 100 cfg values is 10,000
-  tasks.
-- **1,024 values for some lists.** Deadline Cloud takes at most 1,024 values for a task parameter
-  unless they're an even range of whole numbers. Float Values, and an Int Values **List**, can
-  have up to 1,024 values in a job. So can a list matched one to one with a longer list, since it
-  repeats its last value to match: seeds 1 to 2,000 matched with 3 cfg values need 2,000 cfg
-  values. An Int Values **Range**, Text Values, Create List and Load Image (from Folder) number
-  their tasks in a range, so they don't have this limit, and Combine Values doesn't repeat values
-  this way.
-- **Values the field takes.** Each Int Values and Float Values value has to be one that the field
-  it goes into takes. KSampler's **seed** takes 0 or more, so a seed of -5 stops the submission,
-  rather than failing on the worker. A local **Run** doesn't check this, since ComfyUI doesn't
-  check a value that comes through a connection. A job that
-  [runs as one task](#when-the-job-runs-as-one-task) isn't checked either: it passes the values the
-  way a local **Run** does.
+A job can have up to:
 
-Over a limit, the panel says so under **Job name**, the quick submit popover shows the same
-message, and **Submit** stays off. Use fewer values, or split the sweep into more than one job. A
-local **Run** still runs every value, and adds the values to the file names.
+- **10,000 tasks.** Combine Values multiplies: 100 seeds with 100 cfg values is 10,000 tasks.
+- **16 lists.** Deadline Cloud allows 16 task parameters in a step, and each list is one.
+- **1,024 values in a list**, unless they're an even range of whole numbers. An Int Values
+  **Range**, Text Values, Create List and Load Image (from Folder) number their values in a range,
+  so they can have more. Float Values, and an Int Values **List**, can have up to 1,024.
+- **1,024 tasks for lists matched one to one**, unless each list's values in those tasks are an
+  even range of whole numbers, such as two Int Values ranges of the same length. A shorter list
+  repeats its last value, so it isn't an even range: seeds 1 to 2,000 matched with 3 cfg values
+  are over the limit. Lists that meet only through Combine Values don't have this limit.
 
-A local **Run** has a higher limit: each value node makes up to 100,000 values, and
-Combine Values up to 100,000 combinations.
+Over a limit, the panel shows this under **Job name**, the quick submit popover shows it too, and
+**Submit** stays off:
+
+```text
+This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and 1,024 values in a list. Use fewer values or lists.
+```
+
+Use fewer values, or split the sweep into more than one job. A local **Run** still runs every
+value, and adds the values to the file names. Its own limit is higher: each value node makes up to
+100,000 values, and Combine Values up to 100,000 combinations.
 
 The value nodes vary whole numbers, decimal numbers and text. They don't vary a dropdown, such as
 KSampler's **sampler_name** or Load Checkpoint's **ckpt_name**.
 
 ## When the job runs as one task
 
-The job runs the workflow as one task, with every value in it, when its lists can't be split into
-tasks that render exactly what a local **Run** does. The panel warns about it under **Job name**,
-and says why, and the quick submit popover says the job has a warning. That happens when:
+A workflow without Combine Values runs as one task, with every value in it, when its lists can't
+be split into tasks that render exactly what a local **Run** does. That happens when:
 
-- the lists are in branches of the workflow that never meet, so Save nodes save a different number
-  of times
-- two tasks would have the same values, such as seeds `1, 2, 1`, or `5` and `5.0` in a
-  Float Values list. Their files would have the same names, where a local **Run** numbers them
-  `_00001_` and `_00002_`.
+- the lists are in branches of the workflow that never meet, and the branches' Save nodes save a
+  different number of times
 - a node takes the whole list at once, such as one that makes a batch or a video from a list of
-  images. Combine Values and Create List are the exceptions.
+  images. Create List is the exception.
 - another node outputs a list, such as a custom node's, or a Create List of lists
-- the same list reaches a node directly and through Combine Values
 - the folder of a Load Image (from Folder) can't be attached: it isn't in ComfyUI's input
   directory, it's a link that leads outside it, it has no images, or it has more than 10,000
   files
 
-In this one task, ComfyUI on the worker renders every value, as a local **Run** does. The value
-nodes and Combine Values are still replaced, with core Create List nodes that hold the same values,
-so workers don't need them. No values are added to file names, locally or on the farm, so the
-outputs have ComfyUI's own names, such as `ComfyUI_00001_.png` to `ComfyUI_00012_.png`.
+The panel then shows this warning under **Job name**, and the quick submit popover counts it:
 
-A [custom job template](../README.md#configuration) whose task script doesn't read each task's
-values, or whose step already has task parameters, runs the workflow as one task too, and the
-panel says so. That task still names each output as a local **Run** does, such as
-`ComfyUI_seed-1_00001_.png`, with core ComfyUI nodes, so workers don't need the value nodes.
+```text
+This job runs as one task, because its lists can't be split into tasks that match a local Run. To get a task for each value, connect the lists so they meet at one node, or through Combine Values.
+```
+
+In this one task, ComfyUI on the worker renders every value, as a local **Run** does. The value
+nodes are still replaced, with core Create List nodes that hold the same values, so workers don't
+need them. No values are added to file names, locally or on the farm, so the outputs have
+ComfyUI's own names, such as `ComfyUI_00001_.png` to `ComfyUI_00012_.png`.
+
+A workflow with Combine Values can't run as one task, since core nodes can't make its
+combinations, so the panel refuses it and **Submit** stays off:
+
+```text
+Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they meet at one node, or through Combine Values.
+```
+
+A [custom job template](../README.md#configuration) whose task script doesn't have the
+`TASK_VALUES = {}` line, or whose step already has task parameters, can't split lists. The job
+runs as one task, with this warning:
+
+```text
+This job template can't split lists into tasks, so the job runs as one task. Use the extension's job template to get a task for each value.
+```
+
+That task still names each output as a local **Run** does, such as `ComfyUI_seed-1_00001_.png`.
+A workflow with Combine Values can't be submitted with such a template. See
+[Troubleshooting](#troubleshooting).
 
 ## Troubleshooting
 
-The panel shows these messages under **Job name**. Numbers such as `#12` are node IDs in the
-workflow.
+Messages in the panel show under **Job name**; the quick submit popover shows refusals as its note,
+and counts warnings, as in `1 warning in Additional settings.` Numbers such as `#12` are node IDs
+in the workflow.
 
-| Message | What to do |
+### On a value node
+
+The node's line shows these, and a local **Run** fails with them. When you submit, the panel shows
+the same message after the node's title and ID, as in `Int Values #12: '1.5' isn't a valid value.`,
+and **Submit** stays off.
+
+| Message | Causes and what to do |
 |---|---|
-| `Your lists are matched one to one (first with first, second with second), not in every combination. To run every combination, connect them through a Combine Values custom node.` | A warning: you can still submit. To render every combination, such as 4 seeds with 3 cfg values as 12 tasks, connect the lists through [Combine Values](#combine-values). If you meant to match them one to one, submit as it is. See [How lists combine](#how-lists-combine). |
-| `Deadline Cloud runs this workflow as one task, which runs all of its lists as ComfyUI does locally, since …` | The job still renders every value, in one task. To get a task for each value, change what the message names after `since`. See [When the job runs as one task](#when-the-job-runs-as-one-task). |
-| `… since two of its tasks would have the same values (seed=1), and so files with the same names. Its outputs have ComfyUI's own names.` | Remove the repeated value, such as the second `1` in `1, 2, 1`. In Float Values, `5` and `5.0` are the same value. |
-| `… since the folder of Load Image (from Folder) #12 leads outside ComfyUI's input folder, so it isn't attached. Its outputs have ComfyUI's own names.` | The folder is a link to a folder somewhere else. Copy the images into a folder inside ComfyUI's input folder. |
-| `The job template my_template.yaml doesn't read each task's values, so the workflow's lists run in one task.` | The [custom job template](../README.md#configuration) can't split lists. Base it on the extension's `comfy_cli_job_template.yaml`, whose task script has the `TASK_VALUES = {}` line, or submit with the extension's template. |
-| `The job template my_template.yaml already has task parameters, so the workflow's lists run in one task.` | The template's step has task parameters of its own, which the lists would have to fit around. Remove them, or submit with the extension's template. |
-| `This workflow's lists make 12,000 tasks, over the limit of 10,000 for a job. Use fewer values.` | Use fewer values, or split the sweep into more than one job. |
-| `This workflow has 17 lists to run as tasks, and a Deadline Cloud job can have at most 16: Int Values #12, …, and 12 more. Use fewer lists.` | Put fixed values back in some of the fields, or combine fewer lists. |
-| `Float Values #12 has 2,001 values, and Deadline Cloud lists at most 1,024 values of a list in tasks. Use at most 1,024 values.` | See [Limits](#limits). For Int Values, the message says `Use Range mode, or at most 1,024 values.` |
-| `Float Values #12 is paired with other lists in 2,000 tasks, and Deadline Cloud can pair lists in at most 1,024 tasks. Combine the lists with Combine Values, or use at most 1,024 values.` | Lists of different lengths, matched one to one, make the shorter one repeat its last value. Connect the lists through [Combine Values](#combine-values), or use fewer values. |
-| `Int Values #12 has -5, and the seed of KSampler #3 takes at least 0. Change the value, or the task fails on Deadline Cloud.` | Change the values to ones the field takes, as the message says. |
-| `Int Values has an empty value between commas. See Int Values #12.` | Remove the extra comma in **values**. |
-| `Int Values: '1.5' isn't a whole number. See Int Values #12.` | Use Float Values for decimal numbers, or fix the value. |
-| `Text Values has no values. Type one value on each line. See Text Values #12.` | Type the values, or remove the node. |
-| `Deadline Cloud can't run this workflow, since the start of Int Values #12 is wired from another node, so its values aren't known until it runs. Type the node's values on it.` | Disconnect the field and type its value on the node. |
-| `Combine Values #12 combines a list that isn't from Int Values, Float Values, Text Values or Combine Values, so Deadline Cloud can't run it as one task without the node.` | The workflow runs as one task, and that Combine Values combines a Create List or a folder. Fix what the one-task warning names, so the workflow splits into tasks. |
-| `3 images in the folder of Load Image (from Folder) #12 lead outside ComfyUI's input folder, so they aren't attached or run on Deadline Cloud.` | Those images are links to files outside the input directory. A local **Run** still loads them, but the job doesn't render them. Copy the images into the folder. |
+| `Type at least one value` | **values** is empty, or has only commas or blank lines. Type the values, or remove the node. |
+| `'1.5' isn't a valid value` | Int Values: an item isn't a whole number, or is outside -9223372036854775808 to 18446744073709551615. Float Values: an item isn't a number. Use Float Values for decimal numbers, or fix the item. |
+| `'1' is repeated` | A value is in the list twice, such as `1, 2, 1`, or `5, 5.0` in Float Values. Remove one. |
+| `More than 100,000 values` | Use a shorter range, a bigger **step**, or fewer values. Combine Values' preview shows its count instead, such as `400 × 400 = 160,000 combinations`, and a local **Run** fails on it with `More than 100,000 combinations`. |
+| `Check the node's settings` | A field has a value the node doesn't take, such as a **step** of 0, from a workflow edited by hand or made through ComfyUI's API. Set the node's fields again in ComfyUI. |
 
-A task can fail with this message in its log:
+### When you submit
 
-```text
-Node 12 is a Deadline Cloud value node, which this worker doesn't have. Submit the workflow from ComfyUI's Deadline Cloud panel.
-```
+| Message | Causes and what to do |
+|---|---|
+| `Your lists are matched one to one (first with first, second with second), not in every combination. …` | A warning: two or more lists meet without Combine Values. To render every combination, connect them through [Combine Values](#combine-values). If you meant to match them one to one, submit as it is. See [How lists combine](#how-lists-combine). |
+| `This job runs as one task, because its lists can't be split into tasks that match a local Run. …` | A warning: see [When the job runs as one task](#when-the-job-runs-as-one-task) for the causes. Connect the lists so they meet at one node, or through Combine Values. |
+| `This job template can't split lists into tasks, so the job runs as one task. …` | A warning: the [custom job template](../README.md#configuration) can't split lists. Base it on the extension's `comfy_cli_job_template.yaml`, or submit with the extension's template. |
+| `This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and 1,024 values in a list. …` | Submit stays off. The job has more than 10,000 tasks or 16 lists, a Float Values or Int Values **List** has more than 1,024 values, or lists matched one to one make more than 1,024 tasks. See [Limits](#limits). |
+| `Deadline Cloud can't split this workflow's lists into tasks. …` | Submit stays off. A Combine Values is in a workflow that [runs as one task](#when-the-job-runs-as-one-task); the same list reaches a node both directly and through Combine Values; a Combine Values feeds only nodes that don't reach a Save node; or a field of a value node, such as **start**, is connected to another node. Fix the connections, or type the value node's fields on it. |
+| `This job template can't split lists into tasks. Use the extension's job template to get a task for each value.` | Submit stays off. A workflow with Combine Values needs a job template that splits lists. Submit with the extension's template. |
+| `Entries in the folder 'products' that link outside ComfyUI's input folder aren't attached: shoe.png.` | Those images are links to files outside the input directory. A local **Run** still loads them, but the job doesn't render them. Copy the images into the folder. |
 
-The workflow was submitted some other way, such as with the job template and a workflow file,
-without the submitter replacing its value nodes. Submit it from ComfyUI, with
-**Submit to Deadline Cloud** or the **Deadline Cloud** panel.
+### In a task's log
 
-If two lists gave 4 tasks where you expected 12, they were matched one to one. Connect them
-through [Combine Values](#combine-values) to render every combination.
+| Message | Causes and what to do |
+|---|---|
+| `This task's values don't match its workflow. Submit the workflow again from ComfyUI's Deadline Cloud panel.` | The job bundle was edited, or the workflow was submitted some other way, such as with the job template and a workflow file, without the submitter preparing it. Submit it from ComfyUI, with **Submit to Deadline Cloud** or the **Deadline Cloud** panel. |
+| `This task's image isn't in the job's input files: products/shoe.png` | The worker didn't get the task's image with the job's input files. Check that the image is under **Advanced settings > Attachments**, and submit again. |

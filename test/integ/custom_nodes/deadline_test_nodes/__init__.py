@@ -137,30 +137,9 @@ class DeadlineTestTextEncode:
         return (text,)
 
 
-# One more field than OpenJD's 16 task parameters per step.
-MANY_FIELDS = [f"v{number:02d}" for number in range(1, 18)]
-
-
-class DeadlineTestManyFields:
-    """A node with 17 whole-number fields, for workflows that vary more than a step can."""
-
-    @classmethod
-    def INPUT_TYPES(cls) -> dict[str, Any]:
-        return {"required": {name: ("INT", {"default": 0}) for name in MANY_FIELDS}}
-
-    RETURN_TYPES = ("IMAGE",)
-    FUNCTION = "sample"
-    CATEGORY = "Deadline Cloud tests"
-
-    def sample(self, **values: int) -> tuple[Any]:
-        text = ",".join(str(values[name]) for name in MANY_FIELDS)
-        return (_solid_image(value_color((0, 0, 0), 0, 0.0, text)),)
-
-
 NODE_CLASS_MAPPINGS = {
     "DeadlineTestModelLoader": DeadlineTestModelLoader,
     "DeadlineTestSampler": DeadlineTestSampler,
     "DeadlineTestValueSampler": DeadlineTestValueSampler,
     "DeadlineTestTextEncode": DeadlineTestTextEncode,
-    "DeadlineTestManyFields": DeadlineTestManyFields,
 }

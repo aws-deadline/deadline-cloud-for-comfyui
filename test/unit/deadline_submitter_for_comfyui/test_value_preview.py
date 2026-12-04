@@ -86,55 +86,58 @@ def call(compiled, tmp_path):
     return run
 
 
-def preview(call, name: str, *args: Any) -> str:
-    [result] = call((name, list(args)))
+def preview(call, class_type: str, *widgets: Any) -> str:
+    """The preview line of a value node with its widget values in NUMBER_WIDGETS' order."""
+    names = ["values"] if class_type == "DeadlineTextValues" else NUMBER_WIDGETS
+    [result] = call(("valuePreview", [class_type, dict(zip(names, widgets))]))
     assert "value" in result, result
-    return result["value"]
+    return result["value"]["text"]
+
+
+NUMBER_WIDGETS = ["mode", "start", "end", "step", "values"]
+INT, FLOAT, TEXT = "DeadlineIntValues", "DeadlineFloatValues", "DeadlineTextValues"
 
 
 @pytest.mark.parametrize(
-    "name, args, shown",
+    "class_type, widgets, shown",
     [
         # The approved mock's previews.
-        ("intPreview", ["Range", 1, 4, 1, ""], "4 values: 1, 2, 3, 4"),
-        ("intPreview", ["List", 1, 4, 1, "42, 1234, 9001"], "3 values: 42, 1234, 9001"),
-        (
-            "floatPreview",
-            ["Range", 5.0, 8.0, 0.5, ""],
-            "7 values: 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0",
-        ),
-        ("floatPreview", ["List", 0, 0, 1, "5, 6.5, 8"], "3 values: 5.0, 6.5, 8.0"),
-        ("textPreview", ["a, b\nc, d\ne, f"], "3 values: lines 1–3"),
-        ("combinePreview", [[4, 3]], "4 × 3 = 12 combinations"),
+        (INT, ["Range", 1, 4, 1, ""], "4 values: 1, 2, 3, 4"),
+        (INT, ["List", 1, 4, 1, "42, 1234, 9001"], "3 values: 42, 1234, 9001"),
+        (FLOAT, ["Range", 5.0, 8.0, 0.5, ""], "7 values: 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0"),
+        (FLOAT, ["List", 0, 0, 1, "5, 6.5, 8"], "3 values: 5.0, 6.5, 8.0"),
+        (TEXT, ["a, b\nc, d\ne, f"], "3 values: lines 1–3"),
         # Long lists are shortened.
-        ("intPreview", ["Range", 1, 100, 1, ""], "100 values: 1, 2, 3, …, 100"),
-        ("intPreview", ["List", 0, 0, 1, "7"], "1 value: 7"),
-        ("textPreview", ["only"], "1 value: line 1"),
-        ("combinePreview", [[1000, 20]], "1,000 × 20 = 20,000 combinations"),
-        ("combinePreview", [[4, None]], "4 × ? combinations"),
-        ("combinePreview", [[]], "Connect two or more lists"),
+        (INT, ["Range", 1, 100, 1, ""], "100 values: 1, 2, 3, …, 100"),
+        (INT, ["List", 0, 0, 1, "7"], "1 value: 7"),
+        (TEXT, ["only"], "1 value: line 1"),
         # Seeds a JavaScript number can't hold, as typed in a list.
-        (
-            "intPreview",
-            ["List", 0, 0, 1, "18446744073709551615"],
-            "1 value: 18446744073709551615",
-        ),
+        (INT, ["List", 0, 0, 1, "18446744073709551615"], "1 value: 18446744073709551615"),
+        # What's wrong, as a run of the node says it.
+        (INT, ["List", 0, 0, 1, ""], "Type at least one value"),
+        (FLOAT, ["List", 0, 0, 1, "five"], "'five' isn't a valid value"),
+        (INT, ["List", 0, 0, 1, "1, 2, 1"], "'1' is repeated"),
+        (INT, ["Range", 1, 100_001, 1, ""], "More than 100,000 values"),
+        (TEXT, ["\n\n"], "Type at least one value"),
     ],
 )
-def test_previews_say_what_the_node_makes(call, name, args, shown):
-    assert preview(call, name, *args) == shown
+def test_previews_say_what_the_node_makes(call, class_type, widgets, shown):
+    assert preview(call, class_type, *widgets) == shown
 
 
-def test_previews_say_whats_wrong_with_the_values(call):
-    assert preview(call, "intPreview", "List", 0, 0, 1, "1,,2") == (
-        "Int Values has an empty value between commas."
-    )
-    assert preview(call, "floatPreview", "List", 0, 0, 1, "five") == (
-        "Float Values: 'five' isn't a number."
-    )
-    assert preview(call, "textPreview", "\n\n") == (
-        "Text Values has no values. Type one value on each line."
-    )
+@pytest.mark.parametrize(
+    "counts, shown",
+    [
+        ([4, 3], "4 × 3 = 12 combinations"),
+        ([1000, 20], "1,000 × 20 = 20,000 combinations"),
+        ([4, None], "4 × ? combinations"),
+        ([4], "4 combinations"),
+        ([], "Connect two or more lists"),
+    ],
+)
+def test_combine_values_previews_its_combinations(call, counts, shown):
+    [result] = call(("combinePreview", [counts]))
+    assert result == {"value": shown}
 
 
 # Widget values that the preview and the nodes must read alike, including ones they refuse.
@@ -151,6 +154,7 @@ INT_CASES = [
     ["List", 0, 0, 1, "18446744073709551616"],
     ["List", 0, 0, 1, "-9223372036854775808"],
     ["List", 0, 0, 1, "1,,2"],
+    ["List", 0, 0, 1, "1, 2, 1"],
     ["List", 0, 0, 1, "1.5"],
     ["List", 0, 0, 1, ""],
     ["Pair", 0, 0, 1, "1"],
@@ -165,16 +169,17 @@ FLOAT_CASES = [
     ["Range", 5.0, 8.0, 0.0, ""],
     ["List", 0, 0, 1, "5, 6.5, 8"],
     ["List", 0, 0, 1, "1e-5, 1e16, -0, 0.1"],
+    ["List", 0, 0, 1, "5, 5.0"],
     ["List", 0, 0, 1, "nan"],
     ["List", 0, 0, 1, "1e999"],
     ["List", 0, 0, 1, "5,,6"],
 ]
 TEXT_CASES = [
-    "a red car, studio\na red car, rain",
-    "one\r\ntwo\rthree",
-    "one\n\ntwo\n",
-    "  indented  \nnext",
-    "\n \n",
+    ["a red car, studio\na red car, rain"],
+    ["one\r\ntwo\rthree"],
+    ["one\n\ntwo\n"],
+    ["  indented  \nnext"],
+    ["\n \n"],
 ]
 
 
@@ -185,33 +190,22 @@ def _python(function, *args: Any) -> dict[str, Any]:
         return {"error": str(e)}
 
 
-def test_the_preview_counts_the_int_values_the_node_makes(call):
-    results = call(*[("intValues", case) for case in INT_CASES])
-    for case, result in zip(INT_CASES, results):
-        expected = _python(values.int_values, *case)
-        if "error" in expected:
-            assert "error" in result, (case, result)
-        else:
-            assert result == {"value": [str(number) for number in expected["value"]]}, case
-
-
-def test_the_preview_counts_the_float_values_the_node_makes(call):
-    results = call(*[("floatValues", case) for case in FLOAT_CASES])
-    for case, result in zip(FLOAT_CASES, results):
-        expected = _python(values.float_values, *case)
-        if "error" in expected:
-            assert "error" in result, (case, result)
-        else:
-            assert result == expected, case
-
-
-def test_the_preview_counts_the_lines_the_node_makes(call):
-    results = call(*[("textValues", [case]) for case in TEXT_CASES])
-    for case, result in zip(TEXT_CASES, results):
-        expected = _python(values.text_values, case)
-        assert ("error" in result) == ("error" in expected), (case, result)
-        if "value" in expected:
-            assert result == expected, case
+@pytest.mark.parametrize(
+    "name, function, cases",
+    [
+        ("intValues", values.int_values, INT_CASES),
+        ("floatValues", values.float_values, FLOAT_CASES),
+        ("textValues", values.text_values, TEXT_CASES),
+    ],
+)
+def test_the_preview_makes_the_values_the_node_makes(call, name, function, cases):
+    """The same values, or the same message for what's wrong."""
+    results = call(*[(name, case) for case in cases])
+    for case, result in zip(cases, results):
+        expected = _python(function, *case)
+        if name == "intValues" and "value" in expected:
+            expected = {"value": [str(number) for number in expected["value"]]}
+        assert result == expected, case
 
 
 @pytest.mark.parametrize(
@@ -219,4 +213,5 @@ def test_the_preview_counts_the_lines_the_node_makes(call):
 )
 def test_floats_are_shown_as_file_names_and_monitor_show_them(call, number):
     """The preview shows each float as the task's file names and Deadline Cloud monitor do."""
-    assert preview(call, "formatFloat", number) == values.format_float(number)
+    [result] = call(("formatFloat", [number]))
+    assert result == {"value": values.format_float(number)}

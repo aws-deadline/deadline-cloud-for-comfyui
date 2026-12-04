@@ -3,15 +3,7 @@
 // node shows a preview line of what it makes, and Combine Values grows a slot each time a list is
 // connected, with an output of the same type for each input.
 import { app, type GraphNode, type NodeWidget, type SlotType } from "../../scripts/app.js";
-import {
-  COMBINE_NAMES,
-  LIST,
-  combinePreview,
-  floatPreview,
-  intPreview,
-  textPreview,
-  valueCount,
-} from "./value_preview.js";
+import { COMBINE_NAMES, LIST, combinePreview, valuePreview, type ValuePreview } from "./value_preview.js";
 
 const INT_VALUES = "DeadlineIntValues";
 const FLOAT_VALUES = "DeadlineFloatValues";
@@ -55,30 +47,24 @@ function graphNodes(): GraphNode[] {
   return app.graph?._nodes ?? app.graph?.nodes ?? [];
 }
 
-// Previews and value counts by the widget values they come from. The canvas draws a node many times
-// a second, and a long range takes milliseconds to work out, so each is worked out once.
-const CACHE_LIMIT = 500;
-const previews = new Map<string, string>();
-const counts = new Map<string, number | null>();
-
-function cached<T>(cache: Map<string, T>, key: string, make: () => T): T {
-  if (cache.has(key)) {
-    return cache.get(key) as T;
-  }
-  const value = make();
-  if (cache.size >= CACHE_LIMIT) {
-    cache.clear();
-  }
-  cache.set(key, value);
-  return value;
-}
-
-function widgetKey(classType: string, values: Record<string, unknown>): string {
-  return JSON.stringify([classType, values.mode, values.start, values.end, values.step, values.values]);
-}
-
 function widgetValues(node: GraphNode): Record<string, unknown> {
   return Object.fromEntries((node.widgets ?? []).map((widget) => [widget.name, widget.value]));
+}
+
+// Each value node's last preview, with the widget values it's from. The canvas draws a node many
+// times a second, and a long range takes milliseconds to work out, so it's worked out again only
+// when the widgets change.
+const previews = new WeakMap<GraphNode, ValuePreview & { key: string }>();
+
+function describe(node: GraphNode): ValuePreview {
+  const values = widgetValues(node);
+  const key = JSON.stringify([values.mode, values.start, values.end, values.step, values.values]);
+  let preview = previews.get(node);
+  if (preview?.key !== key) {
+    preview = { key, ...valuePreview(classOf(node) ?? "", values) };
+    previews.set(node, preview);
+  }
+  return preview;
 }
 
 // The node an input comes from, through the old Reroute nodes, which don't run.
@@ -100,8 +86,7 @@ function listCount(node: GraphNode | null, depth = 0): number | null {
     return null;
   }
   if (VALUE_NODES.has(classType)) {
-    const values = widgetValues(node);
-    return cached(counts, widgetKey(classType, values), () => valueCount(classType, values));
+    return describe(node).count;
   }
   if (classType === COMBINE_VALUES) {
     const counts = combineCounts(node, depth + 1);
@@ -121,21 +106,7 @@ function combineCounts(node: GraphNode, depth = 0): (number | null)[] {
 }
 
 function previewText(node: GraphNode): string {
-  const classType = classOf(node) ?? "";
-  if (!VALUE_NODES.has(classType)) {
-    return combinePreview(combineCounts(node));
-  }
-  const values = widgetValues(node);
-  return cached(previews, widgetKey(classType, values), () => {
-    switch (classType) {
-      case INT_VALUES:
-        return intPreview(values.mode, values.start, values.end, values.step, values.values);
-      case FLOAT_VALUES:
-        return floatPreview(values.mode, values.start, values.end, values.step, values.values);
-      default:
-        return textPreview(values.values);
-    }
-  });
+  return VALUE_NODES.has(classOf(node) ?? "") ? describe(node).text : combinePreview(combineCounts(node));
 }
 
 interface CanvasColors {

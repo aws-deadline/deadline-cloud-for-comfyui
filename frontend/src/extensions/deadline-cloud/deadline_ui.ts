@@ -138,7 +138,6 @@ interface Submission {
 
 // The job the last submission created, which the popover shows until the next submit.
 interface Submitted {
-  name: string;
   jobId: string;
 }
 
@@ -1385,12 +1384,12 @@ export function listenForSubmissions() {
     const ours = detail.submissionId === state.submission?.id;
     if (detail.status === "SUBMITTED") {
       if (detail.warning) {
-        toast("warn", `Submitted ${detail.name} as ${detail.jobId}. ${detail.warning}`, 15000);
+        toast("warn", `Submitted ${detail.name}. ${detail.warning}`, 15000);
       } else {
-        toast("success", `Submitted ${detail.name} as ${detail.jobId}.`, 10000);
+        toast("success", `Submitted ${detail.name}.`, 10000);
       }
       if (ours && detail.jobId) {
-        state.submitted = { name: detail.name ?? detail.jobId, jobId: detail.jobId };
+        state.submitted = { jobId: detail.jobId };
       }
     } else if (detail.status === "FAILED") {
       toast("error", `Couldn't submit ${detail.name}. ${detail.error ?? ""}`, 15000);
@@ -3209,13 +3208,13 @@ function renderName() {
   return field("Job name", jobNameInput("status", submit));
 }
 
-// The job the last submission created, until the next submit.
-function renderSubmitted({ name, jobId }: Submitted) {
+// The job the last submission created, until the next submit. Its name is in Job name above.
+function renderSubmitted({ jobId }: Submitted) {
   return h(
     "div",
     { className: "dl-row dl-submitted", "data-role": "submitted" },
     icon("circle-check", "dl-success"),
-    h("span", { className: "dl-grow" }, `Submitted ${name} as `, h("span", { className: "dl-nowrap" }, jobId)),
+    h("span", { className: "dl-grow" }, "Submitted ", h("span", { className: "dl-nowrap" }, jobId)),
     iconButton("copy", "Copy job ID", () => {
       navigator.clipboard?.writeText(jobId);
       toast("info", `Copied ${jobId}.`, 2000);
@@ -3234,7 +3233,7 @@ function renderPopover() {
   return [
     note ? warning("dl-note", note) : null,
     pairing && planWarnings().includes(pairing) ? warning("dl-note dl-pairing", pairing) : null,
-    warnings ? warning("dl-note", `This job has ${plural(warnings, "warning")}. See Additional settings.`) : null,
+    warnings ? warning("dl-note", `${plural(warnings, "warning")} in Additional settings.`) : null,
     h(
       "div",
       { className: "dl-row" },

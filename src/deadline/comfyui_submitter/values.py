@@ -37,7 +37,7 @@ MIN_INT = -(2**63)
 MAX_INT = 2**64 - 1
 # The numbers Float Values' widgets take. A list can hold any finite number.
 FLOAT_LIMIT = 1e15
-# The most values one node makes. MAX_TASKS in submit.py is lower, but a local run can make more.
+# The most values one node makes. MAX_TASKS in tasks.py is lower, but a local run can make more.
 MAX_VALUES = 100_000
 # Combine Values' inputs and outputs, a to p.
 COMBINE_NAMES = tuple("abcdefghijklmnop")
@@ -47,21 +47,47 @@ _FLOAT = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", re
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 _BLANK = re.compile(r"[ \t]*")
 
+# What a node says is wrong, on its preview line and when a run fails. They fit a node's width.
+# The submitter adds the node's name, as in "Int Values #12: '1.5' isn't a valid value.".
+NO_VALUES = "Type at least one value"
+TOO_MANY_VALUES = f"More than {MAX_VALUES:,} values"
+TOO_MANY_COMBINATIONS = f"More than {MAX_VALUES:,} combinations"
+# Widget values the widgets themselves don't allow, from API or hand-edited workflows.
+BAD_SETTINGS = "Check the node's settings"
 
-def _list_items(text: Any, what: str) -> list[str]:
+
+def _invalid(text: str) -> ValueError:
+    return ValueError(f"'{text}' isn't a valid value")
+
+
+def _list_items(text: Any) -> list[str]:
+    """
+    The comma-separated items of a list. Empty ones, as in 1,,2, are skipped, as Text Values skips
+    blank lines.
+    """
     if type(text) is not str:
-        raise ValueError(f"{what}: values must be text.")
-    if not text.strip(" \t"):
-        raise ValueError(f"{what} has no values. Type them separated by commas, such as 1, 2, 3.")
-    items = [item.strip(" \t") for item in text.split(",")]
-    if any(not item for item in items):
-        raise ValueError(f"{what} has an empty value between commas.")
+        raise ValueError(BAD_SETTINGS)
+    items = [item for item in (item.strip(" \t") for item in text.split(",")) if item]
+    if not items:
+        raise ValueError(NO_VALUES)
     return items
 
 
-def _check_count(count: int, what: str) -> None:
+def _check_count(count: int) -> None:
     if count > MAX_VALUES:
-        raise ValueError(f"{what} makes {count:,} values, over the limit of {MAX_VALUES:,}.")
+        raise ValueError(TOO_MANY_VALUES)
+
+
+def _check_repeats(shown: list[str]) -> None:
+    """
+    Refuses a value that's in the list twice, as file names and Deadline Cloud monitor show it,
+    such as 5 and 5.0: two tasks with the same values would write files with the same names.
+    """
+    seen: set[str] = set()
+    for text in shown:
+        if text in seen:
+            raise ValueError(f"'{text}' is repeated")
+        seen.add(text)
 
 
 def int_values(
@@ -72,37 +98,34 @@ def int_values(
     counting down when start is after end, and includes end when a step lands on it. List is
     the comma-separated numbers in values. Raises ValueError.
     """
-    what = "Int Values"
     if mode == LIST:
         numbers = []
-        for item in _list_items(values, what):
-            if not _INT.fullmatch(item):
-                raise ValueError(f"{what}: {item!r} isn't a whole number.")
+        for item in _list_items(values):
+            if not _INT.fullmatch(item) or not MIN_INT <= int(item) <= MAX_INT:
+                raise _invalid(item)
             numbers.append(int(item))
-        _check_count(len(numbers), what)
+        _check_count(len(numbers))
     elif mode == RANGE:
-        for name, value in (("start", start), ("end", end), ("step", step)):
-            # type() rather than isinstance(), so True isn't a number.
-            if type(value) is not int:
-                raise ValueError(f"{what}: {name} must be a whole number.")
-        if step < 1:
-            raise ValueError(f"{what}: step must be at least 1.")
+        # type() rather than isinstance(), so True isn't a number.
+        if any(type(value) is not int for value in (start, end, step)) or step < 1:
+            raise ValueError(BAD_SETTINGS)
         count = abs(end - start) // step + 1
-        _check_count(count, what)
+        _check_count(count)
         direction = 1 if end >= start else -1
         numbers = [start + direction * step * index for index in range(count)]
+        for number in numbers:
+            if not MIN_INT <= number <= MAX_INT:
+                raise _invalid(str(number))
     else:
-        raise ValueError(f"{what}: mode must be Range or List, not {mode!r}.")
-    for number in numbers:
-        if not MIN_INT <= number <= MAX_INT:
-            raise ValueError(f"{what}: {number} is outside the 64-bit range that seeds use.")
+        raise ValueError(BAD_SETTINGS)
+    _check_repeats([str(number) for number in numbers])
     return numbers
 
 
-def _decimal(value: Any, name: str, what: str) -> tuple[int, int]:
+def _decimal(value: Any) -> tuple[int, int]:
     """A float as an exact decimal, mantissa × 10**exponent, from its shortest repr."""
     if type(value) not in (int, float) or not math.isfinite(value):
-        raise ValueError(f"{what}: {name} must be a number.")
+        raise ValueError(BAD_SETTINGS)
     sign, digits, exponent = Decimal(repr(float(value))).as_tuple()
     assert isinstance(exponent, int)
     mantissa = int("".join(map(str, digits)))
@@ -122,33 +145,31 @@ def float_values(
     so 5.0 to 8.0 in steps of 0.5 is exactly 7 values and 0.1 steps don't drift. Raises
     ValueError.
     """
-    what = "Float Values"
     if mode == LIST:
         numbers = []
-        for item in _list_items(values, what):
+        for item in _list_items(values):
             number = float(item) if _FLOAT.fullmatch(item) else math.nan
             if not math.isfinite(number):
-                raise ValueError(f"{what}: {item!r} isn't a number.")
+                raise _invalid(item)
             numbers.append(number)
-        _check_count(len(numbers), what)
+        _check_count(len(numbers))
     elif mode == RANGE:
-        decimals = [
-            _decimal(value, name, what)
-            for name, value in (("start", start), ("end", end), ("step", step))
-        ]
+        decimals = [_decimal(value) for value in (start, end, step)]
         # Worked out in whole numbers of the smallest decimal place, as the frontend's preview does.
         exponent = min(power for _, power in decimals)
         first, last, size = (mantissa * 10 ** (power - exponent) for mantissa, power in decimals)
         if size <= 0:
-            raise ValueError(f"{what}: step must be more than 0.")
+            raise ValueError(BAD_SETTINGS)
         count = abs(last - first) // size + 1
-        _check_count(count, what)
+        _check_count(count)
         direction = 1 if last >= first else -1
         numbers = [_float(first + direction * size * index, exponent) for index in range(count)]
     else:
-        raise ValueError(f"{what}: mode must be Range or List, not {mode!r}.")
+        raise ValueError(BAD_SETTINGS)
     # -0.0 reads the same as 0.0 and is named the same.
-    return [number + 0.0 for number in numbers]
+    numbers = [number + 0.0 for number in numbers]
+    _check_repeats([format_float(number) for number in numbers])
+    return numbers
 
 
 def text_values(values: Any) -> list[str]:
@@ -156,28 +177,24 @@ def text_values(values: Any) -> list[str]:
     The lines of a Text Values node, one value each. Commas don't separate them, since prompts
     have commas. Blank lines are skipped, and each line keeps its own spaces. Raises ValueError.
     """
-    what = "Text Values"
     if type(values) is not str:
-        raise ValueError(f"{what}: values must be text.")
+        raise ValueError(BAD_SETTINGS)
     lines = [line for line in _LINE_BREAK.split(values) if not _BLANK.fullmatch(line)]
     if not lines:
-        raise ValueError(f"{what} has no values. Type one value on each line.")
-    _check_count(len(lines), what)
+        raise ValueError(NO_VALUES)
+    _check_count(len(lines))
     return lines
 
 
 def combinations(lists: Sequence[Sequence[Any]]) -> list[list[Any]]:
     """
     Every combination of the lists' items, as one list per input: the first list changes slowest,
-    as in seed 1 with each cfg, then seed 2. Combine Values outputs these.
+    as in seed 1 with each cfg, then seed 2. Combine Values outputs these. Raises ValueError.
     """
     if not lists:
         return []
-    count = math.prod(len(items) for items in lists)
-    if count > MAX_VALUES:
-        raise ValueError(
-            f"Combine Values makes {count:,} combinations, over the limit of {MAX_VALUES:,}."
-        )
+    if math.prod(len(items) for items in lists) > MAX_VALUES:
+        raise ValueError(TOO_MANY_COMBINATIONS)
     rows = list(itertools.product(*lists))
     return [[row[index] for row in rows] for index in range(len(lists))]
 

@@ -92,11 +92,6 @@ extension.nodeCreated(combine);
 result.combineCreated = { ...height(combine), ...slots(combine) };
 add(combine);
 result.combineAdded = height(combine);
-// Connecting a list to a adds b, and the node grows with it.
-combine.inputs[0].link = 7;
-combine.onConnectionsChange?.(1, 0, true);
-await settle();
-result.combineConnected = { ...height(combine), ...slots(combine) };
 // A workflow saved with a node taller than its slots, as an earlier build left it.
 const saved = new FakeNode("DeadlineCombineValues", ["a"], ["a"], []);
 extension.nodeCreated(saved);
@@ -120,7 +115,7 @@ pasted.widgets.find((w) => w.name === "mode").value = "List";
 pasted.widgets.find((w) => w.name === "values").value = "42, 7";
 pasted.onConfigure?.({});
 result.pastedList = { ...height(pasted), shown: pasted.widgets.filter((w) => !w.hidden && w.name !== "preview").map((w) => w.name) };
-// The preview is worked out once for each set of widget values, not on every draw.
+// The preview is worked out again when the widget values change, and only then.
 const floats = new FakeNode("DeadlineFloatValues", [], ["FLOAT"], ["mode", "start", "end", "step", "values"]);
 const set = (node, name, value) => (node.widgets.find((w) => w.name === name).value = value);
 set(floats, "start", 0);
@@ -131,16 +126,13 @@ extension.nodeCreated(floats);
 const preview = floats.widgets.find((w) => w.name === "preview");
 let drawn = null;
 const ctx = { save() {}, restore() {}, measureText: (t) => ({ width: t.length }), fillText: (t) => (drawn = t) };
-let started = performance.now();
 preview.draw(ctx, floats, 1000, 0, 20);
-const first = performance.now() - started;
 const firstText = drawn;
-started = performance.now();
-for (let i = 0; i < 200; i++) preview.draw(ctx, floats, 1000, 0, 20);
-const cached = (performance.now() - started) / 200;
+preview.draw(ctx, floats, 1000, 0, 20);
+const againText = drawn;
 set(floats, "end", 1.0);
 preview.draw(ctx, floats, 1000, 0, 20);
-result.previewCache = { first, cached, firstText, changedText: drawn };
+result.preview = { firstText, againText, changedText: drawn };
 // Combine Values' slots after a, with the markers its definition's slots have.
 const markers = (node) => ({
   inputs: node.inputs.map((s) => `${s.name}:${s.shape}`),

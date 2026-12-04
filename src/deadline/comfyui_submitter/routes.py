@@ -79,7 +79,6 @@ from .tasks import (
     name_local_outputs,
     plan_tasks,
     supports_tasks,
-    task_values_step,
 )
 
 logger = logging.getLogger(__name__)
@@ -577,29 +576,6 @@ def _list_io(class_type: str) -> tuple[bool, tuple[bool, ...]]:
         return False, ()
 
 
-def _field_limits(class_type: str, name: str) -> tuple[Any, Any] | None:
-    """The min and max of a node type's INT or FLOAT input, or None for other inputs."""
-    try:
-        import nodes
-    except ImportError:
-        return None
-    try:
-        node_class = nodes.NODE_CLASS_MAPPINGS.get(class_type)
-        definitions = node_class.INPUT_TYPES() if node_class is not None else {}
-        for group in ("required", "optional"):
-            spec = (definitions.get(group) or {}).get(name)
-            if isinstance(spec, (list, tuple)) and spec and spec[0] in ("INT", "FLOAT"):
-                options = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
-                return options.get("min"), options.get("max")
-    except Exception:
-        logger.exception(
-            "Deadline Cloud Submitter: couldn't read the limits of %s's %s",
-            _log_value(class_type),
-            _log_value(name),
-        )
-    return None
-
-
 def _prepare(
     body: dict[str, Any], workflow: dict[str, Any], template: Path, config: dict[str, Any]
 ) -> _Prepared:
@@ -611,26 +587,9 @@ def _prepare(
     job_template = read_job_template(template)
     # A template without the TASK_VALUES line in its task script, or whose step has task
     # parameters of its own, runs the workflow as one task.
-    split = supports_tasks(job_template)
-    tasks = plan_tasks(
-        workflow,
-        input_dir,
-        _list_io,
-        split=split,
-        limits=_field_limits,
-        ui_workflow=body.get("ui_workflow"),
-    )
+    tasks = plan_tasks(workflow, input_dir, _list_io, split=supports_tasks(job_template))
     prepared = _Prepared(tasks=tasks, conda_channels=resolve_conda_channels(config))
     prepared.warnings.extend(tasks.warnings)
-    if not split and tasks.splits:
-        why = (
-            "already has task parameters"
-            if task_values_step(job_template)
-            else "doesn't read each task's values"
-        )
-        prepared.warnings.append(
-            f"The job template {template.name} {why}, so the workflow's lists run in one task."
-        )
     prepared.values["OutputDir"] = folder_paths.get_output_directory()
     prepared.values["InputDir"] = str(input_dir)
     # A comfy package no newer than this ComfyUI, which the panel shows and the artist can change,
@@ -1669,20 +1628,12 @@ async def choose_paths(request: web.Request) -> web.Response:
     return web.json_response({"paths": [str(Path(path)) for path in paths if path]})
 
 
-def _value_nodes_loaded() -> bool:
-    """Whether this ComfyUI loaded the Deadline Cloud value nodes, which load separately."""
-    try:
-        import nodes
-    except ImportError:
-        return False
-    return TEXT_VALUES in nodes.NODE_CLASS_MAPPINGS
-
-
 def _name_local_run(json_data: Any) -> Any:
     """
     Gives each Save node of a queued prompt a file name prefix for each run of its lists, with
     the values a Deadline Cloud task adds, so a local run's outputs are named like the farm's. A
-    prompt the submitter or a job's task script already changed, and any error, leave it as it is.
+    prompt the submitter or a job's task script already changed, and any error, leave it as it is,
+    as does a ComfyUI where the value nodes, which make the prefixes, didn't load.
     """
     try:
         prompt = json_data.get("prompt") if isinstance(json_data, dict) else None
@@ -1695,18 +1646,10 @@ def _name_local_run(json_data: Any) -> Any:
             for key in node["_meta"]
         ):
             return json_data
-        # The frontend sends the UI-format workflow with the prompt, for the image's metadata.
-        extra = json_data.get("extra_data")
-        info = extra.get("extra_pnginfo") if isinstance(extra, dict) else None
-        ui_workflow = info.get("workflow") if isinstance(info, dict) else None
-        named = name_local_outputs(
-            prompt,
-            folder_paths.get_input_directory(),
-            _list_io,
-            ui_workflow=ui_workflow,
-            # Without the value nodes, the prefixes are made with core nodes.
-            core=not _value_nodes_loaded(),
-        )
+        # ComfyUI's nodes module, which has loaded by the time prompts are queued.
+        if TEXT_VALUES not in getattr(sys.modules.get("nodes"), "NODE_CLASS_MAPPINGS", {}):
+            return json_data
+        named = name_local_outputs(prompt, folder_paths.get_input_directory(), _list_io)
     except SubmitError as e:
         # The node reports it when the prompt runs.
         logger.debug("Deadline Cloud Submitter: not naming the outputs: %s", _log_value(e))

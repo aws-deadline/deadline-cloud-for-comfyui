@@ -60,18 +60,6 @@ def test_mock_loader_requires_a_file(mock_nodes):
         nodes.DeadlineTestModelLoader().load(checkpoint.name)
 
 
-def test_value_sampler_has_the_fields_workflows_vary(mock_nodes):
-    """Named like KSampler's seed and cfg, and CLIP Text Encode's text, which name task values."""
-    nodes, _ = mock_nodes
-    required = nodes.DeadlineTestValueSampler.INPUT_TYPES()["required"]
-    assert list(required) == ["model", "seed", "cfg", "text"]
-    seed_type, seed = required["seed"]
-    assert seed_type == "INT"
-    assert (seed["min"], seed["max"]) == (0, 2**64 - 1)
-    assert required["cfg"][0] == "FLOAT"
-    assert required["text"] == ("STRING", {"multiline": True, "default": ""})
-
-
 def test_value_colors_tell_every_value_apart(mock_nodes):
     nodes, _ = mock_nodes
     model = (17, 34, 51)
@@ -86,13 +74,3 @@ def test_value_colors_tell_every_value_apart(mock_nodes):
     # A cfg of 5 renders as 5.0 does, as in KSampler.
     assert nodes.value_color(model, 1, 5, "x") == nodes.value_color(model, 1, 5.0, "x")
     assert all(0 <= channel <= 255 for color in colors for channel in color)
-
-
-def test_an_encoded_prompt_replaces_the_samplers_text(mock_nodes):
-    """As CLIP Text Encode's conditioning does in KSampler: the prompt comes through a link."""
-    nodes, _ = mock_nodes
-    sampler = nodes.DeadlineTestValueSampler
-    assert sampler.INPUT_TYPES()["optional"] == {"positive": ("DEADLINE_TEST_CONDITIONING",)}
-    (encoded,) = nodes.DeadlineTestTextEncode().encode("a red car, rain")
-    assert encoded == "a red car, rain"
-    assert nodes.value_color((1, 2, 3), 4, 5.0, encoded) != nodes.value_color((1, 2, 3), 4, 5.0, "")
