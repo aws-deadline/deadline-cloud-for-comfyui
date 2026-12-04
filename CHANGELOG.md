@@ -1,3 +1,6 @@
-# Changelog
+## 0.1.0 (2026-12-04)
 
-Release notes are added by the Release: Bump workflow. No version has been released yet.
+### Features
+
+* Initial AWS Deadline Cloud submitter for ComfyUI.
+* Linux x86_64, Windows x64 and macOS Apple Silicon submitter installers.
