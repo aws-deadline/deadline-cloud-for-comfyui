@@ -133,6 +133,27 @@ const againText = drawn;
 set(floats, "end", 1.0);
 preview.draw(ctx, floats, 1000, 0, 20);
 result.preview = { firstText, againText, changedText: drawn };
+// What's wrong with a node's values is drawn in ComfyUI's error red: the color palette's error text,
+// or LiteGraph's node error color without one. A valid list is the widgets' secondary text.
+globalThis.LiteGraph = { WIDGET_SECONDARY_TEXT_COLOR: "#999", NODE_ERROR_COLOUR: "#E00" };
+const painted = { save() {}, restore() {}, measureText: (t) => ({ width: t.length }), fillText(t) { this.drawn = [t, this.fillStyle]; } };
+const repeated = new FakeNode("DeadlineIntValues", [], ["INT"], ["mode", "start", "end", "step", "values"]);
+set(repeated, "mode", "List");
+set(repeated, "values", "1, 2, 1");
+extension.nodeCreated(repeated);
+const line = () => {
+  repeated.widgets.find((w) => w.name === "preview").draw(painted, repeated, 1000, 0, 20);
+  return painted.drawn;
+};
+result.colors = { withoutTheme: line() };
+globalThis.document = { documentElement: {} };
+globalThis.getComputedStyle = () => ({ getPropertyValue: (name) => (name === "--error-text" ? " #ff4444" : "") });
+result.colors.withTheme = line();
+set(repeated, "values", "1, 2");
+result.colors.valid = line();
+delete globalThis.LiteGraph;
+delete globalThis.document;
+delete globalThis.getComputedStyle;
 // Combine Values' slots after a, with the markers its definition's slots have.
 const markers = (node) => ({
   inputs: node.inputs.map((s) => `${s.name}:${s.shape}`),

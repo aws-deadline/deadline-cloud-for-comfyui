@@ -91,6 +91,15 @@ def test_the_preview_follows_the_widgets(measured):
     assert preview["changedText"].startswith("101 values: 0.0, 0.01")
 
 
+def test_whats_wrong_with_a_nodes_values_is_drawn_in_comfyuis_error_red(measured):
+    """The color palette's error text, which follows the theme, or else LiteGraph's node error
+    color. A valid preview is drawn as a widget's secondary text."""
+    colors = measured["colors"]
+    assert colors["withTheme"] == ["'1' is repeated", "#ff4444"]
+    assert colors["withoutTheme"] == ["'1' is repeated", "#E00"]
+    assert colors["valid"] == ["2 values: 1, 2", "#999"]
+
+
 def test_every_combine_values_slot_has_the_marker_of_a(measured):
     """
     The frontend draws a's input as an optional one (a hollow circle) and its output as a list (a

@@ -105,17 +105,32 @@ function combineCounts(node: GraphNode, depth = 0): (number | null)[] {
   return node.inputs.flatMap((input, slot) => (input.link == null ? [] : [listCount(inputNode(node, slot), depth)]));
 }
 
-function previewText(node: GraphNode): string {
-  return VALUE_NODES.has(classOf(node) ?? "") ? describe(node).text : combinePreview(combineCounts(node));
+// A node's preview line, and whether it says what's wrong with the node's values.
+function previewLine(node: GraphNode): { text: string; error: boolean } {
+  if (!VALUE_NODES.has(classOf(node) ?? "")) {
+    return { text: combinePreview(combineCounts(node)), error: false };
+  }
+  const { count, text } = describe(node);
+  return { text, error: count === null };
 }
 
 interface CanvasColors {
   WIDGET_SECONDARY_TEXT_COLOR?: string;
   NODE_SUBTEXT_SIZE?: number;
+  NODE_ERROR_COLOUR?: string;
 }
 
-// The preview line, drawn like a widget's secondary text. It's computed from the widgets each time
-// it's drawn, so it's always current, and it isn't saved in the workflow or sent in the prompt.
+// The red ComfyUI shows errors in: its color palette's error text, which follows the theme, or
+// else the color LiteGraph outlines a node with errors in.
+function errorColor(colors: CanvasColors): string {
+  const root = globalThis.document?.documentElement;
+  const themed = root ? getComputedStyle(root).getPropertyValue("--error-text").trim() : "";
+  return themed || colors.NODE_ERROR_COLOUR || "#E00";
+}
+
+// The preview line, drawn like a widget's secondary text, or in red when it says what's wrong. It
+// follows the widgets each time it's drawn, so it's always current, and it isn't saved in the
+// workflow or sent in the prompt.
 function addPreview(node: GraphNode) {
   if (node.widgets?.some((widget) => widget.name === PREVIEW)) {
     return;
@@ -128,11 +143,13 @@ function addPreview(node: GraphNode) {
     options: { serialize: false },
     draw(ctx, drawn, width, y, height) {
       const colors = (globalThis as { LiteGraph?: CanvasColors }).LiteGraph ?? {};
-      let text = previewText(drawn);
+      const line = previewLine(drawn);
+      let text = line.text;
       const margin = 15;
       ctx.save();
       ctx.font = `${colors.NODE_SUBTEXT_SIZE ?? 12}px Inter, Arial, sans-serif`;
-      ctx.fillStyle = colors.WIDGET_SECONDARY_TEXT_COLOR ?? "#999";
+      // What's wrong with the values is in ComfyUI's error red, not a widget's secondary text.
+      ctx.fillStyle = line.error ? errorColor(colors) : (colors.WIDGET_SECONDARY_TEXT_COLOR ?? "#999");
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       const room = Math.max(0, width - margin * 2);
