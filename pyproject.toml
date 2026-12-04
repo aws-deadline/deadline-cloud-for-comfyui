@@ -26,10 +26,11 @@ classifiers = [
   "Intended Audience :: Developers",
   "Intended Audience :: End Users/Desktop",
 ]
-# No runtime dependencies. The extension runs inside ComfyUI's Python environment and calls the
-# Deadline Cloud library through the `deadline` CLI's own Python. Installing deadline[gui] (PySide6,
-# boto3) into ComfyUI's environment is what this design avoids, so the CLI is installed
-# separately. See the README.
+# No runtime dependencies. The extension runs inside ComfyUI's Python environment and runs the
+# Deadline Cloud library in a separate process: with the installer's bundled dependencies (the
+# installer dependency group below), or with the `deadline` CLI's own Python in a source
+# installation. Installing deadline[gui] (PySide6, boto3) into ComfyUI's environment is what this
+# design avoids. See docs/installation.md.
 dependencies = []
 
 # The Deadline Cloud library and its dependencies that the Linux, Windows and macOS installers bundle.

@@ -1,10 +1,9 @@
 specificationVersion: 'jobtemplate-2023-09'
 name: ComfyUI Workflow (comfy-cli)
 description: >
-  Runs a ComfyUI workflow headlessly with comfy-cli, as a task for each combination of its lists.
-  A job environment starts ComfyUI once per session with comfy launch, loading the models and
-  custom nodes attached to the job, so every task in the session reuses the warm server. Each
-  task sets its items in the workflow and runs it with comfy run.
+  Runs a ComfyUI workflow headlessly with comfy-cli, as one task that runs every item of the
+  workflow's lists. A job environment starts ComfyUI once per session with comfy launch, loading
+  the models and custom nodes attached to the job, and the task runs the workflow with comfy run.
 # Attach Custom Nodes is a BOOL parameter, which needs EXPR.
 extensions: ["EXPR"]
 
@@ -52,8 +51,7 @@ parameterDefinitions:
     groupLabel: Workflow Parameters
   default: "./output"
   description: >
-    Choose the output directory. ComfyUI writes the outputs of Save nodes here, with each
-    task's items added to each file name prefix.
+    Choose the output directory. ComfyUI writes the outputs of Save nodes here.
 
 # Model Parameters
 - name: ModelDirectory

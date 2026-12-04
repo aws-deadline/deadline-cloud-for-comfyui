@@ -52,7 +52,7 @@ declare module "*/scripts/app.js" {
       icon: string;
       label: string;
       tooltip: string;
-      // Classes for the button, which frontend 1.55 and later apply.
+      // Classes that the frontend adds to the button.
       class?: string;
       onClick: () => void;
     }[];

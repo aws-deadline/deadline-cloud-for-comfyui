@@ -193,7 +193,7 @@ def test_resolve_deadline_cli_searches_path(monkeypatch, tmp_path):
 
 def test_resolve_deadline_cli_explains_how_to_install(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(SubmitError, match=r'pip install "deadline\[gui\]>=0.61.0"'):
+    with pytest.raises(SubmitError, match=r'pip install "deadline\[gui\]>=0.61.0,<0.62"'):
         resolve_deadline_cli()
 
 
@@ -216,8 +216,17 @@ def test_check_cli_version_accepts_fixed_versions(version):
 
 @pytest.mark.parametrize("version", ["0.60.3", "0.60.7", "0.60.8", "0.60.12", "0.59.2"])
 def test_check_cli_version_rejects_versions_with_known_bugs(version):
-    with pytest.raises(SubmitError, match=r'pip install --upgrade "deadline\[gui\]>=0.61.0"'):
+    with pytest.raises(SubmitError, match=r'pip install --upgrade "deadline\[gui\]>=0.61.0,<0.62"'):
         check_cli_version("deadline", f"deadline, version {version}")
+
+
+def test_cli_version_range_matches_the_installer_dependency_pin():
+    """The CLI that users install by hand is the range the installers bundle."""
+    import tomllib
+
+    pyproject = tomllib.loads((Path(submit.__file__).parents[3] / "pyproject.toml").read_text())
+    (pin,) = pyproject["dependency-groups"]["installer"]
+    assert pin.replace(" ", "") == f"deadline{submit.CLI_VERSION_RANGE}"
 
 
 def test_validate_api_workflow_accepts_api_format():
