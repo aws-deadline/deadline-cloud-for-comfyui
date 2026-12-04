@@ -94,7 +94,7 @@ def fake_cli(
     stdout: str,
     exit_code: int = 0,
     stderr: str = "",
-    version: str = "0.60.10",
+    version: str = "0.61.0",
     stderr_noise: int = 0,
 ) -> Path:
     args_file = tmp_path / "cli-args.json"
@@ -192,7 +192,7 @@ def test_jobs_rejects_old_cli(comfy, monkeypatch):
     status, body = run(post(comfy, {"workflow": WORKFLOW}))
     assert status == 400
     assert "version 0.60.3" in body["error"]
-    assert "0.60.8" in body["error"]
+    assert "0.61.0" in body["error"]
     assert not args_file.exists()
     # A rejected version isn't cached, so an upgrade takes effect without restarting ComfyUI.
     assert comfy.routes._cli_versions == {}
@@ -201,7 +201,7 @@ def test_jobs_rejects_old_cli(comfy, monkeypatch):
 def test_jobs_caches_cli_version(comfy, monkeypatch):
     fake_tools(monkeypatch, comfy.tmp_path)
     run(post(comfy, {"workflow": WORKFLOW}))
-    assert list(comfy.routes._cli_versions.values()) == ["deadline, version 0.60.10\n"]
+    assert list(comfy.routes._cli_versions.values()) == ["deadline, version 0.61.0\n"]
 
 
 def test_jobs_rejects_remote_clients(comfy, monkeypatch):

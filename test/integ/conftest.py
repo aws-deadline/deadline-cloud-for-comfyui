@@ -266,7 +266,7 @@ def _fake_tools(directory: Path, submitted: Path) -> dict[str, str]:
     )
     fake_python.chmod(0o755)
     fake_cli = directory / "fake_deadline"
-    fake_cli.write_text('#!/bin/sh\necho "deadline, version 0.60.10"\n')
+    fake_cli.write_text('#!/bin/sh\necho "deadline, version 0.61.0"\n')
     fake_cli.chmod(0o755)
     return {CLI_ENV_VAR: str(fake_cli), PYTHON_ENV_VAR: str(fake_python)}
 

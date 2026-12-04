@@ -32,8 +32,10 @@ DEFAULT_WORKFLOW_NAME = "ComfyUI workflow"
 # ComfyUI's supported_pt_extensions, plus .gguf for the GGUF loader nodes.
 MODEL_EXTENSIONS = (".ckpt", ".pt", ".pt2", ".bin", ".pth", ".safetensors", ".pkl", ".sft", ".gguf")
 
-# The oldest CLI the submitter supports. Older libraries don't read BOOL job parameters.
-MIN_CLI_VERSION = (0, 60, 8)
+# The oldest CLI the submitter supports. Older libraries don't read BOOL job parameters, and
+# before 0.61.0 they fail with a TypeError when the service returns new fields in a queue's job
+# attachment settings.
+MIN_CLI_VERSION = (0, 61, 0)
 # The first botocore whose Deadline Cloud API can send BOOL job parameters. The CLI accepts older
 # ones, which only fail when they create the job.
 MIN_BOTOCORE_VERSION = (1, 43, 105)
@@ -90,7 +92,7 @@ def resolve_deadline_cli(config: dict[str, Any] | None = None) -> str:
     if not found:
         raise SubmitError(
             "The Deadline Cloud CLI wasn't found. Run install_submitter.py to set it up, or install "
-            f'it into its own Python environment with pip install "deadline[gui]>=0.60.8" and put '
+            f'it into its own Python environment with pip install "deadline[gui]>=0.61.0" and put '
             f"it on the PATH or set {CLI_ENV_VAR} to its `deadline` executable."
         )
     return found
@@ -257,8 +259,8 @@ def check_cli_version(cli: str, version_output: str) -> None:
     if version is not None and version < MIN_CLI_VERSION:
         minimum = ".".join(map(str, MIN_CLI_VERSION))
         raise SubmitError(
-            f"The Deadline Cloud CLI at {cli} is version {'.'.join(map(str, version))}, which can't "
-            f"open the submitter with the workflow filled in. Upgrade it to {minimum} or later with "
+            f"The Deadline Cloud CLI at {cli} is version {'.'.join(map(str, version))}, which the "
+            f"submitter doesn't support. Upgrade it to {minimum} or later with "
             f'pip install --upgrade "deadline[gui]>={minimum}".'
         )
 

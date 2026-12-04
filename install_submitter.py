@@ -48,7 +48,7 @@ from deadline.comfyui_submitter.submit import (
 
 EXTENSION_DIR_NAME = "deadline-cloud-for-comfyui"
 CLI_ENV_DIR_NAME = ".deadline-cli"
-CLI_REQUIREMENT = "deadline[gui,console]>={},<0.61".format(".".join(map(str, MIN_CLI_VERSION)))
+CLI_REQUIREMENT = "deadline[gui,console]>={},<0.62".format(".".join(map(str, MIN_CLI_VERSION)))
 BOTO3_REQUIREMENT = "boto3>={}".format(".".join(map(str, MIN_BOTOCORE_VERSION)))
 
 FRONTEND_DIR = Path("frontend")
@@ -415,7 +415,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--deadline-cli",
         type=Path,
-        help="Use this Deadline Cloud CLI, 0.60.8 or later, instead of looking for one.",
+        help="Use this Deadline Cloud CLI, 0.61.0 or later, instead of looking for one.",
     )
     parser.add_argument(
         "--private-cli",
