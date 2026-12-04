@@ -85,15 +85,19 @@ workflow are listed under it.
 
 ### Job Properties
 
-| Field | Description |
+| Field | In the panel |
 |---|---|
-| **Description** | The job's description. Empty uses the job template's description. Up to 2048 characters. |
-| **Priority** | 0–100, 50 by default. Jobs with a higher priority run first. |
-| **Initial state** | **Ready**, or **Suspended** to wait until you resume the job in Deadline Cloud monitor. |
-| **Maximum retries per task** | How many times a failed task is retried. Empty uses Deadline Cloud's default. |
-| **Maximum failed tasks count** | The job fails after this many failed tasks. Empty uses Deadline Cloud's default. |
-| **Maximum worker count** | The most workers that can run the job at once. Empty means no limit. |
-| **Output Directory** | Where the job's outputs go when you download them to this machine. ComfyUI's output directory by default. Type a path, or choose one with **Browse…**. |
+| **Description** | Empty uses the job template's description. Up to 2048 characters. |
+| **Priority** | 0–100, 50 by default |
+| **Initial state** | **Ready** by default, or **Suspended** |
+| **Maximum retries per task** | Empty uses Deadline Cloud's default |
+| **Maximum failed tasks count** | Empty uses Deadline Cloud's default |
+| **Maximum worker count** | Empty means no limit |
+| **Output Directory** | ComfyUI's output directory by default. Type a path, or choose one with **Browse…**. Outputs are downloaded here. |
+
+For what the job settings do, see
+[CreateJob](https://docs.aws.amazon.com/deadline-cloud/latest/APIReference/API_CreateJob.html) in
+the AWS Deadline Cloud API Reference.
 
 **Job Properties** also opens by itself when the workflow saved an **Output Directory** other than
 ComfyUI's.
@@ -107,8 +111,8 @@ ComfyUI's.
   logged in, **Log in** opens Deadline Cloud monitor on the desktop of the machine that runs
   ComfyUI, and waits up to 10 minutes for you to finish. An AWS profile doesn't log in through the
   panel. When the credentials don't work, the panel says why, with **Check again**.
-- **Default storage profile**, when the queue has storage profiles. It tells Deadline Cloud which
-  of your paths are on shared storage, so they aren't uploaded. **None** uploads every file.
+- **Default storage profile**, when the queue has
+  [storage profiles](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-profile.html).
 - The queue environment's parameters, under a heading for each queue environment, such as
   **Queue Environment: Conda**. A parameter you changed has **Use the default**. Clearing it goes
   back to its default too, rather than sending an empty value.
@@ -121,13 +125,13 @@ loaded. When the storage profile you used before isn't one of the chosen queue's
 it, and **Submit** stays off until you choose a profile or **None**.
 
 Changes to the queue environment's parameters apply to the queue you made them for, in this
-ComfyUI session. They aren't saved in the workflow, and changing the queue drops them.
+ComfyUI session. Changing the queue drops them.
 
 #### Conda Packages
 
-With a conda queue environment, **Conda Packages** names the conda packages the job installs. It
-starts as a `comfy` package no newer than the ComfyUI you submit from, since a newer ComfyUI on the
-workers can break your custom nodes:
+With a [conda queue environment](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/create-queue-environment.html),
+**Conda Packages** starts as a `comfy` package no newer than the ComfyUI you submit from, since a
+newer ComfyUI on the workers can break your custom nodes:
 
 | Your ComfyUI | Conda Packages |
 |---|---|
@@ -140,8 +144,7 @@ The `deadline-cloud-v2` channel has `comfy` 0.45 and later. To choose another re
 `comfy=0.47` or `comfy`. Write a version limit without a space, as in `comfy<0.47`. To add
 packages, keep the `comfy` spec in the list, as in `comfy<0.47 my-custom-nodes`.
 
-**Conda Channels** is the queue's default with `deadline-cloud-v2` added. See
-[Conda channels](configuration.md#conda-channels).
+For **Conda Channels**, see [Conda channels](configuration.md#conda-channels).
 
 ### Advanced settings
 
@@ -158,9 +161,10 @@ list the files and remove single files from it.
   every file in it. **Add back** restores what you removed.
 - **Add files…** and **Add folder…** attach more, through a file dialog on the machine that runs
   ComfyUI.
-- **Job attachments** sets how workers read the attached files: **Copied to the worker**, or
-  **Virtual file system**, which loads them as needed on workers that support it. **Default** uses
-  your Deadline Cloud setting.
+- **Job attachments** chooses the
+  [job attachments](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-job-attachments.html)
+  file system: **Copied to the worker** or **Virtual file system**. **Default** uses your Deadline
+  Cloud setting.
 
 What you add and remove belongs to the workflow tab you changed it in. See
 [Attachments](attachments.md) for what the job attaches and what it leaves out.
@@ -169,22 +173,16 @@ What you add and remove belongs to the workflow tab you changed it in. See
 
 <img src="images/panel-timeouts.png" width="399" alt="The Timeouts section with hours, minutes and seconds fields for Server Start Timeout and Workflow Timeout.">
 
-Each timeout is entered in hours, minutes and seconds:
-
-| Field | Default | Allowed | Description |
-|---|---|---|---|
-| **Server Start Timeout** | 10 minutes | 30 seconds to 2 hours | How long to wait for ComfyUI to start on the worker. |
-| **Workflow Timeout** | 6 hours | 1 minute to 23 hours | How long the task can run the workflow. ComfyUI must also report progress within this time. Raise it for long video workflows. |
+**Server Start Timeout** and **Workflow Timeout**, in hours, minutes and seconds, with the
+allowed range under each. See [Timeouts](job-reference.md#timeouts) for their defaults.
 
 #### Host requirements
 
 <img src="images/panel-host-requirements.png" width="399" alt="The Host requirements section with an example: Linux selected and a minimum of one GPU.">
 
-Which workers can run the job, such as the operating system, CPUs, memory and GPUs, and custom
-amounts and attributes under **Custom host requirements**. The form starts from the job template's
-host requirements. The extension's template sets none, so the form starts empty: the **linux**
-and **GPUs** values above are an example. **Reset all to defaults** goes back to the template's.
-See [Host requirements](job-reference.md#host-requirements).
+The job's host requirements. The **linux** and **GPUs** values above are an example. See
+[Host requirements](job-reference.md#host-requirements) for the defaults, the fields and what to
+set.
 
 #### Job parameters
 
@@ -208,8 +206,7 @@ open it, so you set them once for each workflow. It saves:
   **Maximum worker count**
 - **Server Start Timeout** and **Workflow Timeout**, and a custom job template's other number,
   checkbox and dropdown parameters, if you changed them
-- the **Output Directory** you chose, as its absolute path. Anyone who gets the workflow, or an
-  image that ComfyUI saves it in, can see that path.
+- the **Output Directory** you chose, as its absolute path
 - the host requirements, if you changed them
 
 It doesn't save the farm, queue or storage profile, the queue environment's parameters, such as
@@ -219,7 +216,8 @@ ignored.
 
 If the workflow is saved to a file and had no other unsaved changes, the panel saves it for you.
 Otherwise the settings are saved with the workflow the next time you save it. A workflow you share
-carries its settings, and so does an image that ComfyUI saves with the workflow in it.
+carries its settings, including the **Output Directory**'s path, and so does an image that ComfyUI
+saves with the workflow in it.
 
 ## Settings remembered in the browser
 

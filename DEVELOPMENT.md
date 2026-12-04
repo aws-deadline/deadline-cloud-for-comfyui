@@ -25,7 +25,7 @@ npm ci
 | `src/deadline/comfyui_submitter/routes.py` | The `/deadline/...` routes on the ComfyUI server: `plan`, `cloud/<command>`, `bundle`, `jobs`, `jobs/confirm`, `jobs/cancel` and `choose`. |
 | `src/deadline/comfyui_submitter/bridge.py` | Calls `deadline.client.api` for the routes. It runs in the Deadline Cloud CLI's Python (`python -I bridge.py <command>`), or, in an installer's installation, in ComfyUI's Python with the extension's `dependencies` folder (`python -I -S bridge.py --dependencies <folder> <command>`). It speaks JSON lines, so it only imports the standard library and `deadline`. |
 | `frontend/src/extensions/deadline-cloud/` | The frontend extension's TypeScript. `deadline_submit.ts` registers the commands, the action bar button and the sidebar tab; `deadline_ui.ts` is the panel and the quick submit popover, in plain DOM with ComfyUI's theme variables. The folder mirrors where ComfyUI serves the extension. Imports such as `../../scripts/app.js` load ComfyUI's runtime modules; their ambient types are declared in `frontend/src/comfy_app.d.ts` and `frontend/src/comfy_api.d.ts`. |
-| `src/deadline/comfyui_submitter/web/` | The compiled JavaScript that ComfyUI serves. It's built by `npm run build` in `frontend/`, which `install_submitter.py` runs, and isn't committed. |
+| `src/deadline/comfyui_submitter/web/` | The compiled JavaScript that ComfyUI serves, built from `frontend/`. It isn't committed. |
 | `src/deadline/comfyui_submitter/comfy_cli_job_template.yaml` | The job template. Each submission copies it into a new job bundle in `deadline_submissions/` in ComfyUI's user directory, with the workflow, the models and custom nodes it attaches and the list of input files. See [The job bundle](docs/job-reference.md#the-job-bundle). |
 | `installer/` | The InstallBuilder project for the standalone Linux, Windows and macOS installers that developers build and test, with its images and icons. |
 | `install_builder/` | The InstallBuilder component that keeps the extension and dependencies under the installation prefix and registers the loader in the selected ComfyUI folder. The standalone installers and the Deadline Cloud submitter installer, which customers use, both include it. |
@@ -61,7 +61,7 @@ is for development and testing.
 
 The installer is built on the operating system and CPU it's for: Linux x86_64, Windows x64 or
 macOS on Apple silicon. The dependency bundle's compiled modules are for the build machine's CPU.
-It needs [InstallBuilder](https://installbuilder.com/), Node.js 22 or later with npm, and Hatch:
+It needs [InstallBuilder](https://installbuilder.com/), and the Hatch and Node.js setup above:
 
 ```
 hatch run installer:build-installer --local-dev --install-builder-path /path/to/InstallBuilder --output-dir dist
@@ -69,7 +69,7 @@ hatch run installer:build-installer --local-dev --install-builder-path /path/to/
 
 The build:
 
-1. Runs `npm ci` and `npm run build` in `frontend/`, so the installer includes the compiled panel.
+1. Builds the panel, so the installer includes it.
 2. Builds `dependency_bundle/deadline_cloud_for_comfyui_submitter-deps.zip` from the `installer`
    dependency group in `pyproject.toml`. Packages with compiled modules are installed for Python
    3.13 and 3.14 and flattened into one folder.
@@ -104,35 +104,28 @@ The route tests in `test/unit` stub ComfyUI's `server` and `folder_paths` module
 tests use a stand-in for `deadline.client.api`. The frontend extension and the real library need
 a running ComfyUI, so test them by hand:
 
-1. Install ComfyUI 0.45 or later into a virtual environment.
-2. Link this checkout into it and set up a private CLI:
-   `python install_submitter.py --comfyui /path/to/ComfyUI --link --conda-channels "..."`.
-   Or run `npm ci` and `npm run build` in `frontend/`, link the checkout by hand, install the
-   Deadline Cloud CLI into a **separate** environment, and start ComfyUI with
-   `COMFYUI_DEADLINE_CLI` pointing at it:
-
-   ```
-   COMFYUI_DEADLINE_CLI=~/.venvs/deadline/bin/deadline python main.py --cpu
-   ```
-3. Check the server log for errors that start with `Deadline Cloud Submitter:`. Then open
+1. Install ComfyUI 0.45 or later, then install this checkout into it
+   [from source](docs/installation.md#installing-from-source) with `--link`, so that it loads your
+   changes when ComfyUI restarts.
+2. Check the server log for errors that start with `Deadline Cloud Submitter:`. Then open
    ComfyUI, open the **Deadline Cloud** sidebar tab, and check that **Job submission settings**
    shows your login status and your default farm and queue, and
    **Advanced settings > Attachments** the models, custom nodes and input files the workflow uses.
    When you aren't logged in, check that **Submit to Deadline Cloud** next to **Run** opens the
    panel with **Job submission settings** open and **Log in**.
-4. Click **Submit to Deadline Cloud** next to **Run**, and submit an image-to-image workflow from
+3. Click **Submit to Deadline Cloud** next to **Run**, and submit an image-to-image workflow from
    its popover, with its model on this machine. Check the upload progress in the popover, then the
    job's name and ID. Check the job in Deadline Cloud monitor. When it finishes, run
    `deadline job download-output --job-id <job ID>` and check that the image is in ComfyUI's
    output directory.
-5. Set a host requirement under **Advanced settings > Host requirements**, such as
+4. Set a host requirement under **Advanced settings > Host requirements**, such as
    **GPU memory (GiB)**, submit, and check the job's host requirements in Deadline Cloud monitor.
    Then check that **Reset all to defaults** goes back to the template's, which has none.
-6. Submit a workflow that uses a custom node installed on this machine, to a worker that doesn't
+5. Submit a workflow that uses a custom node installed on this machine, to a worker that doesn't
    have it. Check that the job log lists it under `Attached custom nodes` and that the job
    succeeds. Then remove the pack with its **✕** under **Advanced settings > Attachments**, submit
    again, and check that the job fails on the missing node.
-7. Wire three prompts into a **Create List** that feeds a text-to-image workflow's prompt. Check
+6. Wire three prompts into a **Create List** that feeds a text-to-image workflow's prompt. Check
    that the job runs as one task with all three prompts.
 
 To exercise the routes without the frontend:
@@ -151,83 +144,10 @@ echo '{}' | /path/to/deadline-cli-python -I src/deadline/comfyui_submitter/bridg
 
 ## Integration tests
 
-The integration tests in `test/integ` submit the same `workflows/mock_image_workflow_ui.json` from
-the panel and the quick submit popover in a real ComfyUI with
-[Playwright](https://playwright.dev/python/). Each checks and locally executes the actual job
-bundle that its Submit action makes, then compares the rendered pixels with a checked-in golden. The
-Deadline Cloud CLI and bridge are faked for the ComfyUI server, so no credentials are needed and
-nothing reaches AWS. The fake bridge logs the panel in to a fake farm and queue, runs the real
-bridge's `queue` command on a fake Conda queue environment, and copies each submitted bundle
-before the server deletes it.
-
-- `test_quick_submit.py` sets the job name in the popover and submits. The popover's row must
-  name the job ID that was submitted, and the bundle's job template is the repository's,
-  unchanged.
-- `test_panel_submit.py` sets the job name, description, priority, the maximum retries, failed
-  tasks and workers, Output Directory, Workflow Timeout and the GPU memory host requirement in
-  the panel, and submits from its footer. The bundle's job template is the repository's with that
-  description and those host requirements. The settings the panel saved in the workflow's
-  `extra.deadlineCloud` must hold these values, with no paths but Output Directory and no farm
-  or queue IDs, and opening the workflow in a new browser must show them again.
-
-Both cases use the shared `golden_image` fixture to load and run the canonical image graph
-on the CPU and compare its local output with the same [checked-in golden PNG](test/integ/golden/mock_image.png).
-The golden was authored directly from the expected 64×64 RGB(17, 34, 51) pixel specification,
-independently of ComfyUI output; its [provenance and generation recipe](test/integ/golden/README.md)
-are checked in beside it. Each case then submits through its own UI path and
-checks the staged mock checkpoint and custom-node source. `check_rendered_job` executes that
-case's captured bundle with `openjd run`: the unchanged template starts a separate ComfyUI
-server and runs its real `RunWorkflow` task through comfy-cli. Each worker uses fresh input/output
-directories and must match the golden PNG's format, dimensions, color mode, and every pixel.
-CPU selection and path mappings are separate runner inputs. No pretrained weights or remote
-Deadline Cloud jobs are used.
-
-For the exact `hatch run integ:test` command, focused runs, and troubleshooting, see
+The integration tests in `test/integ` submit a mock image workflow from the panel and the quick
+submit popover in a real ComfyUI, with the Deadline Cloud tools faked, then run each captured job
+bundle locally with OpenJD. For setup, commands and what they check, see
 [Local integration tests](test/integ/README.md).
 
-`bundle_checks.py` checks both bundles the same way. It creates the job from the template and the
-parameter values with openjd-model, as Deadline Cloud does, so a value of the wrong type, out of
-range or missing fails. Conda Packages must be `comfy` limited to the ComfyUI checkout's release
-from 0.45 onward, such as `comfy<0.47` for 0.46.0, and plain `comfy` for older or unreadable
-versions. Conda Channels must be the fake queue's `deadline-cloud` with
-`deadline-cloud-v2` before it, the workflow file must be the API-format workflow inside the bundle,
-and `asset_references.yaml` must list exactly the generated mock checkpoint and custom-node pack,
-without unrelated inputs. What the `comfy` conda package needs of the job template on the workers,
-such as `comfy launch --background` with a base directory that has `custom_nodes/`, is
-checked by `test/unit/deadline_submitter_for_comfyui/test_worker_contract.py`, which
-`hatch run test` runs.
-
-`test_comfy_version_default.py` also checks the supported-version happy path from
-the live server's `/system_stats`, through the real `/deadline/plan` response and
-quick submission's captured parameters. It calculates the expected next-minor
-bound independently of the submitter's helper.
-
-The tests need Node.js 22 or later, to build the panel, and a ComfyUI checkout with its
-requirements and PyTorch installed into a virtual environment in it. On Linux, install them as CI
-does, with uv's `--torch-backend=cpu`, which picks the CPU build of the PyTorch that ComfyUI's
-requirements resolve to:
-
-```
-git clone --depth 1 --branch v0.46.0 https://github.com/Comfy-Org/ComfyUI /path/to/ComfyUI
-python3.13 -m venv /path/to/ComfyUI/.venv
-/path/to/ComfyUI/.venv/bin/python -m pip install --upgrade pip uv
-/path/to/ComfyUI/.venv/bin/python -m uv pip install --python /path/to/ComfyUI/.venv/bin/python \
-  --torch-backend=cpu -r /path/to/ComfyUI/requirements.txt
-COMFYUI_PATH=/path/to/ComfyUI hatch run integ:test
-```
-
-On macOS, install ComfyUI's requirements with pip instead:
-`/path/to/ComfyUI/.venv/bin/python -m pip install -r /path/to/ComfyUI/requirements.txt`. PyPI's
-PyTorch wheels for macOS are the MPS builds, without CUDA, which is fine since the tests start
-ComfyUI with `--cpu`.
-
-Arguments after `hatch run integ:test` or `hatch run test` replace the default test path, so
-name it when you pass any: `hatch run integ:test test/integ -k quick` or
-`hatch run test test/unit -k contract`.
-
-The panel is compiled first when needed (`npm ci` and `npm run build` in `frontend/`), and
-ComfyUI is started with `--cpu`, this checkout linked in alongside the test-only node pack, a
-fresh base directory and a free port. Without `COMFYUI_PATH` the tests skip, so `hatch run test` stays
-hermetic; `COMFYUI_PYTHON` picks the interpreter that launches ComfyUI when it isn't in the
-checkout's `.venv` or `venv`. The integ hatch environment downloads Playwright's Chromium when
-it's created. The fakes are shell scripts, so the tests skip on Windows.
+Arguments after `hatch run test` replace the default test path, so name it when you pass any, as
+in `hatch run test test/unit -k contract`.

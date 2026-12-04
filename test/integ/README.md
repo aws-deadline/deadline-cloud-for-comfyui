@@ -41,10 +41,18 @@ Node.js 22 or later with npm. The fake Deadline tools use POSIX shell scripts,
 so the current tests skip on Windows.
 
 Install ComfyUI separately, with its requirements and PyTorch in its own
-virtual environment. The supported ComfyUI and frontend versions are listed
-in the root [requirements](../../README.md#requirements); a checkout setup
-example is in [Development](../../DEVELOPMENT.md#integration-tests). Hatch
-installs the test tooling, OpenJD CLI, comfy-cli, and Pillow, not ComfyUI
+virtual environment, as in [ComfyUI's manual install](https://docs.comfy.org/installation/manual_install).
+The supported ComfyUI and frontend versions are listed in the root
+[requirements](../../README.md#requirements). CI installs the CPU build of
+PyTorch with uv:
+
+```sh
+"$COMFYUI_PATH/.venv/bin/python" -m pip install uv
+"$COMFYUI_PATH/.venv/bin/python" -m uv pip install --python "$COMFYUI_PATH/.venv/bin/python" \
+  --torch-backend=cpu -r "$COMFYUI_PATH/requirements.txt"
+```
+
+Hatch installs the test tooling, OpenJD CLI, comfy-cli, and Pillow, not ComfyUI
 or its Python dependencies. After pulling dependency changes into an existing
 Hatch environment, run `hatch run integ:sync`.
 
@@ -82,6 +90,10 @@ hatch run integ:test test/integ -k quick
 ```
 
 ## What the mock workflow checks
+
+The fake bridge logs the panel in to a fake farm and queue, runs the real bridge's
+`queue` command on a fake Conda queue environment, and copies each submitted bundle
+before the server deletes it.
 
 `test_comfy_version_default.py` checks the supported-version happy path separately:
 it reads the running ComfyUI's `/system_stats`, independently calculates the next-minor
@@ -129,9 +141,26 @@ captured workflow with `comfy run`, and stops the server. The test requires a
 successful OpenJD session and one completed task, then compares the worker PNG's
 format, dimensions, mode, and every decoded pixel directly with the same checked-in golden.
 The worker must produce its own image; the earlier local render cannot satisfy this
-check. The full panel case also checks edited job settings and their persistence when
-the saved workflow is opened in a fresh browser context. There is no separate
-bundle-only case or duplicate standalone mock-workflow test.
+check. There is no separate bundle-only case or duplicate standalone mock-workflow test.
+
+`test_quick_submit.py` sets the job name in the popover and submits; the popover's row
+must name the submitted job ID. `test_panel_submit.py` sets the job name, description,
+priority, the maximum retries, failed tasks and workers, Output Directory, Workflow
+Timeout and the GPU memory host requirement in the panel, and submits from its footer.
+The settings saved in the workflow's `extra.deadlineCloud` must hold these values, with
+no paths but Output Directory and no farm or queue IDs, and opening the workflow in a new
+browser must show them again.
+
+`bundle_checks.py` checks both bundles the same way. It creates the job from the template
+and the parameter values with openjd-model, as Deadline Cloud does, so a value of the
+wrong type, out of range or missing fails. Conda Channels must be the fake queue's
+`deadline-cloud` with `deadline-cloud-v2` before it, the workflow file must be the
+API-format workflow inside the bundle, and `asset_references.yaml` must list exactly the
+generated mock checkpoint and custom-node pack. What the `comfy` conda package needs of
+the job template on the workers, such as `comfy launch --background` with a base
+directory that has `custom_nodes/`, is checked by
+`test/unit/deadline_submitter_for_comfyui/test_worker_contract.py`, which
+`hatch run test` runs.
 
 The runtime reuses the configured ComfyUI interpreter and explicitly exposes its
 installed libraries to the template's child virtual environment. A small launcher

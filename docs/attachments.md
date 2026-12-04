@@ -1,17 +1,15 @@
 # Attachments
 
-Workers don't have the files on your machine. The submitter finds the input files, models and
-custom node packs the workflow uses, and attaches them to the job as
-[job attachments](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-job-attachments.html),
-uploaded from this machine. Each file is uploaded once: later jobs that use the same file reuse it.
-The job doesn't download models or custom nodes from the internet.
+The submitter finds the input files, models and custom node packs the workflow uses, and
+attaches them to the job as
+[job attachments](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-job-attachments.html)
+from this machine. The job doesn't download models or custom nodes from the internet. Anyone who
+can use the queue can read them: see [What the job shares](security.md#what-the-job-shares).
 
-**Anyone who can use the queue can read a job's attachments**, including the custom node packs it
-attaches. See [What the job shares](security.md#what-the-job-shares).
-
-Check what the job attaches under **Advanced settings > Attachments** in the panel. Remove anything
-the workers already have with its **✕**, so it isn't uploaded. See
-[Attachments](panel.md#attachments) in the panel.
+Check and change what the job attaches under
+[Advanced settings > Attachments](panel.md#attachments) in the panel. For the panel's warnings
+about what it can't attach, see
+[Troubleshooting](troubleshooting.md#warnings-about-models-or-custom-nodes).
 
 - [Input files](#input-files)
 - [Outputs](#outputs)
@@ -31,15 +29,15 @@ in other inputs, such as a prompt, never attaches a file.
 
 - A folder loader's folder is attached as the files in it. A folder with more than 10,000 files
   isn't attached, and neither is any folder once the workflow's folders hold more than 50,000
-  entries in all. The panel warns about these. Add such a folder yourself with **Add folder…** if
-  the job needs it.
+  entries in all. Add such a folder yourself with **Add folder…** if the job needs it.
 - An absolute path, or a link that leads out of ComfyUI's input, output and temp folders, isn't
-  attached. The panel warns about it. Attach any file or folder yourself with **Add files…** or
-  **Add folder…** under **Advanced settings > Attachments**.
+  attached. Attach it yourself with **Add files…** or **Add folder…**.
 - Every input path the job attaches has to exist: a missing one stops the submission.
 
-The submitter sets the job's `InputDir` parameter to ComfyUI's input directory. On the worker, path
-mapping points it at the attached files, so load nodes find them by the names in the workflow.
+On the worker,
+[path mapping](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/storage-profiles-and-path-mapping.html)
+points the job's [`InputDir`](job-reference.md#job-parameters) at the attached files, so load nodes
+find them by the names in the workflow.
 
 The job bundle lists the attached files in `asset_references.yaml`. See
 [The job bundle](job-reference.md#the-job-bundle).
@@ -47,44 +45,39 @@ The job bundle lists the attached files in `asset_references.yaml`. See
 ## Outputs
 
 ComfyUI on the worker writes the outputs of the workflow's Save nodes to the job's
-**Output Directory**, and the outputs are returned through job attachments. Download them in
-[Deadline Cloud monitor](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/download-finished-output.html),
-or with `deadline job download-output` if you have the Deadline Cloud CLI. They're downloaded to
-the **Output Directory**, which is ComfyUI's output directory unless you change it.
+**Output Directory**, ComfyUI's output directory unless you change it, and they're returned
+through job attachments.
+[Download them](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/download-finished-output.html)
+to that folder.
 
 ## Models
 
 The submitter finds each model file the workflow loads in ComfyUI's model folders, the way ComfyUI
-would, and places it in the job bundle under the job's `ModelDirectory`, in that model's folder
-(`checkpoints/`, `loras/` and so on). On the worker, ComfyUI loads each model from where it's
-mapped, by the name already in the workflow.
+would, and places it in the job bundle in that model's folder (`checkpoints/`, `loras/` and so on),
+under the job's [`ModelDirectory`](job-reference.md#job-parameters). On the worker, ComfyUI loads
+each model by the name already in the workflow.
 
-The panel lists each model by its folder and name, such as `loras/style.safetensors`, since two
-folders can hold files of the same name.
-
-When a model isn't in ComfyUI's model folders on this machine, the panel warns about it. Put it
-in the right folder, such as `models/diffusion_models`, so that the job attaches it. Otherwise,
-the job fails unless the workers already have the model. Workers can have models on shared
-storage through a [custom job template](configuration.md#custom-job-templates) that sets
-`ExtraModelPathsConfig`.
+A model that isn't in ComfyUI's model folders on this machine isn't attached, and the job fails
+unless the workers already have it. Workers can have models on shared storage through a
+[custom job template](configuration.md#custom-job-templates) that sets `ExtraModelPathsConfig`.
 
 ## Custom nodes
 
 The submitter attaches the custom node pack of every custom node the workflow runs, however it was
 installed: from the Comfy Registry, a git checkout or your studio's own. It takes each pack from
 the folder ComfyUI loaded it from, and places it in the job bundle under the job's
-`CustomNodesDirectory`. A single-file custom node is attached as its one `.py` file.
+[`CustomNodesDirectory`](job-reference.md#job-parameters). A single-file custom node is attached as
+its one `.py` file.
 
 On the worker, ComfyUI loads the packs from where they're mapped, and the job installs each pack's
 `requirements.txt` into a virtual environment layered on the conda environment. pip can't replace
 the conda environment's packages, such as `torch`, but a pack's own code, and any package pip
 builds from source, runs as the job's user and can write wherever that user can.
 
-- When a pack's files can't be found on this machine, the panel warns about it.
+- A pack whose files can't be found on this machine isn't attached.
 - The job fails with the import error when a custom node doesn't load on the worker.
-- A job that uses one of a pack's nodes uploads the whole pack. The panel lists each pack with its
-  size and number of files, and warns about a pack over 1 GB or 10,000 files, such as one that
-  downloads models into its own folder.
+- A job that uses one of a pack's nodes uploads the whole pack. The panel warns about a pack over
+  1 GB or 10,000 files, such as one that downloads models into its own folder.
 - A single-file custom node has no `requirements.txt`, so its own imports have to exist on the
   workers.
 
@@ -101,15 +94,16 @@ Staging leaves out:
 - links that point outside the pack
 
 A pack can still keep a key somewhere else, such as in its `config.json`, which is attached as it
-is. Keep API keys in environment variables on the workers instead, check the packs listed under
-**Advanced settings > Attachments**, and remove a pack with its **✕** to leave it out of the job.
-The job then fails unless the workers already have that pack.
+is. Keep API keys in environment variables on the workers instead, and remove a pack with its **✕**
+under **Advanced settings > Attachments** to leave it out of the job. The job then fails unless
+the workers already have that pack.
 
 ### requirements.txt
 
-A pack's `requirements.txt` can list packages, with extras, version specifiers, markers and `--hash`
-options, and `name @ URL` requirements for `https` and `git+https` URLs, such as
-`pkg @ git+https://github.com/org/pkg.git`.
+A pack's `requirements.txt` uses
+[pip's requirements file format](https://pip.pypa.io/en/stable/reference/requirements-file-format/),
+limited to package requirements, `--hash` options, and `name @ URL` requirements for `https` and
+`git+https` URLs.
 
 Every attached pack's file is checked before any are installed. The job fails when one has a pip
 option, such as `--extra-index-url` or `-r`, a local path or file, an environment variable, another

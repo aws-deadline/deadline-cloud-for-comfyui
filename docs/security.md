@@ -53,54 +53,45 @@ on this machine that adds no forwarding headers can't be told apart from a local
   Cancel can't stop it, and a job that was created is always reported, even when a later step, such
   as waiting for it, fails.
 - Each confirmation prompt has its own random ID, and an answer has to name the prompt that's
-  pending now. A prompt that nobody answers is declined after 10 minutes. A late or repeated answer,
-  to a prompt that was already answered or declined, gets a 409 and doesn't answer a later prompt.
+  pending now. A late or repeated answer, to a prompt that was already answered or declined, gets a
+  409 and doesn't answer a later prompt.
   Only `"accept": true` or `false` is an answer: any other value gets a 400, and the prompt stays
   pending.
-- Submit stays off until the details of the chosen farm and queue, their parameters and storage
-  profiles, have loaded. Changing the queue forgets the previous queue's details, the queue
-  parameters you edited for it and its storage profile. An answer for a queue that's no longer
-  chosen, or one that a newer request for the same queue replaced, is ignored. So a job is never
-  submitted with another queue's parameters, or without its storage profile because the profiles
-  hadn't loaded yet.
-- A storage profile of **None** that you choose stays None, even when the panel reloads your
-  defaults. A default or earlier storage profile that the chosen queue doesn't list is cleared, and
-  Submit stays off, and says why, until you choose a profile or None. Without a storage profile,
-  files on shared storage are uploaded too.
-- The files you add or remove under **Advanced settings > Attachments**, and the models and custom
-  node packs you remove, belong to the workflow tab you changed them in. Another workflow's job
-  doesn't get them, and a file dialog that closes after you've opened another workflow adds
-  nothing.
-- The job template's hidden paths, `InputDir`, `ModelDirectory` and `CustomNodesDirectory`, are set
-  by the extension, not by the request, so a request can't point a job's custom nodes at another
-  folder.
+- An answer about a queue that's no longer chosen, or one that a newer request for the same queue
+  replaced, is ignored. With the panel's waits and checks in
+  [Job submission settings](panel.md#job-submission-settings), a job is never submitted with
+  another queue's parameters, or without its storage profile because the profiles hadn't loaded
+  yet. A storage profile of **None** that you choose stays None, even when the panel reloads your
+  defaults.
+- What you add and remove under [Attachments](panel.md#attachments) belongs to the workflow tab
+  you changed it in, so another workflow's job doesn't get it, and a file dialog that closes after
+  you've opened another workflow adds nothing.
+- The job template's [hidden paths](job-reference.md#job-parameters) come from the extension, not
+  the request, so a request can't point a job's custom nodes at another folder.
 
 ## What the job shares
 
-Input files, models and custom node packs are uploaded to the queue's job attachments bucket,
-where **anyone who can use the queue can read them**.
+Input files, models and custom node packs are uploaded to the queue's
+[job attachments](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-job-attachments.html)
+bucket, where **anyone who can use the queue can read them**.
 
 - The submitter only attaches files that the workflow's file inputs and folder loaders name inside
   ComfyUI's input, output and temp folders, and the files you add yourself. It checks them with
   links resolved, so a shared workflow can't attach other files on this machine.
-- Staging leaves files named like credential stores out of custom node packs. See
-  [What's left out of a pack](attachments.md#whats-left-out-of-a-pack) for the list. A pack's
-  settings files, such as `config.json`, are attached as they are, so keep API keys in environment
-  variables on the workers instead.
-- A custom node pack's code, and any package pip builds from its `requirements.txt`, runs on the
-  worker as the job's user. See [Custom nodes](attachments.md#custom-nodes).
+- Custom node packs can hold keys that staging doesn't leave out. See
+  [What's left out of a pack](attachments.md#whats-left-out-of-a-pack).
+- A custom node pack's code runs on the worker as the job's user. See
+  [Custom nodes](attachments.md#custom-nodes).
 - The workflow that you submit carries its saved settings, including the **Output Directory**'s
   absolute path. See [Settings saved in the workflow](panel.md#settings-saved-in-the-workflow).
 
 ## Job bundles and the config file
 
-Job bundles in `deadline_submissions` in ComfyUI's user directory hold your workflows, prompts and
-file paths. On Linux and macOS, that folder and each bundle in it can only be opened by the user
-that runs ComfyUI (mode `0700`), and the files the extension writes there can only be read by that
-user (`0600`), whatever the umask. Models and custom nodes staged in a bundle are often links to
-your files and keep their permissions, but they can only be reached through the bundle, which is
-deleted once its job is created. On Windows, bundles inherit the permissions of ComfyUI's user
-folder.
+[Job bundles](job-reference.md#the-job-bundle) hold your workflows, prompts and file paths. On
+Linux and macOS, only the user that runs ComfyUI can open the bundles folder and each bundle in it
+(mode `0700`) or read the files the extension writes there (`0600`), whatever the umask. Staged
+models and custom nodes are often links that keep your files' permissions, but they can only be
+reached through the bundle. On Windows, bundles inherit the permissions of ComfyUI's user folder.
 
 The setup script writes `deadline_cloud_submitter.json` with mode `0600`, since it can name your
 studio's conda channel.
