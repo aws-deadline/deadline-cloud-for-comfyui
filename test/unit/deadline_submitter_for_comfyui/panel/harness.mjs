@@ -23,7 +23,7 @@ function planFor(body) {
     name: "fox",
     parameters: [],
     values: {},
-    sources: [],
+    tasks: 1,
     attachments: { filenames: [`/input/${image}`], directories: [] },
   };
 }
@@ -734,18 +734,26 @@ if (scenario === "popover") {
   const container = popover();
   result.name = text(container.children[0]);
   result.uploading = parts(container);
-  api.emit("deadline.submitted", { submissionId: "a".repeat(32), status: "SUBMITTED", name: "fox", jobId: "job-1" });
+  api.emit("deadline.submitted", {
+    submissionId: "a".repeat(32),
+    status: "SUBMITTED",
+    name: "fox",
+    jobId: "job-1",
+    tasks: 12,
+  });
   result.submitted = parts(container);
   buttonsIn(container).find((button) => button.attributes.title === "Copy job ID").listeners.click();
   result.copied = copied;
   // It shows each time the popover opens, until the next submit.
   result.reopened = parts(popover());
-  const succeeded = async () => {
+  const succeeded = async (count = { tasks: 1 }) => {
     await submitAgain();
-    api.emit("deadline.submitted", { submissionId: state.submission.id, status: "SUBMITTED", name: "owl", jobId: "job-2" });
+    api.emit("deadline.submitted", { submissionId: state.submission.id, status: "SUBMITTED", name: "owl", jobId: "job-2", ...count });
     return parts(container);
   };
   result.next = await succeeded();
+  // A server from before the task count sends none.
+  result.withoutCount = await succeeded({});
   // A submit that fails, or is canceled, clears it.
   api.handlers["/deadline/jobs"] = async () => {
     throw new Error("Rejected");
@@ -804,17 +812,6 @@ if (scenario === "toolbar-button") {
   };
   await ui.loadAccount(true);
   result.afterFailedCheck = shown();
-}
-if (scenario === "list-parameters") {
-  // The job runs as one task, so the lists' parameters aren't sent, and nor is splitTasks.
-  state.plan.sources = [{ parameter: "List1Items" }];
-  state.plan.parameters = [
-    { name: "List1Items", type: "STRING", default: "1-3" },
-    { name: "Seed", type: "INT", default: 5 },
-  ];
-  const sent = await submitAgain();
-  result.parameters = sent.parameters;
-  result.splitTasks = "splitTasks" in sent;
 }
 // A template's parameters: a path the submitter fills in, a path the artist can set, a number, a
 // list of choices, a checkbox, text, and one the panel hides, as ours hides Attach Custom Nodes.

@@ -121,8 +121,11 @@ The template and embedded workload scripts stay unchanged. A separate flat
 parameter file keeps captured workload values, drops queue-only parameters,
 and explicitly selects `ComfyUIArgs=--cpu` for this local test. OpenJD path mappings
 point deleted original bundle paths to the retained bundle, and map input and
-output paths to new, empty worker directories. A separate ComfyUI source copy
-excludes the UI's models, custom nodes, state, and `extra_model_paths.yaml`.
+output paths to new worker directories. The output directory starts empty; the input
+directory gets a copy of only the input files the bundle's `asset_references.yaml` attaches,
+at their paths relative to ComfyUI's input folder, as job attachments would download them.
+A separate ComfyUI source copy excludes the UI's models, custom nodes, state, and
+`extra_model_paths.yaml`.
 
 The real template starts its own ComfyUI server through comfy-cli, executes the
 captured workflow with `comfy run`, and stops the server. The test requires a
@@ -144,6 +147,62 @@ stderr, the preserved session directory, `local.png`, and worker output remain u
 temporary test directory. To retain them at a chosen location, pass a **new**
 directory: `hatch run integ:test test/integ --basetemp=/tmp/my-new-comfyui-run`.
 Pytest replaces an existing `--basetemp` directory.
+
+## What the value-node workflows check
+
+`test_value_nodes.py` varies workflow values with this extension's Int Values, Float Values,
+Text Values and Combine Values nodes, core Create List, and core Load Image (from Folder). Its
+workflows use the test pack's `DeadlineTestValueSampler`, whose fields are named like KSampler's
+`seed` and `cfg` and CLIP Text Encode's `text`, and whose 64×64 image is a solid color derived
+from a SHA-256 of its values. `image_checks.value_color` computes the same color on its own, so
+every image shows which values made it. The folder cases write solid-color PNGs, and a JPEG
+with an EXIF rotation, into ComfyUI's input folder; they're generated, not checked in.
+
+`graphs.py` builds each workflow in the browser through ComfyUI's LiteGraph API, setting widgets
+by name and connecting slots by name, as an artist does, so Combine Values grows its slots as it
+does in the UI. Each workflow case then:
+
+1. Clicks **Run** and checks every file the local run saves: its name, with each value added to
+   the Save node's prefix (`Pairing_seed-1_cfg-5.0_00001_.png`), and its pixels.
+2. Checks the side panel's warnings under Job name, and the quick submit popover's, then submits
+   from the popover (with `· 12 tasks` in its confirmation).
+3. Creates the job with openjd-model and checks its tasks, in OpenJD's order, as Deadline Cloud
+   monitor shows their parameters (`seed=1`, `cfg=5.0`).
+4. Checks that the bundle attaches only the test node pack, not this extension, and the input
+   files the workflow loads.
+5. Runs every task of the captured bundle with OpenJD on the ComfyUI copy, which has no custom
+   nodes but the attached test pack, so a task only runs if the task script replaced every
+   value node. The worker must write the local run's file names, with the same pixels.
+
+The suite keeps to what needs a real ComfyUI and OpenJD; the unit tests cover the rest of the
+planning, naming and limits. Its tests:
+
+- `test_values_run_as_tasks_named_like_a_local_run`, for each of:
+  - `int-list`: a seed only 64 bits hold, which OpenJD must carry to the worker exactly.
+  - `pairing`: Int Values (a range) and Float Values without Combine Values, paired in order,
+    the shorter list repeating its last value.
+  - `combine`: every combination, the first input slowest, with a renamed node and a Float
+    Values range.
+  - `indirect`: Text Values through a text encoder, meeting the seeds at the sampler.
+  - `indirect-combine`: the same lists through Combine Values.
+  - `create-list`: core Create List.
+- `test_the_panel_submits_lists_without_a_tasks_section_and_warns_of_paired_lists`: the panel's
+  drawers are unchanged. Lists that meet outside Combine Values, of the same length, get the
+  warning that they're matched one to one, in full in the side panel and the quick submit
+  popover, with Submit on.
+- `test_folder_images_run_one_task_per_image_as_a_local_run_loads_them`: Load Image (from
+  Folder) tasks in the order ComfyUI lists the folder, named by file name, with a JPEG's EXIF
+  rotation as a local run loads it.
+- `test_a_save_node_no_list_reaches_saves_once_in_the_first_task`.
+- `test_workflows_that_cant_split_run_as_one_task_named_like_a_local_run`: lists in branches
+  that never meet, and two tasks with the same values (seeds `1, 2, 1`), run as one task with a
+  panel warning, and keep a local run's names.
+- `test_jobs_over_a_limit_or_with_values_a_field_refuses_arent_submitted`: over 10,000 tasks
+  (one list, or every combination), more lists than OpenJD's 16 task parameters per step, and a
+  value outside its field's limits; quick submit and the panel say why, with Submit off.
+- `test_value_nodes_show_what_they_make_and_combine_values_grows_its_slots`: the category and
+  display names, each node's preview line as it's edited, the mode widgets it shows, and
+  Combine Values' growing slots and output types.
 
 This covers real local bundle execution as well as submission packaging. It does
 not test AWS submission, uploads, scheduling, service-managed queue environments,

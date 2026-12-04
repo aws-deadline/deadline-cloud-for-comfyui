@@ -114,9 +114,11 @@ interface Plan {
   localNodes?: LocalNode[];
   warnings?: string[];
   nodeWarnings?: string[];
-  // The lists in the workflow, such as Create List nodes, by the job parameter that would hold the
-  // range of their items to run as tasks.
-  sources?: { parameter: string }[];
+  // How many tasks the job runs: one for each value of the workflow's lists, or each combination.
+  tasks?: number;
+  // The warning, also in warnings, that lists run in pairs rather than in every combination. The
+  // popover shows it whole.
+  pairingWarning?: string | null;
 }
 
 // A confirmation prompt the server relayed. Its answer names promptId, so it can't answer another.
@@ -140,6 +142,8 @@ interface Submission {
 interface Submitted {
   name: string;
   jobId: string;
+  // How many tasks it runs, when the server said.
+  tasks?: number;
 }
 
 // The deadline.* events the routes send over ComfyUI's websocket.
@@ -157,6 +161,8 @@ interface SubmissionEvent {
   error?: string;
   // A job that was created although the submission didn't finish, or may have been.
   warning?: string;
+  // How many tasks the submitted job runs.
+  tasks?: number;
 }
 
 // What the artist changed in one workflow's attachments: the files the job doesn't attach, by
@@ -1212,10 +1218,6 @@ function bundleRequest() {
       parameters[parameter.name] = trimmedPath(parameter, queueParameterValue(parameter));
     }
   }
-  // The lists' ranges. The job runs as one task, so it has no task parameters to send them to.
-  for (const source of plan?.sources ?? []) {
-    delete parameters[source.parameter];
-  }
   const settings: Record<string, ParameterValue> = { name: jobName().trim() };
   // Only the settings the panel has. localStorage can still hold a removed one, such as Require all
   // input paths exist, which the server now always sets.
@@ -1394,7 +1396,7 @@ export function listenForSubmissions() {
         toast("success", `Submitted ${detail.name} as ${detail.jobId}.`, 10000);
       }
       if (ours && detail.jobId) {
-        state.submitted = { name: detail.name ?? detail.jobId, jobId: detail.jobId };
+        state.submitted = { name: detail.name ?? detail.jobId, jobId: detail.jobId, tasks: detail.tasks };
       }
     } else if (detail.status === "FAILED") {
       toast("error", `Couldn't submit ${detail.name}. ${detail.error ?? ""}`, 15000);
@@ -2197,13 +2199,10 @@ function browseButton(parameter: Parameter, onChange: (value: ParameterValue) =>
   return h("button", { className: "dl-button", "aria-label": label, onClick: browse }, "Browse…");
 }
 
-// The job template's parameters the panel shows. The submitter fills in some, and the lists' aren't
-// sent.
+// The job template's parameters the panel shows. The submitter fills in some.
 function shownParameters(): Parameter[] {
-  const lists = new Set((state.plan?.sources ?? []).map((source) => source.parameter));
   return (state.plan?.parameters ?? []).filter(
-    ({ name, userInterface }) =>
-      !AUTOMATIC_PARAMETERS.has(name) && !lists.has(name) && userInterface?.control !== "HIDDEN"
+    ({ name, userInterface }) => !AUTOMATIC_PARAMETERS.has(name) && userInterface?.control !== "HIDDEN"
   );
 }
 
@@ -3216,13 +3215,19 @@ function renderName() {
   return field("Job name", jobNameInput("status", submit));
 }
 
-// The job the last submission created, until the next submit.
-function renderSubmitted({ name, jobId }: Submitted) {
+// The job the last submission created, and how many tasks it runs, until the next submit.
+function renderSubmitted({ name, jobId, tasks }: Submitted) {
   return h(
     "div",
     { className: "dl-row dl-submitted", "data-role": "submitted" },
     icon("circle-check", "dl-success"),
-    h("span", { className: "dl-grow" }, `Submitted ${name} as `, h("span", { className: "dl-nowrap" }, jobId)),
+    h(
+      "span",
+      { className: "dl-grow" },
+      `Submitted ${name} as `,
+      h("span", { className: "dl-nowrap" }, jobId),
+      typeof tasks === "number" ? h("span", { className: "dl-nowrap" }, ` · ${plural(tasks, "task")}`) : null
+    ),
     iconButton("copy", "Copy job ID", () => {
       navigator.clipboard?.writeText(jobId);
       toast("info", `Copied ${jobId}.`, 2000);
@@ -3233,11 +3238,14 @@ function renderSubmitted({ name, jobId }: Submitted) {
 // The rest of the popover: why Submit can't proceed, its buttons, and the submission's row.
 function renderPopover() {
   const note = quickNote();
-  const warnings = planWarnings().length;
+  // The popover shows the warning that lists run in pairs in full, and counts the others.
+  const pairing = state.plan?.pairingWarning || null;
+  const warnings = planWarnings().filter((text) => text !== pairing).length;
   const submission = state.submission;
   const row = submission ? renderSubmission(submission) : state.submitted && renderSubmitted(state.submitted);
   return [
     note ? warning("dl-note", note) : null,
+    pairing && planWarnings().includes(pairing) ? warning("dl-note dl-pairing", pairing) : null,
     warnings ? warning("dl-note", `This job has ${plural(warnings, "warning")}. See Additional settings.`) : null,
     h(
       "div",

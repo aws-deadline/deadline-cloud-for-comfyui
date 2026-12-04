@@ -44,15 +44,11 @@ from .get_local_assets import (
 )
 from .submit import (
     DEFAULT_WORKFLOW_NAME,
-    FOLDER_LOADERS,
     PICKER_KINDS,
     SubmitError,
-    TaskLists,
     check_cli_version,
-    check_item_range,
     check_job_settings,
     check_parameter_values,
-    check_task_count,
     comfy_spec,
     create_job_bundle,
     host_requirements,
@@ -62,20 +58,28 @@ from .submit import (
     old_comfyui_warning,
     parse_bool,
     picker_command,
-    plan_task_lists,
     read_job_template,
     resolve_cli_python,
     resolve_conda_channels,
     resolve_deadline_cli,
     resolve_job_template,
     template_defines_parameter,
-    template_has_own_task_parameters,
     template_host_requirements,
-    template_supports_task_lists,
     validate_api_workflow,
-    without_submitter_meta,
     workflow_models,
     write_private_text,
+)
+from .tasks import (
+    COMBINE_VALUES,
+    DEADLINE_NODES,
+    SOURCE_NODES,
+    TEXT_VALUES,
+    TaskPlan,
+    add_task_parameters,
+    name_local_outputs,
+    plan_tasks,
+    supports_tasks,
+    task_values_step,
 )
 
 logger = logging.getLogger(__name__)
@@ -122,9 +126,6 @@ SUBMISSION_MARKER = ".deadline-submission"
 OLD_SUBMISSION_AGE = 24 * 60 * 60
 # The queue environment parameter that the config's conda_channels fills in.
 CONDA_CHANNELS_PARAMETER = "CondaChannels"
-# How much of each source's items the plan sends for previews.
-MAX_PREVIEW_VALUES = 100
-MAX_PREVIEW_LENGTH = 120
 
 # Keeps a reference to each background task so it isn't garbage collected while it runs.
 _watchers: set[asyncio.Task] = set()
@@ -148,6 +149,8 @@ class _Submission:
     bundle_dir: Path | None = None
     # Whether the library has started CreateJob, after which Cancel can't stop the job.
     creating: bool = False
+    # How many tasks the job runs.
+    tasks: int = 1
     # The job CreateJob made, reported even if a later step fails: {jobId, farmId, queueId}.
     created: dict[str, str] | None = None
 
@@ -159,9 +162,9 @@ _submissions: dict[str, _Submission] = {}
 class _Prepared:
     """What a workflow submits with, before the job bundle exists."""
 
-    # The workflow to submit: with its lists marked, when the template runs them as tasks.
-    workflow: dict[str, Any]
-    items: TaskLists | None = None
+    # How the workflow runs as tasks, with the workflow to submit: its lists marked when the
+    # template runs them as tasks, and without the value nodes it doesn't split.
+    tasks: TaskPlan
     # Job parameter values the submitter fills in. WorkflowFile isn't known until the bundle exists.
     values: dict[str, Any] = field(default_factory=dict)
     conda_channels: str | None = None
@@ -208,7 +211,8 @@ def _installed_node_packs(workflow: dict[str, Any]) -> _InstalledNodes:
         import nodes
     except ImportError:
         return installed
-    for class_type in {node["class_type"] for node in workflow.values()}:
+    # The extension's own value nodes aren't attached: the task script replaces them.
+    for class_type in {node["class_type"] for node in workflow.values()} - set(DEADLINE_NODES):
         name = _custom_node_pack_name(nodes.NODE_CLASS_MAPPINGS.get(class_type))
         if name is None:
             continue
@@ -539,10 +543,63 @@ def _workflow_name(body: dict[str, Any]) -> str:
 
 
 def _has_lists(workflow: dict[str, Any]) -> bool:
-    """Whether the workflow has nodes whose items could run as separate tasks."""
+    """Whether the workflow has nodes whose values could run as separate tasks."""
     return any(
-        node.get("class_type") in ("CreateList", *FOLDER_LOADERS) for node in workflow.values()
+        isinstance(node, dict) and node.get("class_type") in (*SOURCE_NODES, COMBINE_VALUES)
+        for node in workflow.values()
     )
+
+
+# The node types whose lists couldn't be read, which are logged once.
+_unreadable_lists: set[str] = set()
+
+
+def _list_io(class_type: str) -> tuple[bool, tuple[bool, ...]]:
+    """
+    Whether a node type takes its inputs as whole lists, and which of its outputs are lists, as
+    the node's INPUT_IS_LIST and OUTPUT_IS_LIST say.
+    """
+    try:
+        import nodes
+    except ImportError:
+        return False, ()
+    try:
+        node_class = nodes.NODE_CLASS_MAPPINGS.get(class_type)
+        if node_class is None:
+            return False, ()
+        outputs = getattr(node_class, "OUTPUT_IS_LIST", None) or ()
+        return bool(getattr(node_class, "INPUT_IS_LIST", False)), tuple(map(bool, outputs))
+    except Exception:
+        if class_type not in _unreadable_lists:
+            _unreadable_lists.add(class_type)
+            logger.exception(
+                "Deadline Cloud Submitter: couldn't read whether %s takes or makes lists",
+                _log_value(class_type),
+            )
+        return False, ()
+
+
+def _field_limits(class_type: str, name: str) -> tuple[Any, Any] | None:
+    """The min and max of a node type's INT or FLOAT input, or None for other inputs."""
+    try:
+        import nodes
+    except ImportError:
+        return None
+    try:
+        node_class = nodes.NODE_CLASS_MAPPINGS.get(class_type)
+        definitions = node_class.INPUT_TYPES() if node_class is not None else {}
+        for group in ("required", "optional"):
+            spec = (definitions.get(group) or {}).get(name)
+            if isinstance(spec, (list, tuple)) and spec and spec[0] in ("INT", "FLOAT"):
+                options = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
+                return options.get("min"), options.get("max")
+    except Exception:
+        logger.exception(
+            "Deadline Cloud Submitter: couldn't read the limits of %s's %s",
+            _log_value(class_type),
+            _log_value(name),
+        )
+    return None
 
 
 def _prepare(
@@ -553,27 +610,28 @@ def _prepare(
     Raises SubmitError.
     """
     input_dir = Path(folder_paths.get_input_directory())
-    # A template without the ITEMS line in its task script, or whose step has task parameters of
-    # its own, runs the workflow as one task.
-    items = None
-    if template_supports_task_lists(template):
-        reserved = {
-            str(parameter.get("name"))
-            for parameter in read_job_template(template).get("parameterDefinitions") or []
-            if isinstance(parameter, dict)
-        }
-        items = plan_task_lists(workflow, input_dir, reserved)
-    prepared = _Prepared(
-        # Without task lists, the submitter's own _meta keys are still removed, so a studio
-        # template's task script can't follow ones that a shared workflow brought along.
-        workflow=items.workflow if items else without_submitter_meta(workflow),
-        items=items,
-        conda_channels=resolve_conda_channels(config),
+    job_template = read_job_template(template)
+    # A template without the TASK_VALUES line in its task script, or whose step has task
+    # parameters of its own, runs the workflow as one task.
+    split = supports_tasks(job_template)
+    tasks = plan_tasks(
+        workflow,
+        input_dir,
+        _list_io,
+        split=split,
+        limits=_field_limits,
+        ui_workflow=body.get("ui_workflow"),
     )
-    if items is None and template_has_own_task_parameters(template) and _has_lists(workflow):
+    prepared = _Prepared(tasks=tasks, conda_channels=resolve_conda_channels(config))
+    prepared.warnings.extend(tasks.warnings)
+    if not split and tasks.splits:
+        why = (
+            "already has task parameters"
+            if task_values_step(job_template)
+            else "doesn't read each task's values"
+        )
         prepared.warnings.append(
-            f"The job template {template.name} already has task parameters, so the workflow's "
-            "lists run whole in one task."
+            f"The job template {template.name} {why}, so the workflow's lists run in one task."
         )
     prepared.values["OutputDir"] = folder_paths.get_output_directory()
     prepared.values["InputDir"] = str(input_dir)
@@ -582,7 +640,7 @@ def _prepare(
     conda_packages = next(
         (
             parameter.get("default")
-            for parameter in read_job_template(template).get("parameterDefinitions") or []
+            for parameter in job_template.get("parameterDefinitions") or []
             if isinstance(parameter, dict) and parameter.get("name") == "CondaPackages"
         ),
         None,
@@ -869,8 +927,7 @@ def _start(coroutine) -> None:
 def _plan(body: dict[str, Any], workflow: dict[str, Any], template: Path) -> dict[str, Any]:
     """Works out the panel's plan. It reads files, so it runs in a thread. Raises SubmitError."""
     prepared = _prepare(body, workflow, template, load_config())
-    sources = prepared.items.active if prepared.items else []
-    job_template = read_job_template(template, sources)
+    job_template = read_job_template(template)
     assets = _local_assets(workflow)
     return {
         "name": _workflow_name(body),
@@ -880,21 +937,10 @@ def _plan(body: dict[str, Any], workflow: dict[str, Any], template: Path) -> dic
         "queueValues": (
             {CONDA_CHANNELS_PARAMETER: prepared.conda_channels} if prepared.conda_channels else {}
         ),
-        "sources": [
-            {
-                "name": source.name,
-                "parameter": source.parameter,
-                "label": source.label,
-                "title": source.title,
-                "kind": source.kind,
-                "values": [
-                    value[:MAX_PREVIEW_LENGTH] for value in source.values[:MAX_PREVIEW_VALUES]
-                ],
-                "count": source.count,
-                "range": source.range,
-            }
-            for source in sources
-        ],
+        # The job's tasks: one for each value of its lists, or each combination.
+        "tasks": prepared.tasks.count,
+        # The warning, also in warnings, that lists run in pairs, which the popover shows whole.
+        "pairingWarning": prepared.tasks.pairing_warning,
         "attachments": {
             "filenames": [str(path) for path in assets.filenames],
             "directories": [str(path) for path in assets.directories],
@@ -920,11 +966,9 @@ def _plan(body: dict[str, Any], workflow: dict[str, Any], template: Path) -> dic
         "hostRequirements": template_host_requirements(job_template),
         # Attached when submitting, unless the artist turns off Attach Custom Nodes.
         "localNodes": [_local_node(name, path) for name, path in prepared.local_nodes.items()],
-        # With the inputs the workflow names that aren't attached, such as an absolute path.
+        # With the inputs the workflow names that aren't attached, such as an absolute path, and
+        # why lists run in one task.
         "warnings": [*prepared.warnings, *assets.warnings],
-        # About splitting the lists into tasks. The panel doesn't offer that, but the server
-        # still supports it.
-        "taskWarnings": prepared.items.warnings if prepared.items else [],
         "nodeWarnings": prepared.node_warnings,
     }
 
@@ -1160,6 +1204,8 @@ class _Bundle:
     workflow_path: Path
     values: dict[str, Any]
     warnings: list[str]
+    # How many tasks the job runs.
+    tasks: int = 1
 
 
 def _hidden_paths(definitions: list[Any]) -> set[str]:
@@ -1207,51 +1253,21 @@ async def _build_bundle(
     # Refused before anything is prepared, staged or copied for the job.
     check_parameter_values(definitions, parameters)
 
-    # The panel splits the workflow's lists into tasks only when the artist chooses to. Otherwise
-    # the job is one task, with no task parameters, and the lists run whole in it.
-    split = body.get("splitTasks", False)
-    if not isinstance(split, bool):
-        raise SubmitError("splitTasks must be true or false.")
-
     prepared = await asyncio.to_thread(_prepare, body, workflow, template, config)
-    items = prepared.items if split else None
-    sources = items.active if items else None
-    # One task has no list parameters, such as ones from a panel loaded before One task was the
-    # default.
-    for source in prepared.items.sources if prepared.items and not split else []:
-        parameters.pop(source.parameter, None)
-    if items:
-        prepared.warnings = [*items.warnings, *prepared.warnings]
-    defined = {
-        parameter.get("name")
-        for parameter in read_job_template(template, sources).get("parameterDefinitions", [])
-    }
-    # A list's field from an older plan, such as before the list was renamed, before anything is
-    # staged. Queue parameters aren't in the template, but don't end in "Items".
-    stale = sorted(name for name in parameters if name.endswith("Items") and name not in defined)
-    # The panel sends every list it showed. One it didn't, such as a folder that has more than
-    # one image since it was read, would multiply the job past the tasks the panel counted.
-    missing = [source.parameter for source in sources or [] if source.parameter not in parameters]
-    changed = stale if split and stale else missing
-    if changed:
-        raise SubmitError(
-            f"The workflow's lists changed since it was read ({', '.join(changed)}). Read the "
-            "workflow again, then choose their items."
-        )
-    counts = []
-    for source in sources or []:
-        # The checked range, without spaces, is what's submitted.
-        parameters[source.parameter], count = check_item_range(source, parameters[source.parameter])
-        counts.append(count)
-    check_task_count(counts)
+    tasks = prepared.tasks
+    defined = {parameter.get("name") for parameter in definitions if isinstance(parameter, dict)}
     bundle_dir, workflow_path = create_job_bundle(
         template,
-        prepared.workflow,
+        tasks.workflow,
         _workflow_name(body),
         _submissions_dir(),
         requirements=requirements,
-        sources=sources,
         description=description,
+        edit=(
+            (lambda job_template: add_task_parameters(job_template, tasks))
+            if tasks.parameters
+            else None
+        ),
     )
     # Marked before the models are staged, so a bundle left by a crash while copying them is
     # still deleted.
@@ -1294,7 +1310,7 @@ async def _build_bundle(
         values["ModelDirectory"] = str(staged.model_dir)
     if staged.node_dir is not None:
         values["CustomNodesDirectory"] = str(staged.node_dir)
-    return _Bundle(bundle_dir, workflow_path, values, prepared.warnings)
+    return _Bundle(bundle_dir, workflow_path, values, prepared.warnings, tasks.count)
 
 
 @PromptServer.instance.routes.post("/deadline/bundle")
@@ -1327,7 +1343,9 @@ async def save_bundle(request: web.Request) -> web.Response:
         bundle.bundle_dir / "parameter_values.yaml",
         yaml.safe_dump({"parameterValues": values}, sort_keys=False),
     )
-    return web.json_response({"job_bundle": str(bundle.bundle_dir), "warnings": bundle.warnings})
+    return web.json_response(
+        {"job_bundle": str(bundle.bundle_dir), "warnings": bundle.warnings, "tasks": bundle.tasks}
+    )
 
 
 @PromptServer.instance.routes.post("/deadline/jobs")
@@ -1399,6 +1417,7 @@ async def submit_job(request: web.Request) -> web.Response:
         process,
         client_id=client_id,
         bundle_dir=bundle.bundle_dir,
+        tasks=bundle.tasks,
     )
     logger.info(
         "Submitting %s to Deadline Cloud from %s",
@@ -1412,6 +1431,7 @@ async def submit_job(request: web.Request) -> web.Response:
             "job_bundle": str(bundle.bundle_dir),
             "workflow_file": str(bundle.workflow_path),
             "warnings": bundle.warnings,
+            "tasks": bundle.tasks,
         },
         status=202,
     )
@@ -1487,7 +1507,7 @@ async def _watch_submission(submission_id: str) -> None:
             _log_value(submission.name),
             _log_value(result["jobId"]),
         )
-        submitted = {**base, **result, "status": "SUBMITTED"}
+        submitted = {**base, **result, "status": "SUBMITTED", "tasks": submission.tasks}
         _send(SUBMITTED_EVENT, submitted, submission.client_id)
         await asyncio.to_thread(_remove_bundle, submission.bundle_dir)
     elif submission.created:
@@ -1504,6 +1524,7 @@ async def _watch_submission(submission_id: str) -> None:
             **base,
             **submission.created,
             "status": "SUBMITTED",
+            "tasks": submission.tasks,
             "warning": f"The job was created, but the submission didn't finish: {error}",
         }
         _send(SUBMITTED_EVENT, submitted, submission.client_id)
@@ -1657,6 +1678,66 @@ async def choose_paths(request: web.Request) -> web.Response:
     if process.returncode != 0:
         paths = []
     return web.json_response({"paths": [str(Path(path)) for path in paths if path]})
+
+
+def _value_nodes_loaded() -> bool:
+    """Whether this ComfyUI loaded the Deadline Cloud value nodes, which load separately."""
+    try:
+        import nodes
+    except ImportError:
+        return False
+    return TEXT_VALUES in nodes.NODE_CLASS_MAPPINGS
+
+
+def _name_local_run(json_data: Any) -> Any:
+    """
+    Gives each Save node of a queued prompt a file name prefix for each run of its lists, with
+    the values a Deadline Cloud task adds, so a local run's outputs are named like the farm's. A
+    prompt the submitter or a job's task script already changed, and any error, leave it as it is.
+    """
+    try:
+        prompt = json_data.get("prompt") if isinstance(json_data, dict) else None
+        if not isinstance(prompt, dict) or not _has_lists(prompt):
+            return json_data
+        if any(
+            str(key).startswith("deadline_")
+            for node in prompt.values()
+            if isinstance(node, dict) and isinstance(node.get("_meta"), dict)
+            for key in node["_meta"]
+        ):
+            return json_data
+        # The frontend sends the UI-format workflow with the prompt, for the image's metadata.
+        extra = json_data.get("extra_data")
+        info = extra.get("extra_pnginfo") if isinstance(extra, dict) else None
+        ui_workflow = info.get("workflow") if isinstance(info, dict) else None
+        named = name_local_outputs(
+            prompt,
+            folder_paths.get_input_directory(),
+            _list_io,
+            ui_workflow=ui_workflow,
+            # Without the value nodes, the prefixes are made with core nodes.
+            core=not _value_nodes_loaded(),
+        )
+    except SubmitError as e:
+        # The node reports it when the prompt runs.
+        logger.debug("Deadline Cloud Submitter: not naming the outputs: %s", _log_value(e))
+        return json_data
+    except Exception:
+        logger.exception("Deadline Cloud Submitter: couldn't name the outputs of the run")
+        return json_data
+    if named is not None:
+        json_data["prompt"] = named
+    return json_data
+
+
+# ComfyUI 0.38.0 and later have the hook. Without it, a local run keeps ComfyUI's own names.
+_add_on_prompt_handler = getattr(PromptServer.instance, "add_on_prompt_handler", None)
+if callable(_add_on_prompt_handler):
+    _add_on_prompt_handler(_name_local_run)
+else:
+    logger.warning(
+        "Deadline Cloud Submitter: this ComfyUI can't name a local run's outputs like a job's."
+    )
 
 
 # Deletes old bundles in the background, so ComfyUI's start doesn't wait on slow storage.
