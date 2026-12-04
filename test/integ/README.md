@@ -8,7 +8,9 @@ fake bridge; no AWS credentials or remote workers are used.
 
 The `Integration Tests` workflow runs when a pull request is opened, updated with new commits,
 or reopened, including draft pull requests. It uses the read-only `pull_request` event, so
-fork contributions do not need secrets or write permissions. It resolves the latest stable
+fork contributions do not need secrets or write permissions. It also runs after each merge to
+`main`, except a release commit that only updates `CHANGELOG.md`, and `Release: Publish` runs
+it against the release tag before it builds the installers. It resolves the latest stable
 ComfyUI release once per run, fetches its exact Git commit, and verifies the checkout's HEAD
 against that resolved commit SHA. The release tag and commit are recorded in the job logs
 and summary. This verifies Git commit identity; the release does not publish a SHA256
