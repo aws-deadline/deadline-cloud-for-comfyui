@@ -51,6 +51,9 @@ declare module "*/scripts/app.js" {
     name: string;
     type: SlotType;
     label?: string;
+    // How the slot's marker is drawn, such as RenderShape.HollowCircle (7) for an optional input
+    // and LiteGraph.GRID_SHAPE (6) for a list output.
+    shape?: number;
     // An input's link, and an output's links, by link ID.
     link?: number | null;
     links?: number[] | null;
@@ -80,8 +83,8 @@ declare module "*/scripts/app.js" {
     outputs: NodeSlot[];
     widgets?: NodeWidget[];
     graph?: Graph | null;
-    addInput(name: string, type: SlotType): NodeSlot;
-    addOutput(name: string, type: SlotType): NodeSlot;
+    addInput(name: string, type: SlotType, extra?: Partial<NodeSlot>): NodeSlot;
+    addOutput(name: string, type: SlotType, extra?: Partial<NodeSlot>): NodeSlot;
     removeInput(slot: number): void;
     removeOutput(slot: number): void;
     addCustomWidget(widget: NodeWidget): NodeWidget;

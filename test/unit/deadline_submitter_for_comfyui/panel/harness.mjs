@@ -23,7 +23,6 @@ function planFor(body) {
     name: "fox",
     parameters: [],
     values: {},
-    tasks: 1,
     attachments: { filenames: [`/input/${image}`], directories: [] },
   };
 }
@@ -734,26 +733,18 @@ if (scenario === "popover") {
   const container = popover();
   result.name = text(container.children[0]);
   result.uploading = parts(container);
-  api.emit("deadline.submitted", {
-    submissionId: "a".repeat(32),
-    status: "SUBMITTED",
-    name: "fox",
-    jobId: "job-1",
-    tasks: 12,
-  });
+  api.emit("deadline.submitted", { submissionId: "a".repeat(32), status: "SUBMITTED", name: "fox", jobId: "job-1" });
   result.submitted = parts(container);
   buttonsIn(container).find((button) => button.attributes.title === "Copy job ID").listeners.click();
   result.copied = copied;
   // It shows each time the popover opens, until the next submit.
   result.reopened = parts(popover());
-  const succeeded = async (count = { tasks: 1 }) => {
+  const succeeded = async () => {
     await submitAgain();
-    api.emit("deadline.submitted", { submissionId: state.submission.id, status: "SUBMITTED", name: "owl", jobId: "job-2", ...count });
+    api.emit("deadline.submitted", { submissionId: state.submission.id, status: "SUBMITTED", name: "owl", jobId: "job-2" });
     return parts(container);
   };
   result.next = await succeeded();
-  // A server from before the task count sends none.
-  result.withoutCount = await succeeded({});
   // A submit that fails, or is canceled, clears it.
   api.handlers["/deadline/jobs"] = async () => {
     throw new Error("Rejected");

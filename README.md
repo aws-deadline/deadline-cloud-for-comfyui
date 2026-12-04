@@ -20,9 +20,9 @@ custom nodes it uses attached to the job.
     then. When the panel has warnings about the workflow, a line says how many. The warning that
     the workflow's [lists](#workflows-with-lists) are matched one to one is shown in full.
   - one row for the submission: its hashing and upload progress, with **Cancel**, and any
-    question to confirm, then the job's name and ID and its number of tasks, with
-    **Copy job ID**, until you submit again. Check the job in Deadline Cloud monitor, and download
-    its outputs there or with `deadline job download-output`.
+    question to confirm, then the job's name and ID, with **Copy job ID**, until you submit
+    again. Check the job in Deadline Cloud monitor, and download its outputs there or with
+    `deadline job download-output`.
 
   When you aren't logged in, **Submit to Deadline Cloud** opens the panel instead, with
   **Job submission settings** open and **Log in**.

@@ -114,8 +114,6 @@ interface Plan {
   localNodes?: LocalNode[];
   warnings?: string[];
   nodeWarnings?: string[];
-  // How many tasks the job runs: one for each value of the workflow's lists, or each combination.
-  tasks?: number;
   // The warning, also in warnings, that lists run in pairs rather than in every combination. The
   // popover shows it whole.
   pairingWarning?: string | null;
@@ -142,8 +140,6 @@ interface Submission {
 interface Submitted {
   name: string;
   jobId: string;
-  // How many tasks it runs, when the server said.
-  tasks?: number;
 }
 
 // The deadline.* events the routes send over ComfyUI's websocket.
@@ -161,8 +157,6 @@ interface SubmissionEvent {
   error?: string;
   // A job that was created although the submission didn't finish, or may have been.
   warning?: string;
-  // How many tasks the submitted job runs.
-  tasks?: number;
 }
 
 // What the artist changed in one workflow's attachments: the files the job doesn't attach, by
@@ -1396,7 +1390,7 @@ export function listenForSubmissions() {
         toast("success", `Submitted ${detail.name} as ${detail.jobId}.`, 10000);
       }
       if (ours && detail.jobId) {
-        state.submitted = { name: detail.name ?? detail.jobId, jobId: detail.jobId, tasks: detail.tasks };
+        state.submitted = { name: detail.name ?? detail.jobId, jobId: detail.jobId };
       }
     } else if (detail.status === "FAILED") {
       toast("error", `Couldn't submit ${detail.name}. ${detail.error ?? ""}`, 15000);
@@ -3215,19 +3209,13 @@ function renderName() {
   return field("Job name", jobNameInput("status", submit));
 }
 
-// The job the last submission created, and how many tasks it runs, until the next submit.
-function renderSubmitted({ name, jobId, tasks }: Submitted) {
+// The job the last submission created, until the next submit.
+function renderSubmitted({ name, jobId }: Submitted) {
   return h(
     "div",
     { className: "dl-row dl-submitted", "data-role": "submitted" },
     icon("circle-check", "dl-success"),
-    h(
-      "span",
-      { className: "dl-grow" },
-      `Submitted ${name} as `,
-      h("span", { className: "dl-nowrap" }, jobId),
-      typeof tasks === "number" ? h("span", { className: "dl-nowrap" }, ` · ${plural(tasks, "task")}`) : null
-    ),
+    h("span", { className: "dl-grow" }, `Submitted ${name} as `, h("span", { className: "dl-nowrap" }, jobId)),
     iconButton("copy", "Copy job ID", () => {
       navigator.clipboard?.writeText(jobId);
       toast("info", `Copied ${jobId}.`, 2000);

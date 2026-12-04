@@ -139,8 +139,8 @@ a running ComfyUI, so test them by hand:
    **cfg**. Check that Combine Values shows `4 × 3 = 12 combinations`. Click **Run**, and check
    that ComfyUI saves 12 images, from `ComfyUI_seed-1_cfg-5.0_00001_.png` to
    `ComfyUI_seed-4_cfg-8.0_00001_.png`. Check that **Advanced settings > Attachments** doesn't
-   list this extension's custom node pack. Quick submit, and check that the confirmation line ends
-   in `· 12 tasks`, that Deadline Cloud monitor lists 12 tasks with parameters such as
+   list this extension's custom node pack. Quick submit, and check that the confirmation line
+   names the job ID, that Deadline Cloud monitor lists 12 tasks with parameters such as
    `seed=1, cfg=5.0`, and that the downloaded outputs have the same file names as the local ones.
 9. Remove **Combine Values** from step 8's workflow, and connect the two value nodes straight to
    **seed** and **cfg**. Check that the panel, under **Job name**, and the quick submit popover

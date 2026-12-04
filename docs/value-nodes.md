@@ -282,14 +282,14 @@ own name, such as `ComfyUI_00001_.png`, and the other tasks skip it.
 
 Submit as usual, with **Submit to Deadline Cloud** next to **Run** or from the **Deadline Cloud**
 panel. You set values only on the nodes; the panel has nothing to set for them. After a quick
-submit, the confirmation line has the number of tasks:
+submit, the confirmation line names the job, as for any job:
 
 ```text
-Submitted ComfyUI - seed-cfg-sweep as job-0123456789abcdef0123456789abcdef · 12 tasks
+Submitted ComfyUI - seed-cfg-sweep as job-0123456789abcdef0123456789abcdef
 ```
 
 In Deadline Cloud monitor, the job's `RunWorkflow` step lists one task for each value or
-combination. While a task runs, its status message says which values it renders, such as
+combination, such as 12 tasks for the Combine Values example. While a task runs, its status message says which values it renders, such as
 `Running the workflow with seed=1, cfg=5.0`. Each task's parameters have the same names and values
 as its file names:
 

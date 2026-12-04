@@ -24,6 +24,28 @@ const PREVIEW = "preview";
 const PREVIEW_TYPE = "deadline_values_preview";
 const PREVIEW_HEIGHT = 20;
 const ANY = "*";
+// The markers the frontend draws Combine Values' slots with, from its definition: every input is
+// optional, a hollow circle (RenderShape.HollowCircle), and every output a list, a grid
+// (LiteGraph.GRID_SHAPE). Used when a frontend gives the definition's slots none to copy.
+const OPTIONAL_INPUT_SHAPE = 7;
+const LIST_OUTPUT_SHAPE = 6;
+
+interface SlotShapes {
+  input?: number;
+  output?: number;
+}
+
+// Each Combine Values node's slot markers, as the frontend gave the slots of its definition.
+const combineShapes = new WeakMap<GraphNode, SlotShapes>();
+
+function slotShapes(node: GraphNode): SlotShapes {
+  return (
+    combineShapes.get(node) ?? {
+      input: node.inputs[0]?.shape ?? OPTIONAL_INPUT_SHAPE,
+      output: node.outputs[0]?.shape ?? LIST_OUTPUT_SHAPE,
+    }
+  );
+}
 
 function classOf(node: GraphNode | null | undefined): string | undefined {
   return node?.comfyClass ?? node?.type;
@@ -270,10 +292,12 @@ function outputLinked(node: GraphNode, slot: number): boolean {
 // typed like what's connected to it. Slots are only added and removed at the end, so each
 // output's index stays its input's, as the node's outputs a to p are numbered.
 function syncCombineSlots(node: GraphNode, shrink = true) {
+  const shapes = slotShapes(node);
   const connected = node.inputs.map((input) => input.link != null);
   const wanted = Math.min(COMBINE_NAMES.length, connected.lastIndexOf(true) + 2);
   while (node.inputs.length < wanted) {
-    node.addInput(COMBINE_NAMES[node.inputs.length], ANY);
+    // With its marker when it's added, which the Vue node view draws it with.
+    node.addInput(COMBINE_NAMES[node.inputs.length], ANY, { shape: shapes.input });
   }
   while (
     shrink &&
@@ -284,10 +308,17 @@ function syncCombineSlots(node: GraphNode, shrink = true) {
     node.removeInput(node.inputs.length - 1);
   }
   while (node.outputs.length < node.inputs.length) {
-    node.addOutput(COMBINE_NAMES[node.outputs.length], ANY);
+    node.addOutput(COMBINE_NAMES[node.outputs.length], ANY, { shape: shapes.output });
   }
   while (shrink && node.outputs.length > node.inputs.length && !outputLinked(node, node.outputs.length - 1)) {
     node.removeOutput(node.outputs.length - 1);
+  }
+  // Every slot gets a's marker, including ones a workflow saved without it.
+  for (const input of node.inputs) {
+    input.shape = shapes.input;
+  }
+  for (const output of node.outputs) {
+    output.shape = shapes.output;
   }
   node.inputs.forEach((input, slot) => {
     const output = node.outputs[slot];
@@ -300,6 +331,12 @@ function syncCombineSlots(node: GraphNode, shrink = true) {
 }
 
 function setUpCombineValues(node: GraphNode, created: boolean) {
+  // The definition's slots have the frontend's markers, before any is removed or a workflow's
+  // saved slots replace them.
+  combineShapes.set(node, {
+    input: node.inputs.find((input) => input.shape !== undefined)?.shape ?? OPTIONAL_INPUT_SHAPE,
+    output: node.outputs.find((output) => output.shape !== undefined)?.shape ?? LIST_OUTPUT_SHAPE,
+  });
   if (created) {
     // The node defines all 16 inputs and outputs. A new node starts with a alone.
     while (node.inputs.length > 1) {

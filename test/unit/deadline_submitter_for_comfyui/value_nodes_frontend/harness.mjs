@@ -6,17 +6,21 @@
 import { app } from "./scripts/app.js";
 
 const SLOT = 20;
+// The markers the frontend gives the slots of a node's definition: an optional input is a hollow
+// circle (RenderShape.HollowCircle) and a list output a grid (LiteGraph.GRID_SHAPE).
+const HOLLOW_CIRCLE = 7;
+const GRID = 6;
 const WIDGET = 20;
 const PADDING = 8;
 const NAMES = "abcdefghijklmnop".split("");
 
 class FakeNode {
-  constructor(classType, inputs, outputs, widgets) {
+  constructor(classType, inputs, outputs, widgets, shapes = {}) {
     this.id = Math.floor(Math.random() * 1e6);
     this.type = classType;
     this.comfyClass = classType;
-    this.inputs = inputs.map((name) => ({ name, type: "*", link: null }));
-    this.outputs = outputs.map((name) => ({ name, type: "*", links: null }));
+    this.inputs = inputs.map((name) => ({ name, type: "*", link: null, shape: shapes.input }));
+    this.outputs = outputs.map((name) => ({ name, type: "*", links: null, shape: shapes.output }));
     this.widgets = widgets.map((name) => ({ name, value: name === "mode" ? "Range" : 1, options: {} }));
     this.graph = null;
     this.size = [140, 0];
@@ -29,13 +33,13 @@ class FakeNode {
       .reduce((height, widget) => height + (widget.computeSize?.(this.size[0])[1] ?? WIDGET), 0);
     return [210, rows + widgets + PADDING];
   }
-  addInput(name, type) {
-    const slot = { name, type, link: null };
+  addInput(name, type, extra) {
+    const slot = Object.assign({ name, type, link: null }, extra);
     this.inputs.push(slot);
     return slot;
   }
-  addOutput(name, type) {
-    const slot = { name, type, links: null };
+  addOutput(name, type, extra) {
+    const slot = Object.assign({ name, type, links: null }, extra);
     this.outputs.push(slot);
     return slot;
   }
@@ -137,4 +141,29 @@ const cached = (performance.now() - started) / 200;
 set(floats, "end", 1.0);
 preview.draw(ctx, floats, 1000, 0, 20);
 result.previewCache = { first, cached, firstText, changedText: drawn };
+// Combine Values' slots after a, with the markers its definition's slots have.
+const markers = (node) => ({
+  inputs: node.inputs.map((s) => `${s.name}:${s.shape}`),
+  outputs: node.outputs.map((s) => `${s.name}:${s.shape}`),
+});
+const shaped = new FakeNode("DeadlineCombineValues", NAMES, NAMES, [], { input: HOLLOW_CIRCLE, output: GRID });
+extension.nodeCreated(shaped);
+add(shaped);
+result.shapesCreated = markers(shaped);
+for (const slot of [0, 1]) {
+  shaped.inputs[slot].link = 10 + slot;
+  shaped.onConnectionsChange?.(1, slot, true);
+  await settle();
+}
+result.shapesGrown = markers(shaped);
+// A workflow saved by a build that added slots without markers. LiteGraph creates the node from
+// its definition, then restores the saved slots.
+const restored = new FakeNode("DeadlineCombineValues", NAMES, NAMES, [], { input: HOLLOW_CIRCLE, output: GRID });
+extension.nodeCreated(restored);
+restored.inputs = ["a", "b", "c"].map((name, slot) => ({ name, type: "*", link: slot < 2 ? 20 + slot : null, ...(slot ? {} : { shape: HOLLOW_CIRCLE }) }));
+restored.outputs = ["a", "b", "c"].map((name, slot) => ({ name, type: "*", links: null, ...(slot ? {} : { shape: GRID }) }));
+restored.onConfigure?.({});
+add(restored);
+extension.loadedGraphNode(restored);
+result.shapesRestored = markers(restored);
 console.log(JSON.stringify(result));

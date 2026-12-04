@@ -165,7 +165,7 @@ does in the UI. Each workflow case then:
 1. Clicks **Run** and checks every file the local run saves: its name, with each value added to
    the Save node's prefix (`Pairing_seed-1_cfg-5.0_00001_.png`), and its pixels.
 2. Checks the side panel's warnings under Job name, and the quick submit popover's, then submits
-   from the popover (with `· 12 tasks` in its confirmation).
+   from the popover, whose confirmation names the job it created.
 3. Creates the job with openjd-model and checks its tasks, in OpenJD's order, as Deadline Cloud
    monitor shows their parameters (`seed=1`, `cfg=5.0`).
 4. Checks that the bundle attaches only the test node pack, not this extension, and the input

@@ -330,10 +330,10 @@ def check_panel_warnings(panel: Locator, case: Case) -> None:
 
 
 def quick_submit(page: Page, comfy: ComfyUI, case: Case) -> Submission:
-    """Submits from the quick submit popover, whose confirmation adds the job's task count.
-    The side panel and the popover show the pairing warning in full first, and Submit stays on.
+    """Submits from the quick submit popover, whose confirmation names the job it created. The
+    side panel and the popover show the pairing warning in full first, and Submit stays on.
     """
-    job_name, tasks = f"Values {case.id}", len(case.tasks)
+    job_name = f"Values {case.id}"
     check_panel_warnings(open_panel(page), case)
     popover = open_popover(page)
     popover.get_by_label("Job name").fill(job_name)
@@ -347,12 +347,8 @@ def quick_submit(page: Page, comfy: ComfyUI, case: Case) -> Submission:
     row = popover.locator(".dl-pop-status [data-role='submitted']")
     expect(row).to_contain_text(f"Submitted {job_name} as job-")
     submission = find_submission(comfy.submitted, job_name)
-    expect(row).to_have_text(f"Submitted {job_name} as {submission.job_id} · {task_count(tasks)}")
+    expect(row).to_have_text(f"Submitted {job_name} as {submission.job_id}")
     return submission
-
-
-def task_count(tasks: int) -> str:
-    return "1 task" if tasks == 1 else f"{tasks:,} tasks"
 
 
 # The panel's drawers, unchanged by the value nodes: there's no Tasks section.

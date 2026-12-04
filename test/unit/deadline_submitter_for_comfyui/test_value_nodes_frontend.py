@@ -101,3 +101,22 @@ def test_the_preview_is_worked_out_once_for_its_widget_values(measured):
     assert cache["firstText"].startswith("100,000 values: 0.0, 0.01, 0.02, …, 999.99")
     assert cache["cached"] < max(1.0, cache["first"] / 10)
     assert cache["changedText"].startswith("101 values: 0.0, 0.01")
+
+
+def test_every_combine_values_slot_has_the_marker_of_a(measured):
+    """
+    The frontend draws a's input as an optional one (a hollow circle) and its output as a list (a
+    grid), from the node's definition. Every slot the extension adds is drawn the same.
+    """
+    assert measured["shapesCreated"] == {"inputs": ["a:7"], "outputs": ["a:6"]}
+    assert measured["shapesGrown"] == {
+        "inputs": ["a:7", "b:7", "c:7"],
+        "outputs": ["a:6", "b:6", "c:6"],
+    }
+
+
+def test_slots_saved_without_markers_get_them_when_loaded(measured):
+    assert measured["shapesRestored"] == {
+        "inputs": ["a:7", "b:7", "c:7"],
+        "outputs": ["a:6", "b:6", "c:6"],
+    }

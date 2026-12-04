@@ -149,8 +149,6 @@ class _Submission:
     bundle_dir: Path | None = None
     # Whether the library has started CreateJob, after which Cancel can't stop the job.
     creating: bool = False
-    # How many tasks the job runs.
-    tasks: int = 1
     # The job CreateJob made, reported even if a later step fails: {jobId, farmId, queueId}.
     created: dict[str, str] | None = None
 
@@ -937,8 +935,6 @@ def _plan(body: dict[str, Any], workflow: dict[str, Any], template: Path) -> dic
         "queueValues": (
             {CONDA_CHANNELS_PARAMETER: prepared.conda_channels} if prepared.conda_channels else {}
         ),
-        # The job's tasks: one for each value of its lists, or each combination.
-        "tasks": prepared.tasks.count,
         # The warning, also in warnings, that lists run in pairs, which the popover shows whole.
         "pairingWarning": prepared.tasks.pairing_warning,
         "attachments": {
@@ -1204,8 +1200,6 @@ class _Bundle:
     workflow_path: Path
     values: dict[str, Any]
     warnings: list[str]
-    # How many tasks the job runs.
-    tasks: int = 1
 
 
 def _hidden_paths(definitions: list[Any]) -> set[str]:
@@ -1310,7 +1304,7 @@ async def _build_bundle(
         values["ModelDirectory"] = str(staged.model_dir)
     if staged.node_dir is not None:
         values["CustomNodesDirectory"] = str(staged.node_dir)
-    return _Bundle(bundle_dir, workflow_path, values, prepared.warnings, tasks.count)
+    return _Bundle(bundle_dir, workflow_path, values, prepared.warnings)
 
 
 @PromptServer.instance.routes.post("/deadline/bundle")
@@ -1343,9 +1337,7 @@ async def save_bundle(request: web.Request) -> web.Response:
         bundle.bundle_dir / "parameter_values.yaml",
         yaml.safe_dump({"parameterValues": values}, sort_keys=False),
     )
-    return web.json_response(
-        {"job_bundle": str(bundle.bundle_dir), "warnings": bundle.warnings, "tasks": bundle.tasks}
-    )
+    return web.json_response({"job_bundle": str(bundle.bundle_dir), "warnings": bundle.warnings})
 
 
 @PromptServer.instance.routes.post("/deadline/jobs")
@@ -1417,7 +1409,6 @@ async def submit_job(request: web.Request) -> web.Response:
         process,
         client_id=client_id,
         bundle_dir=bundle.bundle_dir,
-        tasks=bundle.tasks,
     )
     logger.info(
         "Submitting %s to Deadline Cloud from %s",
@@ -1431,7 +1422,6 @@ async def submit_job(request: web.Request) -> web.Response:
             "job_bundle": str(bundle.bundle_dir),
             "workflow_file": str(bundle.workflow_path),
             "warnings": bundle.warnings,
-            "tasks": bundle.tasks,
         },
         status=202,
     )
@@ -1507,7 +1497,7 @@ async def _watch_submission(submission_id: str) -> None:
             _log_value(submission.name),
             _log_value(result["jobId"]),
         )
-        submitted = {**base, **result, "status": "SUBMITTED", "tasks": submission.tasks}
+        submitted = {**base, **result, "status": "SUBMITTED"}
         _send(SUBMITTED_EVENT, submitted, submission.client_id)
         await asyncio.to_thread(_remove_bundle, submission.bundle_dir)
     elif submission.created:
@@ -1524,7 +1514,6 @@ async def _watch_submission(submission_id: str) -> None:
             **base,
             **submission.created,
             "status": "SUBMITTED",
-            "tasks": submission.tasks,
             "warning": f"The job was created, but the submission didn't finish: {error}",
         }
         _send(SUBMITTED_EVENT, submitted, submission.client_id)

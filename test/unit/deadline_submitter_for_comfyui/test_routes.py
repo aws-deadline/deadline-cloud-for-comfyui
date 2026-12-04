@@ -586,8 +586,8 @@ def test_plan_lists_parameters_task_lists_and_attachments(comfy, monkeypatch):
     assert body["values"]["OutputDir"] == str(comfy.tmp_path / "output")
     assert body["values"]["InputDir"] == str(input_dir)
     assert body["queueValues"] == {"CondaChannels": "s3://bucket/Conda/Default conda-forge"}
-    # One task for each of the Create List's items.
-    assert body["tasks"] == 4
+    # The panel shows no task count, so the plan has none.
+    assert "tasks" not in body
     assert body["attachments"] == {
         "filenames": [str(input_dir / "fox.png")],
         "directories": [],
@@ -719,7 +719,12 @@ def test_lists_with_a_null_meta_still_plan(comfy, monkeypatch):
     workflow["2"]["inputs"]["filename_prefix"] = "fox"
     status, body = run(call(comfy, "/deadline/plan", {"workflow": workflow, "name": "x"}))
     assert status == 200, body
-    assert body["tasks"] == 2
+    status, body = run(call(comfy, "/deadline/bundle", {"workflow": workflow, "name": "x"}))
+    assert status == 200, body
+    space = _task_space(Path(body["job_bundle"]))
+    assert space is not None
+    [parameter] = space["taskParameterDefinitions"]
+    assert parameter["range"] == [1, 2]
 
 
 def test_cloud_runs_the_bridge_with_the_cli_python(comfy, monkeypatch):
@@ -987,7 +992,7 @@ def test_jobs_submits_with_the_library(comfy, monkeypatch):
     )
     assert events[2] == (
         "deadline.submitted",
-        {**submission, **submitted, "status": "SUBMITTED", "tasks": 1},
+        {**submission, **submitted, "status": "SUBMITTED"},
     )
     assert comfy.routes._submissions == {}
 
@@ -2941,17 +2946,17 @@ def _values_workflow(**nodes: dict) -> dict:
     return {**workflow, "5": _int_values(), **nodes}
 
 
-def test_plan_counts_the_jobs_tasks(comfy, monkeypatch):
-    """The panel has no Tasks section: the plan says only how many tasks the job runs."""
+def test_plan_has_no_tasks_section_or_count(comfy, monkeypatch):
+    """The panel has no Tasks section and shows no task count, so the plan has neither."""
     fake_cli(monkeypatch, comfy.tmp_path, "")
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": _values_workflow()}))
     assert status == 200, plan
-    assert plan["tasks"] == 4
+    assert "tasks" not in plan
     assert "sources" not in plan and "taskWarnings" not in plan
     assert not any(parameter["name"].endswith("Items") for parameter in plan["parameters"])
     assert not any("task" in warning for warning in plan["warnings"])
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": WORKFLOW}))
-    assert (status, plan["tasks"]) == (200, 1)
+    assert status == 200 and "tasks" not in plan
 
 
 def test_jobs_run_each_value_as_a_task(comfy, monkeypatch):
@@ -2960,7 +2965,7 @@ def test_jobs_run_each_value_as_a_task(comfy, monkeypatch):
     requests = fake_bridge(monkeypatch, comfy.tmp_path, {"submit": [result(submitted)]})
     status, body = run(post(comfy, {"workflow": _values_workflow(), "name": "seeds"}))
     assert status == 202, body
-    assert body["tasks"] == 4
+    assert "tasks" not in body
     bundle_dir = Path(body["job_bundle"])
     assert _task_space(bundle_dir) == {
         "taskParameterDefinitions": [{"name": "seed", "type": "INT", "range": [1, 2, 3, 4]}]
@@ -2974,18 +2979,21 @@ def test_jobs_run_each_value_as_a_task(comfy, monkeypatch):
     sent = json.loads(Path(body["workflow_file"]).read_text())
     assert sent["5"]["_meta"]["deadline_task"] == "seed"
     [submitted_event] = [data for event, data in comfy.server.events if event == SUBMITTED]
-    assert submitted_event["tasks"] == 4
+    assert "tasks" not in submitted_event
 
 
 SUBMITTED = "deadline.submitted"
 
 
-def test_bundles_say_how_many_tasks_they_run(comfy, monkeypatch):
+def test_bundles_run_each_value_as_a_task(comfy, monkeypatch):
     fake_cli(monkeypatch, comfy.tmp_path, "")
     status, body = run(call(comfy, "/deadline/bundle", {"workflow": _values_workflow()}))
     assert status == 200, body
-    assert body["tasks"] == 4
-    assert _task_space(Path(body["job_bundle"])) is not None
+    assert "tasks" not in body
+    space = _task_space(Path(body["job_bundle"]))
+    assert space is not None
+    [parameter] = space["taskParameterDefinitions"]
+    assert parameter["range"] == [1, 2, 3, 4]
 
 
 @pytest.mark.parametrize("path", ["/deadline/plan", "/deadline/jobs"])
@@ -3027,11 +3035,10 @@ def test_lists_that_never_meet_run_as_one_task_with_a_warning(comfy, monkeypatch
     fake_tools(monkeypatch, comfy.tmp_path)
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
     assert status == 200, plan
-    assert plan["tasks"] == 1
     [warning] = [warning for warning in plan["warnings"] if "one task" in warning]
     status, body = run(post(comfy, {"workflow": workflow}))
     assert status == 202, body
-    assert body["tasks"] == 1
+    assert _task_space(Path(body["job_bundle"])) is None
     assert warning in body["warnings"]
     bundle_dir = Path(body["job_bundle"])
     assert (bundle_dir / "template.yaml").read_text() == submit.JOB_TEMPLATE.read_text()
@@ -3045,7 +3052,6 @@ def test_templates_that_dont_read_task_values_run_lists_in_one_task(comfy, monke
     fake_tools(monkeypatch, comfy.tmp_path)
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": _values_workflow()}))
     assert status == 200, plan
-    assert plan["tasks"] == 1
     warning = "The job template studio.yaml doesn't read each task's values"
     assert any(item.startswith(warning) for item in plan["warnings"])
     status, body = run(post(comfy, {"workflow": _values_workflow()}))
@@ -3071,7 +3077,6 @@ def test_templates_with_their_own_task_parameters_run_lists_in_one_task(comfy, m
     fake_tools(monkeypatch, comfy.tmp_path)
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": _values_workflow()}))
     assert status == 200
-    assert plan["tasks"] == 1
     warning = "The job template studio.yaml already has task parameters, so the workflow's lists"
     assert any(item.startswith(warning) for item in plan["warnings"])
     status, body = run(post(comfy, {"workflow": _values_workflow()}))
@@ -3283,7 +3288,6 @@ def test_plans_read_which_nodes_take_whole_lists_from_comfyui(comfy, monkeypatch
     fake_cli(monkeypatch, comfy.tmp_path, "")
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
     assert status == 200, plan
-    assert plan["tasks"] == 1
     assert any("whole list" in warning for warning in plan["warnings"])
 
 
