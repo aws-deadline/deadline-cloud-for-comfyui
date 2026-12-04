@@ -122,14 +122,16 @@ def _validate_files(installation: Installation) -> None:
     top_level_dir = [f.name for f in installation.prefix.iterdir()]
     assert "installer_version.txt" in top_level_dir
     assert uninstaller in top_level_dir
-    assert (installation.prefix / "comfyui_directory.txt").read_text(encoding="utf-8") == str(
-        installation.comfyui.resolve()
+    assert (
+        Path((installation.prefix / "comfyui_directory.txt").read_text(encoding="utf-8"))
+        == installation.comfyui.resolve()
     )
 
     assert (installation.prefix / "comfyui_loader_sha256.txt").is_file()
-    assert (installation.registration / "deadline_payload_path.txt").read_text(
-        encoding="utf-8"
-    ) == str(installation.extension)
+    assert (
+        Path((installation.registration / "deadline_payload_path.txt").read_text(encoding="utf-8"))
+        == installation.extension
+    )
     assert {f.name for f in installation.registration.iterdir()} == {
         "__init__.py",
         "deadline_payload_path.txt",
