@@ -68,9 +68,25 @@ def build_panel(root: Path) -> None:
     node_version = run(["node", "--version"], cwd=frontend).strip()
     if int(node_version.removeprefix("v").split(".", 1)[0]) < 22:
         raise RuntimeError(f"The installer build needs Node.js 22 or later; found {node_version}.")
-    # The panel only needs TypeScript, so no package's install scripts have to run.
-    run("npm ci --ignore-scripts --no-audit --no-fund", cwd=frontend)
-    run("npm run build", cwd=frontend)
+    # These dependencies are public; do not inherit npm registry credentials from the host.
+    with tempfile.TemporaryDirectory() as config_dir:
+        user_config = Path(config_dir) / "user.npmrc"
+        global_config = Path(config_dir) / "global.npmrc"
+        user_config.touch()
+        global_config.touch()
+        npm_env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.lower().startswith("npm_config_")
+        }
+        npm_env.update(
+            npm_config_userconfig=str(user_config),
+            npm_config_globalconfig=str(global_config),
+            npm_config_registry="https://registry.npmjs.org/",
+        )
+        # The panel only needs TypeScript, so no package's install scripts have to run.
+        run("npm ci --ignore-scripts --no-audit --no-fund", cwd=frontend, env=npm_env)
+        run("npm run build", cwd=frontend, env=npm_env)
 
 
 def build_installer(
