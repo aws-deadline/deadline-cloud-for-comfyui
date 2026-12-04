@@ -84,12 +84,13 @@ The template's other parameters are hidden and keep their defaults. See
 
 ## Timeouts
 
-| Parameter | Default | Allowed | Description |
-|---|---|---|---|
-| **Server Start Timeout** | 10 minutes (600 seconds) | 30 seconds to 2 hours | How long to wait for ComfyUI to start on the worker. |
-| **Workflow Timeout** | 6 hours (21600 seconds) | 1 minute to 23 hours | How long the task can run the workflow. `comfy run` also waits this long for ComfyUI to report progress, since loading a large model can take minutes without any. Raise it for long video workflows. |
+| Parameter | Default | Allowed |
+|---|---|---|
+| **Server Start Timeout** | 10 minutes (600 seconds) | 30 seconds to 2 hours |
+| **Workflow Timeout** | 6 hours (21600 seconds) | 1 minute to 23 hours |
 
-Set them under **Advanced settings > Timeouts**.
+`comfy run` also waits up to **Workflow Timeout** for ComfyUI to report progress, since loading a
+large model can take minutes without any. Raise it for long video workflows.
 
 ## Workflows with lists
 
