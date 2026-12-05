@@ -1,17 +1,24 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 name: "Release: Publish"
-run-name: "Release: Publish ${{ inputs.tag }}"
+run-name: "Release: Publish ${{ inputs.tag || github.event.head_commit.message }}"
 
+# Merging a release pull request from Release: Bump publishes that release. This workflow tags the
+# release commit, tests the tag, builds the installers from it, promotes them, and creates the
+# GitHub Release. There is no Conda package to wait for, so this all happens in one run.
+# Run it by hand with an existing tag to retry a release that didn't finish.
 on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md]
   workflow_dispatch:
     inputs:
       tag:
-        description: Prepared release tag to build, test, and promote
+        description: Existing release tag to test, rebuild, and publish
         required: true
         type: string
 
-# Promotion reads mutable staging paths. Hold this lock from the tag rebuild
-# through promotion, including against manual Build Installers runs.
+# Promotion reads mutable staging paths. Hold this lock from the tag build through promotion,
+# including against manual Build Installers runs.
 concurrency:
   group: comfyui-installer-release
   cancel-in-progress: false
@@ -19,27 +26,37 @@ concurrency:
 permissions: {}
 
 jobs:
-  ValidateRelease:
+  TagRelease:
     if: >-
       github.repository == 'aws-deadline/deadline-cloud-for-comfyui' &&
-      github.ref == 'refs/heads/main'
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'chore(release): '))
     uses: aws-deadline/.github/.github/workflows/reusable_tag_release.yml@mainline
     permissions:
       contents: read
     secrets: inherit
     with:
-      tag: ${{ inputs.tag }}
+      tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
 
   UnitTests:
-    needs: ValidateRelease
+    needs: TagRelease
     uses: ./.github/workflows/code_quality.yml
     permissions:
       contents: read
     with:
-      tag: ${{ needs.ValidateRelease.outputs.tag }}
+      tag: ${{ needs.TagRelease.outputs.tag }}
+
+  # Drives the submitter panel and quick submit in a real ComfyUI, checked out at the release tag.
+  IntegrationTests:
+    needs: TagRelease
+    uses: ./.github/workflows/integration_tests.yml
+    permissions:
+      contents: read
+    with:
+      ref: refs/tags/${{ needs.TagRelease.outputs.tag }}
 
   BuildInstaller:
-    needs: [ValidateRelease, UnitTests]
+    needs: [TagRelease, UnitTests, IntegrationTests]
     strategy:
       fail-fast: false
       matrix:
@@ -51,25 +68,25 @@ jobs:
     secrets: inherit
     with:
       ref_type: tags
-      ref: ${{ needs.ValidateRelease.outputs.tag }}
+      ref: ${{ needs.TagRelease.outputs.tag }}
       oses: "['${{ matrix.os }}']"
       environment: release
       project_name: deadline-cloud-for-comfyui
 
   ReleaseInstaller:
-    needs: [ValidateRelease, BuildInstaller]
+    needs: [TagRelease, BuildInstaller]
     uses: aws-deadline/.github/.github/workflows/reusable_release_installers.yml@mainline
     permissions:
       contents: read
       id-token: write
     secrets: inherit
     with:
-      tag: ${{ needs.ValidateRelease.outputs.tag }}
+      tag: ${{ needs.TagRelease.outputs.tag }}
       oses: "['Linux', 'Windows', 'MacOS']"
       project_name: deadline-cloud-for-comfyui
 
   Release:
-    needs: [ValidateRelease, ReleaseInstaller]
+    needs: [TagRelease, ReleaseInstaller]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -77,12 +94,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.ValidateRelease.outputs.tag }}
+          ref: ${{ needs.TagRelease.outputs.tag }}
           persist-credentials: false
       - name: Create release completion record
         env:
           GH_TOKEN: ${{ secrets.CI_TOKEN }}
-          RELEASE_TAG: ${{ needs.ValidateRelease.outputs.tag }}
+          RELEASE_TAG: ${{ needs.TagRelease.outputs.tag }}
         run: |
           python .github/scripts/get_latest_changelog.py > "$RUNNER_TEMP/release-notes.md"
           gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"

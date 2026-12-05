@@ -4,13 +4,29 @@ name: Integration Tests
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+    # Release: Publish runs this workflow against the release tag, so a release commit that
+    # only updates the changelog doesn't need a second run.
+    paths-ignore: [CHANGELOG.md]
   workflow_dispatch:
+  # Release: Publish calls this with the release tag and builds installers only if it passes.
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to test, such as refs/tags/<tag>
+        required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull request runs share a group and cancel superseded runs. Every other run, including a
+  # call from Release: Publish, gets its own group, so a merge or release run is never cancelled.
+  # The fixed prefix keeps a call out of the caller's groups: github.workflow is the caller's
+  # name in a called workflow.
+  group: integration-tests-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   Integration:
@@ -30,7 +46,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Configure isolated test directories

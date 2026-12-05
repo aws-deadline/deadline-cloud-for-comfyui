@@ -2,6 +2,9 @@
 name: "Release: Bump"
 
 on:
+  schedule:
+    # Every Monday at 14:00 UTC (~6/7am Pacific, ~9/10am Eastern).
+    - cron: "0 14 * * 1"
   workflow_dispatch:
     inputs:
       initial_version:
@@ -32,6 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       should_bump: ${{ steps.check.outputs.should_bump }}
       bootstrap: ${{ steps.check.outputs.bootstrap }}
@@ -44,22 +48,108 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      - name: Wait for a pending release
+        id: pending
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PYTHON'
+          import json
+          import os
+          import re
+          import subprocess
+          import urllib.error
+          import urllib.request
+
+          repository = os.environ["GITHUB_REPOSITORY"]
+          version_pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+
+          def read_api(path):
+              request = urllib.request.Request(
+                  f"{os.environ['GITHUB_API_URL']}/repos/{repository}/{path}",
+                  headers={
+                      "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                      "Accept": "application/vnd.github+json",
+                  },
+              )
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  return json.load(response)
+
+          def hold(message):
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  output.write("pending_release=true\n")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  summary.write(f"### Scheduled release bump held\n\n{message}\n")
+              raise SystemExit(0)
+
+          page = 1
+          while True:
+              pulls = read_api(f"pulls?state=open&base=main&per_page=100&page={page}")
+              for pull in pulls:
+                  if (
+                      pull["head"]["repo"]
+                      and pull["head"]["repo"]["full_name"] == repository
+                      and re.fullmatch(f"bump/{version_pattern}", pull["head"]["ref"])
+                  ):
+                      hold("A release pull request is already open. Review it, or run Release: Bump manually to refresh it.")
+              if len(pulls) < 100:
+                  break
+              page += 1
+
+          # Include the latest merged release commit: Publish may be waiting for
+          # the installer lock and may not have created its tag yet.
+          subjects = subprocess.check_output(
+              ["git", "log", "--first-parent", "--format=%s"], text=True
+          ).splitlines()
+          versions = []
+          for subject in subjects:
+              match = re.match(rf"chore\(release\): ({version_pattern})(?:\s|$)", subject)
+              if match:
+                  versions.append(match[1])
+                  break
+          tags = subprocess.check_output(
+              ["git", "tag", "--merged", "HEAD", "--sort=-version:refname"], text=True
+          ).splitlines()
+          versions.extend(tag for tag in tags if re.fullmatch(version_pattern, tag))
+          if versions:
+              latest = max(versions, key=lambda version: tuple(map(int, version.split("."))))
+              try:
+                  release = read_api(f"releases/tags/{latest}")
+              except urllib.error.HTTPError as error:
+                  if error.code != 404:
+                      raise
+                  hold(f"Release {latest} has not been published. Finish or retry Release: Publish before starting another release.")
+              if release["draft"]:
+                  hold(f"Release {latest} is still a draft. Finish Release: Publish before starting another release.")
+          PYTHON
       - name: Install release dependencies
+        if: steps.pending.outputs.pending_release != 'true'
         run: python -m pip install -r requirements-release.txt
       - name: Determine first or subsequent release
         id: check
+        if: steps.pending.outputs.pending_release != 'true'
         env:
           INITIAL_VERSION: ${{ inputs.initial_version }}
-          FORCE_VERSION_BUMP: ${{ inputs.force_version_bump }}
+          # Empty for auto and for scheduled runs, which have no inputs.
+          FORCE_VERSION_BUMP: ${{ inputs.force_version_bump != 'auto' && inputs.force_version_bump || '' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if ! git describe --tags --abbrev=0 >/dev/null 2>&1; then
+            # The first version is chosen by hand, so scheduled runs wait for it.
+            if [[ "$EVENT_NAME" == "schedule" ]]; then
+              printf 'bootstrap=false\nshould_bump=false\n' >> "$GITHUB_OUTPUT"
+              echo "### No release yet" >> "$GITHUB_STEP_SUMMARY"
+              echo "Run Release: Bump with initial_version to open the first release pull request." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             python - <<'PYTHON'
           import os
           import re
           version = os.environ["INITIAL_VERSION"]
           if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
               raise SystemExit("Before the first tag, provide initial_version as X.Y.Z.")
-          if os.environ["FORCE_VERSION_BUMP"] != "auto":
+          if os.environ["FORCE_VERSION_BUMP"]:
               raise SystemExit("Use initial_version alone for the first release.")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"bootstrap=true\nshould_bump=true\ninitial_version={version}\n")
@@ -71,8 +161,9 @@ jobs:
             exit 1
           fi
           echo "bootstrap=false" >> "$GITHUB_OUTPUT"
-          if [[ "$FORCE_VERSION_BUMP" != "auto" ]]; then
+          if [[ -n "$FORCE_VERSION_BUMP" ]]; then
             echo "should_bump=true" >> "$GITHUB_OUTPUT"
+            echo "### Forced $FORCE_VERSION_BUMP version bump requested" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           NEXT_TAG=$(semantic-release version --print-tag)
@@ -86,9 +177,13 @@ jobs:
               exit 1
             fi
             echo "should_bump=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_bump=true" >> "$GITHUB_OUTPUT"
+            echo "### Nothing to release" >> "$GITHUB_STEP_SUMMARY"
+            echo "No commits since $NEXT_TAG require a version bump." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+
+          echo "should_bump=true" >> "$GITHUB_OUTPUT"
+          echo "### Release bump needed: $NEXT_TAG" >> "$GITHUB_STEP_SUMMARY"
 
   Bootstrap:
     needs: CheckForBump
