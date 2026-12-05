@@ -22,12 +22,15 @@ from conftest import ComfyUI
 from image_checks import check_png_against_golden
 
 
-def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path:
+def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path, tasks: int = 1) -> Path:
     """Return the fresh worker output directory; retain runner inputs and logs in work.
 
     Only the CPU runtime option differs from the captured workload values. OpenJD maps its
-    original paths to the retained bundle and independent empty worker input/output directories.
-    No template scripts are replaced, and no Deadline queue environment or upload is simulated.
+    original paths to the retained bundle and independent fresh worker input/output directories,
+    and runs every task of the RunWorkflow step, which must have tasks tasks, in one session.
+    The worker input directory gets a copy of each input file the bundle attaches, at its path
+    relative to ComfyUI's input directory, as job attachments downloads them. No template
+    scripts are replaced, and no Deadline queue environment or upload is simulated.
     """
     openjd = shutil.which("openjd")
     assert openjd is not None, "Install the integration dependencies: hatch run integ:sync"
@@ -62,6 +65,7 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
     output_dir.mkdir()
     assert output_dir != comfy.base_directory / "output"
     assert not list(output_dir.iterdir())
+    _download_attached_inputs(submission, input_dir)
     original = Path(submission.request["bundleDir"])
     assert not original.exists(), "The original submission must be gone before replaying its copy."
     template_path = submission.bundle / "template.yaml"
@@ -196,7 +200,8 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
     with result_path.open("w") as stdout, stderr_path.open("w") as stderr:
         process = subprocess.Popen(args, env=env, cwd=work, stdout=stdout, stderr=stderr)
         try:
-            process.wait(timeout=300)
+            # The server starts once per session; each task then runs on the warm server.
+            process.wait(timeout=300 + 30 * tasks)
         except subprocess.TimeoutExpired:
             timed_out = True
             process.send_signal(signal.SIGINT)
@@ -235,7 +240,7 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
     (work / "openjd.log").write_text(messages, encoding="utf-8")
     assert result["status"] == "success", result
     assert result["step_name"] == "RunWorkflow", result
-    assert result["chunks_run"] == 1, result
+    assert result["chunks_run"] == tasks, result
     port_match = re.search(r"openjd_env: COMFYUI_PORT=(\d+)", messages)
     assert port_match, f"The worker never published its ComfyUI port. Logs: {work}"
     with socket.socket() as probe:
@@ -245,6 +250,20 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
         ), f"Worker server still running after OpenJD onExit. Logs: {work}"
     assert template_path.read_bytes() == template_bytes, "The captured template was modified."
     return output_dir
+
+
+def _download_attached_inputs(submission: Submission, input_dir: Path) -> None:
+    """Copy the input files the bundle attaches from ComfyUI's input directory, as job
+    attachments would download them to where InputDir is mapped. Only listed files are copied,
+    so a file the submitter forgot to attach is missing on the worker, as on a real one."""
+    references = yaml.safe_load((submission.bundle / "asset_references.yaml").read_text())
+    local_input = Path(submission.parameters["InputDir"])
+    for filename in references["assetReferences"]["inputs"]["filenames"]:
+        path = Path(filename)
+        if path.is_relative_to(local_input):
+            target = input_dir / path.relative_to(local_input)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
 
 
 def check_rendered_job(

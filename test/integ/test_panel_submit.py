@@ -95,12 +95,11 @@ def test_panel_submit(
     panel.get_by_label("GPU memory (GiB) minimum").fill(str(GPU_MEMORY))
     panel.get_by_role("button", name="Submit to Deadline Cloud").click()
 
-    # The notification once it's submitted, with the job's ID. ComfyUI also reads it out from a
+    # The notification once it's submitted, which names the job. ComfyUI also reads it out from a
     # hidden live region, which has the same text.
-    submitted = page.get_by_test_id("toast").get_by_text(f"Submitted {JOB_NAME} as job-")
+    submitted = page.get_by_test_id("toast").get_by_text(f"Submitted {JOB_NAME}.")
     expect(submitted).to_be_visible()
     submission = find_submission(comfy.submitted, JOB_NAME)
-    expect(submitted).to_contain_text(submission.job_id)
     assert submission.request["farmId"] == FARM_ID
     assert submission.request["queueId"] == QUEUE_ID
     # The server always has the library check that the job's input paths exist.

@@ -25,11 +25,12 @@ def test_quick_submit(page: Page, comfy: ComfyUI, golden_image: Path, tmp_path: 
     popover.get_by_label("Job name").fill(JOB_NAME)
     popover.get_by_role("button", name="Submit", exact=True).click()
 
-    # The popover's one row names the job it created, until the next submit.
+    # The popover's one row names the ID of the job it created, until the next submit. The job's
+    # name is in Job name above it.
     row = popover.locator(".dl-pop-status [data-role='submitted']")
-    expect(row).to_contain_text(f"Submitted {JOB_NAME} as job-")
+    expect(row).to_contain_text("Submitted job-")
     submission = find_submission(comfy.submitted, JOB_NAME)
-    expect(row).to_have_text(f"Submitted {JOB_NAME} as {submission.job_id}")
+    expect(row).to_have_text(f"Submitted {submission.job_id}")
     expect(row.get_by_role("button", name="Copy job ID")).to_be_visible()
     assert submission.request["farmId"] == FARM_ID
     assert submission.request["queueId"] == QUEUE_ID

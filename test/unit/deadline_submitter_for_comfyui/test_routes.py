@@ -5,6 +5,7 @@ stubs, and a fake `deadline` CLI and a fake bridge.py stand in for the Deadline 
 """
 
 import asyncio
+import copy
 import importlib
 import json
 import os
@@ -16,6 +17,7 @@ import textwrap
 import time
 import types
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -41,6 +43,11 @@ class FakePromptServer:
         self.events: list[tuple[str, dict]] = []
         # The client each event went to, or None for every client.
         self.sids: list[str | None] = []
+        # What ComfyUI calls with each queued prompt's request.
+        self.prompt_handlers: list = []
+
+    def add_on_prompt_handler(self, handler):
+        self.prompt_handlers.append(handler)
 
     def send_sync(self, event, data, sid=None):
         self.events.append((event, data))
@@ -559,39 +566,26 @@ def test_plan_lists_parameters_task_lists_and_attachments(comfy, monkeypatch):
     input_dir = comfy.tmp_path / "input"
     input_dir.mkdir()
     (input_dir / "fox.png").write_text("png")
-    workflow = {
-        **WORKFLOW,
-        "2": {"class_type": "LoadImage", "inputs": {"image": "fox.png"}},
-        "10": {"class_type": "CreateList", "inputs": {f"input{i}": i for i in range(4)}},
-    }
+    workflow: dict[str, Any] = copy.deepcopy(WORKFLOW)
+    workflow["3"]["inputs"]["seed"] = ["10", 0]
+    workflow["9"]["inputs"]["images"] = ["3", 0]
+    workflow.update(
+        {
+            "2": {"class_type": "LoadImage", "inputs": {"image": "fox.png"}},
+            "10": {"class_type": "CreateList", "inputs": {f"input{i}": i for i in range(4)}},
+        }
+    )
     status, body = run(call(comfy, "/deadline/plan", {"workflow": workflow, "name": "fox.json"}))
     assert status == 200
     assert body["name"] == "fox"
     assert body["template"] == "comfy_cli_job_template.yaml"
     names = [parameter["name"] for parameter in body["parameters"]]
-    assert {
-        "WorkflowFile",
-        "OutputDir",
-        "InputDir",
-        "ExtraModelPathsConfig",
-        "List10Items",
-    } <= set(names)
+    assert {"WorkflowFile", "OutputDir", "InputDir", "ExtraModelPathsConfig"} <= set(names)
+    # The lists are task parameters, not job parameters the panel shows.
+    assert not any(name.endswith("Items") for name in names)
     assert body["values"]["OutputDir"] == str(comfy.tmp_path / "output")
     assert body["values"]["InputDir"] == str(input_dir)
     assert body["queueValues"] == {"CondaChannels": "s3://bucket/Conda/Default conda-forge"}
-    assert body["sources"] == [
-        {
-            "name": "List10",
-            "parameter": "List10Items",
-            "label": "Create List #10",
-            "title": "Create List #10",
-            "kind": "list",
-            # The panel previews a Create List's typed values.
-            "values": ["0", "1", "2", "3"],
-            "count": 4,
-            "range": "1-4",
-        }
-    ]
     assert body["attachments"] == {
         "filenames": [str(input_dir / "fox.png")],
         "directories": [],
@@ -707,14 +701,11 @@ def _list_into(meta: object) -> dict:
         ),
     ],
 )
-@pytest.mark.parametrize("split", [True, False])
 @pytest.mark.parametrize("path", ["/deadline/plan", "/deadline/bundle", "/deadline/jobs"])
-def test_malformed_lists_get_a_400_before_planning(
-    comfy, monkeypatch, path, split, workflow, error
-):
+def test_malformed_lists_get_a_400_before_planning(comfy, monkeypatch, path, workflow, error):
     """Planning reads every node's _meta and each Create List input's number."""
     requests = fake_tools(monkeypatch, comfy.tmp_path)
-    body = {**JOB, "workflow": workflow, "splitTasks": split}
+    body = {**JOB, "workflow": workflow}
     status, response = run(call(comfy, path, body))
     assert (status, response["error"]) == (400, error)
     assert not requests.exists()
@@ -722,9 +713,16 @@ def test_malformed_lists_get_a_400_before_planning(
 
 def test_lists_with_a_null_meta_still_plan(comfy, monkeypatch):
     fake_tools(monkeypatch, comfy.tmp_path)
-    status, body = run(call(comfy, "/deadline/plan", {"workflow": _list_into(None), "name": "x"}))
+    workflow = _list_into(None)
+    workflow["2"]["inputs"]["filename_prefix"] = "fox"
+    status, body = run(call(comfy, "/deadline/plan", {"workflow": workflow, "name": "x"}))
     assert status == 200, body
-    assert [source["name"] for source in body["sources"]] == ["List1"]
+    status, body = run(call(comfy, "/deadline/bundle", {"workflow": workflow, "name": "x"}))
+    assert status == 200, body
+    space = _task_space(Path(body["job_bundle"]))
+    assert space is not None
+    [parameter] = space["taskParameterDefinitions"]
+    assert parameter["range"] == [1, 2]
 
 
 def test_cloud_runs_the_bridge_with_the_cli_python(comfy, monkeypatch):
@@ -990,7 +988,10 @@ def test_jobs_submits_with_the_library(comfy, monkeypatch):
         "deadline.confirm",
         {**submission, "message": "Upload?", "default": True, "promptId": prompt_id},
     )
-    assert events[2] == ("deadline.submitted", {**submission, **submitted, "status": "SUBMITTED"})
+    assert events[2] == (
+        "deadline.submitted",
+        {**submission, **submitted, "status": "SUBMITTED"},
+    )
     assert comfy.routes._submissions == {}
 
 
@@ -2922,148 +2923,104 @@ def test_events_are_never_broadcast_to_every_tab(comfy, client_id):
     assert comfy.server.events == []
 
 
-def _task_parameters(bundle_dir: Path) -> list[str]:
+def _task_space(bundle_dir: Path) -> dict | None:
     template = yaml.safe_load((bundle_dir / "template.yaml").read_text())
-    space = template["steps"][0]["parameterSpace"]["taskParameterDefinitions"]
-    return [parameter["name"] for parameter in space]
+    return template["steps"][0].get("parameterSpace")
 
 
-def test_jobs_runs_list_items_as_tasks(comfy, monkeypatch):
-    workflow = {
-        **WORKFLOW,
-        "10": {
-            "class_type": "CreateList",
-            "inputs": {"inputs.input0": ["11", 0], "inputs.input1": ["12", 0]},
-        },
+def _int_values(start: int = 1, end: int = 4, **extra: Any) -> dict:
+    return {
+        "class_type": "DeadlineIntValues",
+        "inputs": {"mode": "Range", "start": start, "end": end, "step": 1, "values": ""},
+        **extra,
     }
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    split = {"workflow": workflow, "splitTasks": True, "parameters": {"List10Items": "1-2"}}
-    _, body = run(post(comfy, split))
-    assert _task_parameters(Path(body["job_bundle"])) == ["List10"]
-    assert "List10" not in sent_parameters(requests)
-
-    studio_template = use_basic_template(comfy, monkeypatch)
-    _, body = run(post(comfy, {"workflow": workflow, "splitTasks": True}))
-    template = Path(body["job_bundle"]) / "template.yaml"
-    assert template.read_text() == studio_template.read_text()
 
 
-def test_jobs_runs_lists_of_different_lengths_as_separate_task_parameters(comfy, monkeypatch):
-    workflow = {
-        **WORKFLOW,
-        "10": {"class_type": "CreateList", "inputs": {"input0": 1, "input1": 2, "input2": 3}},
-        "11": {"class_type": "CreateList", "inputs": {"input0": ["1", 0], "input1": ["2", 0]}},
-    }
-    fake_tools(monkeypatch, comfy.tmp_path)
-    ranges = {"List10Items": "1-3", "List11Items": "1-2"}
-    _, body = run(post(comfy, {"workflow": workflow, "splitTasks": True, "parameters": ranges}))
-    assert _task_parameters(Path(body["job_bundle"])) == ["List10", "List11"]
-    assert not any("different numbers of items" in warning for warning in body["warnings"])
+def _values_workflow(**nodes: dict) -> dict:
+    """WORKFLOW with Int Values into KSampler's seed, whose images Save Image saves."""
+    workflow: dict[str, Any] = copy.deepcopy(WORKFLOW)
+    workflow["3"]["inputs"]["seed"] = ["5", 0]
+    workflow["9"]["inputs"]["images"] = ["3", 0]
+    return {**workflow, "5": _int_values(), **nodes}
 
 
-def test_plan_lists_the_lists_only_for_templates_that_run_them(comfy, monkeypatch):
-    workflow = {
-        **WORKFLOW,
-        "10": {"class_type": "CreateList", "inputs": {f"input{i}": i for i in range(4)}},
-        "11": {"class_type": "CreateList", "inputs": {"input0": 1, "input1": 2, "input2": 3}},
-    }
+def test_jobs_run_each_value_as_a_task(comfy, monkeypatch):
     fake_cli(monkeypatch, comfy.tmp_path, "")
-    _, body = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
-    assert [(source["name"], source["count"]) for source in body["sources"]] == [
-        ("List10", 4),
-        ("List11", 3),
-    ]
-
-    use_basic_template(comfy, monkeypatch)
-    _, body = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
-    assert body["sources"] == []
-
-
-def test_jobs_run_as_one_task_unless_the_lists_are_split(comfy, monkeypatch):
-    """The panel splits lists only when the artist chooses to, and one task has no task parameters."""
-    workflow = {
-        **WORKFLOW,
-        "10": {"class_type": "CreateList", "inputs": {"input0": 1, "input1": 2}},
+    submitted = {"jobId": "job-1", "farmId": "farm-1", "queueId": "queue-1"}
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {"submit": [result(submitted)]})
+    status, body = run(post(comfy, {"workflow": _values_workflow(), "name": "seeds"}))
+    assert status == 202, body
+    bundle_dir = Path(body["job_bundle"])
+    assert _task_space(bundle_dir) == {
+        "taskParameterDefinitions": [{"name": "seed", "type": "INT", "range": [1, 2, 3, 4]}]
     }
-    fake_tools(monkeypatch, comfy.tmp_path)
-    for body in ({"workflow": workflow}, {"workflow": workflow, "splitTasks": False}):
-        _, response = run(post(comfy, body))
-        template = Path(response["job_bundle"]) / "template.yaml"
-        assert template.read_text() == submit.JOB_TEMPLATE.read_text()
-    split = {"workflow": workflow, "splitTasks": True, "parameters": {"List10Items": "1-2"}}
-    _, body = run(post(comfy, split))
-    assert _task_parameters(Path(body["job_bundle"])) == ["List10"]
-    status, body = run(post(comfy, {"workflow": workflow, "splitTasks": "no"}))
-    assert (status, body["error"]) == (400, "splitTasks must be true or false.")
-
-
-def test_task_warnings_only_apply_to_multiple_tasks(comfy, monkeypatch):
-    """Lists past the 16 a step takes are only a concern when the lists split into tasks."""
-    lists = {
-        str(100 + i): {"class_type": "CreateList", "inputs": {"input0": 1, "input1": 2}}
-        for i in range(submit.MAX_ITEM_SOURCES + 1)
-    }
-    workflow = {**WORKFLOW, **lists}
-    fake_tools(monkeypatch, comfy.tmp_path)
-    _, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
-    [task_warning] = plan["taskWarnings"]
-    assert "Create List #116" in task_warning
-    assert task_warning not in plan["warnings"]
-    _, one = run(post(comfy, {"workflow": workflow}))
-    assert task_warning not in one["warnings"]
-    # The panel sends a range for each list it splits: one item each keeps the job small.
-    ranges = {f"List{100 + i}Items": "1" for i in range(submit.MAX_ITEM_SOURCES)}
-    body = {"workflow": workflow, "splitTasks": True, "parameters": ranges}
-    _, split = run(post(comfy, body))
-    assert task_warning in split["warnings"]
-
-
-def test_jobs_check_each_lists_range_against_the_list_as_it_is_now(comfy, monkeypatch):
-    """The panel's plan can be older than the list, such as a folder that lost an image."""
-    workflow = {
-        **WORKFLOW,
-        "10": {"class_type": "CreateList", "inputs": {"input0": 1, "input1": 2}},
-    }
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    body = {"workflow": workflow, "splitTasks": True, "parameters": {"List10Items": "1-3"}}
-    status, response = run(post(comfy, body))
-    assert status == 400
-    assert response["error"].startswith("Create List #10 has 2 items, so it can't run '1-3'.")
-    assert not requests.exists()
-
-
-def test_one_task_jobs_leave_out_list_parameters(comfy, monkeypatch):
-    """A panel from before One task was the default sends list parameters without splitTasks."""
-    workflow = {
-        **WORKFLOW,
-        "10": {"class_type": "CreateList", "inputs": {"input0": 1, "input1": 2}},
-    }
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    status, response = run(
-        post(comfy, {"workflow": workflow, "parameters": {"List10Items": "1-2"}})
+    template = yaml.safe_load((bundle_dir / "template.yaml").read_text())
+    assert template["steps"][0]["script"]["actions"]["onRun"]["args"][-1] == (
+        "seed={{Task.Param.seed}}"
     )
-    assert status == 202, response
-    assert "List10Items" not in sent_parameters(requests)
+    # The job's parameters are the template's: the values are task parameters.
+    assert not any(name.endswith("Items") or name == "seed" for name in sent_parameters(requests))
+    # Marked for the task script, which replaces it with each task's value.
+    sent = json.loads(Path(body["workflow_file"]).read_text())
+    assert sent["5"]["_meta"]["deadline_task"] == "seed"
 
 
-def test_jobs_refuse_a_lists_field_from_an_older_plan(comfy, monkeypatch):
-    """A list renamed after the panel's plan sends a field the job no longer has."""
-    workflow = {
-        **WORKFLOW,
-        "10": {"class_type": "CreateList", "inputs": {"input0": 1, "input1": 2}},
-    }
+def _many_lists(count: int) -> dict:
+    workflow = _values_workflow(**{str(100 + i): _int_values(1, 2) for i in range(count)})
+    workflow["3"]["inputs"].update({f"field{i}": [str(100 + i), 0] for i in range(count)})
+    del workflow["5"]
+    workflow["3"]["inputs"]["seed"] = 5
+    return workflow
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [_values_workflow(**{"5": _int_values(1, 10_001)}), _many_lists(17)],
+    ids=["10,001 tasks", "17 lists"],
+)
+@pytest.mark.parametrize("path", ["/deadline/plan", "/deadline/jobs"])
+def test_jobs_over_deadline_clouds_limits_are_refused(comfy, monkeypatch, path, workflow):
     requests = fake_tools(monkeypatch, comfy.tmp_path)
-    body = {
-        "workflow": workflow,
-        "splitTasks": True,
-        "parameters": {"OldNameItems": "1-2", "CondaChannels": "deadline-cloud"},
-    }
-    status, response = run(post(comfy, body))
+    status, response = run(call(comfy, path, {**JOB, "workflow": workflow}))
     assert status == 400
-    assert response["error"].startswith(
-        "The workflow's lists changed since it was read (OldNameItems)."
+    assert response["error"] == (
+        "This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and 1,024 "
+        "values in a list. Use fewer values or lists."
     )
     assert not requests.exists()
+
+
+ONE_TASK = (
+    "This job runs as one task, because its lists can't be split into tasks that match a local "
+    "Run. To get a task for each value, connect the lists so they meet at one node, or through "
+    "Combine Values."
+)
+
+
+def test_lists_that_never_meet_run_as_one_task_with_a_warning(comfy, monkeypatch):
+    workflow = _values_workflow(
+        **{
+            "6": {"class_type": "KSampler", "inputs": {"seed": ["7", 0], "model": ["4", 0]}},
+            "7": _int_values(1, 3),
+            "10": {
+                "class_type": "SaveImage",
+                "inputs": {"filename_prefix": "b", "images": ["6", 0]},
+            },
+        }
+    )
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
+    assert status == 200, plan
+    assert ONE_TASK in plan["warnings"]
+    status, body = run(post(comfy, {"workflow": workflow}))
+    assert status == 202, body
+    assert _task_space(Path(body["job_bundle"])) is None
+    assert ONE_TASK in body["warnings"]
+    bundle_dir = Path(body["job_bundle"])
+    assert (bundle_dir / "template.yaml").read_text() == submit.JOB_TEMPLATE.read_text()
+    sent = json.loads(Path(body["workflow_file"]).read_text())
+    # Workers don't need the value nodes.
+    assert {node["class_type"] for node in sent.values()} & {"DeadlineIntValues"} == set()
 
 
 def _studio_step_with_task_parameters(comfy, monkeypatch) -> Path:
@@ -3078,26 +3035,126 @@ def _studio_step_with_task_parameters(comfy, monkeypatch) -> Path:
     return studio
 
 
-@pytest.mark.parametrize("split", [True, False])
-def test_templates_with_their_own_task_parameters_run_lists_whole(comfy, monkeypatch, split):
-    """The submitter doesn't add lists to a step that has task parameters, and says so."""
-    _studio_step_with_task_parameters(comfy, monkeypatch)
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    workflow = {
-        **WORKFLOW,
-        "10": {"class_type": "CreateList", "inputs": {"input0": 1, "input1": 2}},
-    }
-    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow, "name": "fox"}))
-    assert status == 200
-    assert plan["sources"] == []
-    warning = "The job template studio.yaml already has task parameters, so the workflow's lists"
-    assert any(item.startswith(warning) for item in plan["warnings"])
-    status, body = run(post(comfy, {"workflow": workflow, "splitTasks": split}))
+@pytest.mark.parametrize("own_parameters", [False, True])
+def test_templates_that_cant_split_run_lists_in_one_task(comfy, monkeypatch, own_parameters):
+    """A template whose task script doesn't read each task's values, or whose step has task
+    parameters of its own, which the submitter doesn't add lists to."""
+    if own_parameters:
+        studio = _studio_step_with_task_parameters(comfy, monkeypatch)
+    else:
+        studio = use_basic_template(comfy, monkeypatch)
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": _values_workflow()}))
+    assert status == 200, plan
+    assert (
+        "This job template can't split lists into tasks, so the job runs as one task. Use the "
+        "extension's job template to get a task for each value."
+    ) in plan["warnings"]
+    status, body = run(post(comfy, {"workflow": _values_workflow()}))
     assert status == 202, body
-    template = yaml.safe_load((Path(body["job_bundle"]) / "template.yaml").read_text())
-    space = template["steps"][0]["parameterSpace"]
-    assert [parameter["name"] for parameter in space["taskParameterDefinitions"]] == ["Frame"]
-    assert "List10Items" not in sent_parameters(requests)
+    template = (Path(body["job_bundle"]) / "template.yaml").read_text()
+    assert yaml.safe_load(template) == yaml.safe_load(studio.read_text())
+    sent = json.loads(Path(body["workflow_file"]).read_text())
+    assert sent["5"]["class_type"] == "CreateList"
+    # Combine Values' combinations can't be made with core nodes, so the job can't run as one task.
+    combined = _values_workflow(
+        **{"6": {"class_type": "DeadlineCombineValues", "inputs": {"a": ["5", 0]}}}
+    )
+    combined["3"]["inputs"]["seed"] = ["6", 0]
+    status, response = run(call(comfy, "/deadline/plan", {"workflow": combined}))
+    assert status == 400
+    assert response["error"] == (
+        "This job template can't split lists into tasks. Use the extension's job template to get "
+        "a task for each value."
+    )
+
+
+def test_the_value_nodes_arent_attached_as_a_custom_node_pack(comfy, monkeypatch):
+    """They're this extension's own nodes, which the task script replaces on the workers."""
+    extension = write_pack(comfy.tmp_path / "custom_nodes" / "deadline-cloud-for-comfyui")
+    fake_nodes(
+        monkeypatch,
+        {
+            class_type: "custom_nodes.deadline-cloud-for-comfyui"
+            for class_type in (
+                "DeadlineIntValues",
+                "DeadlineFloatValues",
+                "DeadlineTextValues",
+                "DeadlineCombineValues",
+            )
+        },
+        {"deadline-cloud-for-comfyui": extension},
+    )
+    workflow = _values_workflow(
+        **{
+            "6": {
+                "class_type": "DeadlineCombineValues",
+                "inputs": {"a": ["5", 0], "b": ["7", 0]},
+            },
+            "7": {"class_type": "DeadlineTextValues", "inputs": {"values": "a\nb"}},
+        }
+    )
+    workflow["3"]["inputs"]["seed"] = ["6", 0]
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
+    assert status == 200, plan
+    assert plan["localNodes"] == []
+    status, body = run(post(comfy, {"workflow": workflow}))
+    assert status == 202, body
+    assert not (Path(body["job_bundle"]) / "local_nodes").exists()
+
+
+def _value_nodes_loaded(monkeypatch) -> None:
+    """ComfyUI's nodes module, with the value nodes loaded, which make a local run's names."""
+    monkeypatch.setitem(
+        sys.modules,
+        "nodes",
+        types.SimpleNamespace(
+            NODE_CLASS_MAPPINGS={"DeadlineTextValues": object}, LOADED_MODULE_DIRS={}
+        ),
+    )
+
+
+def test_a_local_run_names_its_outputs_like_the_jobs_tasks(comfy, monkeypatch):
+    """ComfyUI calls the handler with each queued prompt's request."""
+    _value_nodes_loaded(monkeypatch)
+    assert comfy.server.prompt_handlers == [comfy.routes._name_local_run]
+    request = {"prompt": _values_workflow(), "client_id": "tab-1"}
+    named = comfy.routes._name_local_run(copy.deepcopy(request))
+    prefix = named["prompt"]["9"]["inputs"]["filename_prefix"]
+    lines = named["prompt"][prefix[0]]["inputs"]["values"].split("\n")
+    assert lines == [f"comfyui_seed-{seed}" for seed in (1, 2, 3, 4)]
+    assert named["client_id"] == "tab-1"
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        WORKFLOW,
+        # A rerun from history, or a job's task on a worker that has this extension.
+        {**WORKFLOW, "5": _int_values(_meta={"deadline_added": True})},
+        # Invalid values: the node reports them when the prompt runs.
+        _values_workflow(**{"5": _int_values(4, 1, inputs={"mode": "Nope"})}),
+    ],
+    ids=["no lists", "already named", "invalid values"],
+)
+@pytest.mark.parametrize("loaded", [True, False], ids=["", "value nodes didn't load"])
+def test_a_local_run_keeps_comfyuis_names_otherwise(comfy, monkeypatch, prompt, loaded):
+    if loaded:
+        _value_nodes_loaded(monkeypatch)
+    request = {"prompt": copy.deepcopy(prompt)}
+    assert comfy.routes._name_local_run(request) == {"prompt": prompt}
+
+
+def test_a_local_run_survives_an_error_while_naming(comfy, monkeypatch):
+    _value_nodes_loaded(monkeypatch)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(comfy.routes, "name_local_outputs", broken)
+    request = {"prompt": _values_workflow()}
+    assert comfy.routes._name_local_run(copy.deepcopy(request)) == request
 
 
 def test_templates_with_their_own_task_parameters_drop_the_workflows_submitter_keys(
@@ -3118,56 +3175,6 @@ def test_templates_with_their_own_task_parameters_drop_the_workflows_submitter_k
     assert status == 202, body
     sent = json.loads(Path(body["workflow_file"]).read_text())
     assert sent["10"]["_meta"] == {"title": "Cats"}
-
-
-def _two_lists(first: int, second: int) -> dict:
-    return {
-        **WORKFLOW,
-        "10": {"class_type": "CreateList", "inputs": {f"input{i}": i for i in range(first)}},
-        "11": {"class_type": "CreateList", "inputs": {f"input{i}": i for i in range(second)}},
-    }
-
-
-def test_jobs_refuse_more_tasks_than_the_limit(comfy, monkeypatch):
-    """Every combination of the lists is a task, so the ranges multiply."""
-    monkeypatch.setattr(submit, "MAX_TASKS", 10)
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    ranges = {"List10Items": "1-3", "List11Items": "1-4"}
-    body = {"workflow": _two_lists(3, 4), "splitTasks": True, "parameters": ranges}
-    status, response = run(post(comfy, body))
-    assert status == 400
-    assert response["error"].startswith("The job would run 12 tasks")
-    assert not requests.exists()
-    # Running a list whole counts as one item.
-    body["parameters"] = {"List10Items": "1-3", "List11Items": "0"}
-    status, _ = run(post(comfy, body))
-    assert status == 202
-
-
-def test_jobs_refuse_a_list_the_panel_didnt_show(comfy, monkeypatch):
-    """A list without a range, such as a folder that gained an image, would run every item."""
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    body = {
-        "workflow": _two_lists(2, 3),
-        "splitTasks": True,
-        "parameters": {"List10Items": "1-2"},
-    }
-    status, response = run(post(comfy, body))
-    assert status == 400
-    assert response["error"].startswith(
-        "The workflow's lists changed since it was read (List11Items)."
-    )
-    assert not requests.exists()
-
-
-def test_jobs_submit_the_checked_range(comfy, monkeypatch):
-    requests = fake_tools(monkeypatch, comfy.tmp_path)
-    ranges = {"List10Items": " 1 - 2 ", "List11Items": "3, 1"}
-    body = {"workflow": _two_lists(2, 3), "splitTasks": True, "parameters": ranges}
-    status, _ = run(post(comfy, body))
-    assert status == 202
-    sent = sent_parameters(requests)
-    assert (sent["List10Items"], sent["List11Items"]) == ("1-2", "3,1")
 
 
 def test_templates_with_their_own_task_parameters_dont_warn_without_lists(comfy, monkeypatch):
@@ -3228,3 +3235,29 @@ def test_an_old_comfyui_installs_the_newest_comfy_with_a_warning(comfy, monkeypa
     [warning] = [w for w in body["warnings"] if "Deadline Cloud conda channels" in w]
     assert "ComfyUI 0.44.2" in warning
     assert "comfy 0.45 and later" in warning
+
+
+def test_plans_read_which_nodes_take_whole_lists_from_comfyui(comfy, monkeypatch):
+    """A node with INPUT_IS_LIST, such as Image List to Batch, runs once for a whole list, so a
+    split would run it once per task instead."""
+    monkeypatch.setitem(
+        sys.modules,
+        "nodes",
+        types.SimpleNamespace(
+            NODE_CLASS_MAPPINGS={"ImageListToBatch": type("Batch", (), {"INPUT_IS_LIST": True})},
+            LOADED_MODULE_DIRS={},
+        ),
+    )
+    workflow = _values_workflow(
+        **{
+            "6": {"class_type": "ImageListToBatch", "inputs": {"images": ["3", 0]}},
+            "9": {
+                "class_type": "SaveImage",
+                "inputs": {"filename_prefix": "x", "images": ["6", 0]},
+            },
+        }
+    )
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
+    assert status == 200, plan
+    assert ONE_TASK in plan["warnings"]

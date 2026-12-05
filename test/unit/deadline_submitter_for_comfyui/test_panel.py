@@ -422,10 +422,10 @@ def test_the_popover_shows_one_submission_and_then_the_job_it_created(run_scenar
     assert result["name"] == "Job name"
     assert result["uploading"] == [BUTTONS, "foxUploading input files · 42%Cancel"]
     # Until the next submit, and each time the popover opens. There's no list of jobs.
-    assert result["submitted"] == [BUTTONS, "Submitted fox as job-1"]
+    assert result["submitted"] == [BUTTONS, "Submitted job-1"]
     assert result["copied"] == ["job-1"]
-    assert result["reopened"] == [BUTTONS, "Submitted fox as job-1"]
-    assert result["next"] == [BUTTONS, "Submitted owl as job-2"]
+    assert result["reopened"] == [BUTTONS, "Submitted job-1"]
+    assert result["next"] == [BUTTONS, "Submitted job-2"]
     # A submit that fails or is canceled shows its toast, and leaves no row for the job before.
     assert result["afterFailure"] == [BUTTONS]
     assert result["afterCancel"] == [BUTTONS]
@@ -694,11 +694,6 @@ def test_the_host_requirements_form_is_sent_only_once_edited(run_scenario):
     gpu_memory = {"attributes": [], "amounts": [{"name": "amount.worker.gpu.memory", "min": 16384}]}
     assert result["edited"] == {"resetHidden": False, "sent": gpu_memory}
     assert result["reset"] == {"checked": 0, "values": [], "resetHidden": True, "sent": None}
-
-
-def test_list_parameters_are_not_sent(run_scenario):
-    """The job runs as one task, so it has no task parameters for the lists' ranges."""
-    assert run_scenario("list-parameters") == {"parameters": {"Seed": 5}, "splitTasks": False}
 
 
 def test_values_a_field_cant_submit_keep_submit_off_and_say_why(run_scenario):
