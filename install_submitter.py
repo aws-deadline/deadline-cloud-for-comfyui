@@ -37,6 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from deadline.comfyui_submitter.submit import (
+    CLI_VERSION_RANGE,
     CONFIG_FILE_NAME,
     MIN_BOTOCORE_VERSION,
     MIN_CLI_VERSION,
@@ -48,7 +49,7 @@ from deadline.comfyui_submitter.submit import (
 
 EXTENSION_DIR_NAME = "deadline-cloud-for-comfyui"
 CLI_ENV_DIR_NAME = ".deadline-cli"
-CLI_REQUIREMENT = "deadline[gui,console]>={},<0.62".format(".".join(map(str, MIN_CLI_VERSION)))
+CLI_REQUIREMENT = f"deadline[gui,console]{CLI_VERSION_RANGE}"
 BOTO3_REQUIREMENT = "boto3>={}".format(".".join(map(str, MIN_BOTOCORE_VERSION)))
 
 FRONTEND_DIR = Path("frontend")

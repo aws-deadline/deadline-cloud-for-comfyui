@@ -1,0 +1,154 @@
+# Job reference
+
+This page describes the job that the extension submits, for pipeline TDs and anyone who sets up the
+queue and fleets.
+
+- [What happens when you submit](#what-happens-when-you-submit)
+- [The job template](#the-job-template)
+- [Workers](#workers)
+- [Job parameters](#job-parameters)
+- [Timeouts](#timeouts)
+- [Workflows with lists](#workflows-with-lists)
+- [Host requirements](#host-requirements)
+- [The job bundle](#the-job-bundle)
+
+## What happens when you submit
+
+1. The extension converts the open workflow to API format, the same as
+   **Workflow > Export (API)**.
+2. It creates a [job bundle](#the-job-bundle) with a copy of the job template, the workflow, and
+   the models and custom node packs it attaches.
+3. It submits the job bundle with the Deadline Cloud library, with the job's
+   [parameters](#job-parameters) filled in. The library uploads the [attachments](attachments.md)
+   and creates the job.
+4. It deletes the job bundle once the job is created.
+
+The library runs in a separate process. See
+[What the installer installs](installation.md#what-the-installer-installs).
+
+## The job template
+
+The extension includes one job template, `comfy_cli_job_template.yaml` in
+`src/deadline/comfyui_submitter/`, written in
+[Open Job Description](https://github.com/OpenJobDescription/openjd-specifications/wiki). To submit
+your studio's own version instead, see [Custom job templates](configuration.md#custom-job-templates).
+
+- Its job environment, `ComfyUIServer`, starts ComfyUI in the background with `comfy launch`, once
+  for each session, with the attached models, custom nodes and input files. It installs the
+  attached custom node packs' requirements first.
+- Its step, `RunWorkflow`, runs the workflow with `comfy run` as one task, and checks that the
+  workflow saved at least one file in the **Output Directory**.
+
+## Workers
+
+- **Linux workers on service-managed fleets** get Python, ComfyUI and comfy-cli from the `comfy`
+  conda package, through the queue's conda queue environment, so the workers' own Python version
+  doesn't matter. Deadline Cloud publishes the `comfy` package for Linux only, to the
+  `deadline-cloud-v2` channel.
+- **Other Linux and macOS workers**, such as those of a
+  [customer-managed fleet](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/manage-cmf.html),
+  run the job with a ComfyUI that you provide. They need `bash`, `curl`, and ComfyUI with
+  comfy-cli 1.22 or later, with `comfy` and the Python that ComfyUI runs with (`python`) on the
+  `PATH`, and `COMFYUI_LOCATION` set to the ComfyUI folder. Install these on the workers, or set
+  them up with a queue environment. A conda queue environment installs the job's
+  **Conda Packages**, `comfy` by default, on these workers too, so use a queue without one, or
+  channels with a `comfy` package built for them. You can build the `comfy` package from the
+  [`conda_recipes/comfy`](https://github.com/aws-deadline/deadline-cloud-samples/tree/mainline/conda_recipes/comfy)
+  sample. Set its ComfyUI version to 0.45 or later, as its
+  [Changing versions](https://github.com/aws-deadline/deadline-cloud-samples/blob/mainline/conda_recipes/comfy/README.md#changing-versions)
+  describes.
+- **Windows workers** can't run the job yet.
+
+## Job parameters
+
+The job's name, description, priority and other settings come from the panel. See
+[Job name](panel.md#job-name) and [Job Properties](panel.md#job-properties). The extension fills
+in these job parameters:
+
+| Parameter | Value | In the panel | In a [custom template](configuration.md#custom-job-templates) |
+|---|---|---|---|
+| `WorkflowFile` | The API-format workflow in the job bundle | No | Required |
+| `OutputDir` | ComfyUI's output directory | **Job Properties > Output Directory** | Optional. Without it, outputs aren't returned. |
+| `InputDir` | ComfyUI's input directory, so load nodes on the worker find the attached input files | No | Optional. Without it, input files aren't mapped on the worker. |
+| `ModelDirectory` | The job bundle's folder of attached models, when the job attaches models | No | Without it, models aren't attached. The template has to point ComfyUI at that folder. |
+| `CustomNodesDirectory` | The job bundle's folder of attached custom node packs, when the job attaches any | No | Without it, custom nodes aren't attached. The template has to add that folder to ComfyUI's `custom_nodes` paths. |
+| `CondaPackages` | A `comfy` package no newer than your ComfyUI's release, such as `comfy<0.47`. See [Conda Packages](panel.md#conda-packages). | **Job submission settings** | Limited to your ComfyUI's release only when its default is `comfy` |
+| `CondaChannels` | See [Conda channels](configuration.md#conda-channels) | **Job submission settings** | A queue environment parameter, not the template's |
+| `ServerStartTimeout`, `WorkflowTimeout` | The template's defaults | **Advanced settings > Timeouts** | Shown under **Timeouts** when the template defines them |
+
+What you change in the panel wins. The panel can't change `WorkflowFile`, or the template's
+hidden paths: `InputDir`, `ModelDirectory` and `CustomNodesDirectory`.
+
+The template's other parameters are hidden and keep their defaults. See
+[Custom job templates](configuration.md#custom-job-templates).
+
+## Timeouts
+
+| Parameter | Default | Allowed |
+|---|---|---|
+| **Server Start Timeout** | 10 minutes (600 seconds) | 30 seconds to 2 hours |
+| **Workflow Timeout** | 6 hours (21600 seconds) | 1 minute to 23 hours |
+
+`comfy run` also waits up to **Workflow Timeout** for ComfyUI to report progress, since loading a
+large model can take minutes without any. Raise it for long video workflows.
+
+## Workflows with lists
+
+A workflow runs as one task, as it does when you run it in ComfyUI. Every item of its lists, such
+as the items wired into a **Create List** or the images in a **Load Image (from Folder)** folder,
+runs in that task.
+
+## Host requirements
+
+The panel's **Advanced settings > Host requirements** sets the job's
+[host requirements](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/host-requirements-overview.html).
+It starts from the job template's. The extension's template sets none, so the job can run on any
+worker in the queue's fleets unless you set some.
+
+- Changing a field replaces the template's host requirements with what's in the form.
+  **Reset all to defaults** goes back to the template's.
+- Clearing every field lets any worker run the job.
+- The form starts from the template's first step, and what you set applies to every step of the
+  job.
+
+Ask for workers with a GPU. A starting point is a minimum of 1 for **GPUs**, and a
+**GPU memory (GiB)** minimum that fits the workflow's models. Start with system RAM at least twice
+the GPU memory; larger workflows may need more. With no host requirements, a task can
+land on a worker without a GPU, or on one that [can't run the job](#workers), such as a Windows
+worker. When the queue's fleets have other workers too, also choose the **Operating system** of the
+workers that have ComfyUI, such as **linux** for the `comfy` conda package.
+
+Large models need a bigger worker: a video model with a large text encoder can run out of memory
+or take hours on a 16 GiB GPU. For those workflows, ask for at least 24 GiB of GPU memory and
+64 GiB of memory. See
+[Use a GPU accelerator](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/smf-gpu.html)
+for the GPU instances.
+
+The fields set the standard OpenJD
+[amount](https://github.com/OpenJobDescription/openjd-specifications/wiki/2023-09-Template-Schemas#3311-amountcapabilityname)
+and
+[attribute](https://github.com/OpenJobDescription/openjd-specifications/wiki/2023-09-Template-Schemas#3321-attributecapabilityname)
+capabilities, such as `amount.worker.gpu` for **GPUs**, and **Custom host requirements** adds your
+own. **Memory (GiB)** and **GPU memory (GiB)** are sent in MiB.
+
+## The job bundle
+
+Each submission's
+[job bundle](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/build-job-bundle.html)
+is a folder in `deadline_submissions` in ComfyUI's user directory, which is `ComfyUI/user` by
+default. The user directory moves with ComfyUI's `--user-directory` or `--base-directory` options,
+and Comfy Desktop keeps it in its own location. The bundle's folder is named
+`<UTC date and time>_<workflow name>`, such as `20261203T101500123456Z_my_workflow`, and holds:
+
+| File | Contents |
+|---|---|
+| `template.yaml` | The job template, with the description and host requirements you set |
+| `<workflow name>_api.json` | The workflow in API format |
+| `asset_references.yaml` | The files the job attaches |
+| `local_models/` | The attached models, in their model folders |
+| `local_nodes/` | The attached custom node packs |
+
+The bundle is deleted once its job is created, or when you cancel. A failed submission's bundle is
+kept, so you can look into it, and deleted once it's a day old, the next time ComfyUI starts or you
+submit. For who can read a bundle, see
+[Job bundles and the config file](security.md#job-bundles-and-the-config-file).
