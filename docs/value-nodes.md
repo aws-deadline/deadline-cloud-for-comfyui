@@ -222,6 +222,15 @@ them. ComfyUI doesn't sort them, so it isn't always alphabetical; the file names
 either way. When two images have the same name with different extensions, such as `shoe.png` and
 `shoe.jpg`, both keep their extensions in the name.
 
+An image in the folder that links to a file outside ComfyUI's input folder isn't attached to the
+job, and the panel warns about it. A local **Run** still renders it and names it like the others,
+and the job renders the rest. For a folder `mixed` with `a.png`, `c.png` and `out.png`, a link
+outside, and a Save Image whose **filename_prefix** is `mixed`, a local **Run** saves
+`mixed_image-a_00001_.png`, `mixed_image-c_00001_.png` and `mixed_image-out_00001_.png`, and the
+job runs 2 tasks, for `a` and `c`. When such a folder is
+matched one to one with another list, the job
+[runs as one task](#when-the-job-runs-as-one-task) instead.
+
 Like the value nodes, these lists are matched one to one with other lists, or combine with them
 through Combine Values.
 
@@ -356,8 +365,11 @@ be split into tasks that render exactly what a local **Run** does. That happens 
   images. Create List is the exception.
 - another node outputs a list, such as a custom node's, or a Create List of lists
 - the folder of a Load Image (from Folder) can't be attached: it isn't in ComfyUI's input
-  directory, it's a link that leads outside it, it has no images, or it has more than 10,000
-  files
+  directory, it's a link that leads outside it, it has no images the job can attach, or it has
+  more than 10,000 files
+- a Load Image (from Folder) folder with images that link outside the input folder is matched one
+  to one with another list. Without those images, the job's tasks would pair the other images
+  with different values than a local **Run** does.
 
 The panel then shows this warning under **Job name**, and the quick submit popover counts it:
 
@@ -419,7 +431,7 @@ and **Submit** stays off.
 | `This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and 1,024 values in a list. …` | Submit stays off. The job has more than 10,000 tasks or 16 lists, a Float Values or Int Values **List** has more than 1,024 values, or lists matched one to one make more than 1,024 tasks. See [Limits](#limits). |
 | `Deadline Cloud can't split this workflow's lists into tasks. …` | Submit stays off. A Combine Values is in a workflow that [runs as one task](#when-the-job-runs-as-one-task); the same list reaches a node both directly and through Combine Values; a Combine Values feeds only nodes that don't reach a Save node; or a field of a value node, such as **start**, is connected to another node. Fix the connections, or type the value node's fields on it. |
 | `This job template can't split lists into tasks. Use the extension's job template to get a task for each value.` | Submit stays off. A workflow with Combine Values needs a job template that splits lists. Submit with the extension's template. |
-| `Entries in the folder 'products' that link outside ComfyUI's input folder aren't attached: shoe.png.` | Those images are links to files outside the input directory. A local **Run** still loads them, but the job doesn't render them. Copy the images into the folder. |
+| `Entries in the folder 'products' that link outside ComfyUI's input folder aren't attached: shoe.png.` | Those images are links to files outside the input directory. A local **Run** still renders them, but the job runs only the folder's other images, or runs as one task when the folder is matched one to one with another list. To render them on the farm, copy the images into the folder. |
 
 ### In a task's log
 

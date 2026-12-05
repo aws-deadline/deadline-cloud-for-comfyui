@@ -189,6 +189,13 @@ class Source:
     files: list[str] | None = None
     # The task parameter's name.
     name: str = ""
+    # The items the job can run, by index, when it can't run them all: a local run also loads a
+    # folder's images that link outside the input folder, which the job doesn't attach.
+    attached: list[int] | None = None
+
+    def on_the_farm(self, items: list[Any]) -> list[Any]:
+        """The items, or what's said for each, that the job's tasks run."""
+        return items if self.attached is None else [items[index] for index in self.attached]
 
     @property
     def count(self) -> int:
@@ -423,7 +430,10 @@ class _Analyzer:
         return Source(node_id, CREATE_LIST, numbers, numbers)
 
     def folder_source(self, node_id: str, node: dict[str, Any]) -> Source:
-        """The folder's images that the job attaches, or _NotSplit when there are none."""
+        """
+        The folder's images, as a local run loads them, and which of them the job attaches. Raises
+        _NotSplit when it attaches none.
+        """
         folder = (node.get("inputs") or {}).get("folder")
         directory = input_path(self.input_dir, folder) if self.input_dir else None
         if directory is None or self.input_dir is None or not directory.is_dir():
@@ -434,20 +444,28 @@ class _Analyzer:
         listing = self._folders.get(directory)
         if listing is None or listing.too_big:
             raise _NotSplit
-        # Images that lead outside the input folder aren't attached, which the panel warns of.
+        # Images that lead outside the input folder aren't attached, which the panel warns of, so
+        # the job's tasks can't load them, although a local run does.
         attached = {path.name for path in listing.files if path.parent == directory}
-        images = [name for name in _folder_images(directory) if name in attached]
-        if not images:
+        images = _folder_images(directory)
+        kept = [index for index, image in enumerate(images) if image in attached]
+        if not kept:
             raise _NotSplit
         # Relative to the input directory, which the job maps, however the workflow names it.
         relative = directory.relative_to(self.input_dir).as_posix()
         files = [f"{relative}/{name}" for name in images]
         names = _image_names(images)
-        if len(names) > MAX_RANGE_LIST:
-            # OpenJD lists at most 1,024 strings, so a bigger folder's tasks are numbered.
-            numbers = [str(number) for number in range(1, len(names) + 1)]
-            return Source(node_id, FOLDER_LOADER, numbers, names, files=files)
-        return Source(node_id, FOLDER_LOADER, names, names, files=files)
+        # OpenJD lists at most 1,024 strings, so a bigger folder's tasks are numbered.
+        numbers = [str(number) for number in range(1, len(names) + 1)]
+        values = numbers if len(names) > MAX_RANGE_LIST else names
+        return Source(
+            node_id,
+            FOLDER_LOADER,
+            values,
+            names,
+            files=files,
+            attached=None if len(kept) == len(images) else kept,
+        )
 
     # Shapes
 
@@ -614,6 +632,13 @@ def _analyze(workflow: dict[str, Any], input_dir: Path | None, list_io: ListIO |
         # through Combine Values.
         if len(set(order)) != len(order):
             raise _NotSplit
+        # The job leaves out the runs of the images it can't attach. That keeps every other run as
+        # a local run makes it only when the lists meet through Combine Values: lists matched one
+        # to one would pair differently after a missing image.
+        if not _only_combined(shape) and any(
+            analyzer.sources[source].attached is not None for source in order
+        ):
+            raise _NotSplit
     except _NotSplit:
         analysis.whole = True
         return analysis
@@ -660,7 +685,7 @@ def _parameters(analysis: _Analysis) -> tuple[list[TaskParameter], str | None]:
     sources = [analysis.analyzer.sources[node_id] for node_id in analysis.order]
     product = _only_combined(analysis.shape)
     if product:
-        ranges = [source.values for source in sources]
+        ranges = [source.on_the_farm(source.values) for source in sources]
     else:
         ranges = [[] for _ in sources]
         for items in _runs(analysis):
@@ -684,12 +709,21 @@ def name_suffix(names: Sequence[tuple[str, str]]) -> str:
     return "".join(f"_{name}-{value}" for name, value in names)
 
 
-def run_names(analysis: _Analysis) -> list[list[tuple[str, str]]]:
-    """Each run's list names and values, in task parameter order."""
+def run_names(analysis: _Analysis, *, job: bool = False) -> list[list[tuple[str, str]]]:
+    """
+    Each run's list names and values, in task parameter order: a local run's, or with job, the
+    job's, without the runs of the images it can't attach.
+    """
     sources = [analysis.analyzer.sources[node_id] for node_id in analysis.order]
+    attached = {
+        source.node_id: set(source.attached)
+        for source in sources
+        if job and source.attached is not None
+    }
     return [
         [(source.name, source.names[items[source.node_id]]) for source in sources]
         for items in _runs(analysis)
+        if all(items[node_id] in kept for node_id, kept in attached.items())
     ]
 
 
@@ -774,11 +808,17 @@ def _mark(analysis: _Analysis) -> None:
     for node_id in analysis.order:
         source = sources[node_id]
         meta = workflow[node_id].setdefault("_meta", {})
-        meta.update({TASK_META: source.name, VALUES_META: source.values, NAMES_META: source.names})
+        meta.update(
+            {
+                TASK_META: source.name,
+                VALUES_META: source.on_the_farm(source.values),
+                NAMES_META: source.on_the_farm(source.names),
+            }
+        )
         if source.items is not None:
             meta[ITEMS_META] = source.items
         if source.files is not None:
-            meta[FILES_META] = source.files
+            meta[FILES_META] = source.on_the_farm(source.files)
     for node_id in _combined(analysis):
         workflow[node_id].setdefault("_meta", {})[COMBINE_META] = True
     for node_id in analysis.once:
@@ -838,8 +878,8 @@ def plan_tasks(
         )
         if analysis.order and analysis.count <= MAX_LOCAL_ITEMS:
             # The job template runs it as one task, so the workflow names each run's outputs as
-            # a local run does, with core nodes.
-            plan.workflow = _name_saves(analyzer.workflow, analysis, core=True) or plan.workflow
+            # a local run names them.
+            plan.workflow = _name_saves(analyzer.workflow, analysis, job=True) or plan.workflow
         return plan
     if len(analysis.order) > MAX_TASK_PARAMETERS or analysis.count > MAX_TASKS:
         raise SubmitError(OVER_THE_LIMITS)
@@ -850,22 +890,23 @@ def plan_tasks(
 
 
 def _name_saves(
-    workflow: dict[str, Any], analysis: _Analysis, *, core: bool
+    workflow: dict[str, Any], analysis: _Analysis, *, job: bool
 ) -> dict[str, Any] | None:
     """
     workflow with each Save node's file name prefix made a list of a prefix for each run, with
-    that run's values added as the job's tasks add them. core makes the lists with core Create
-    List nodes, which workers have, rather than Text Values. None when a prefix can't be a list.
+    that run's values added as the job's tasks add them: a local run's runs, or with job, the runs
+    of a job that runs as one task, with core Create List nodes, which workers have, rather than
+    Text Values. None when a prefix can't be a list.
     """
     if not analysis.order:
         # Combine Values of things that aren't lists runs once, and its tasks add nothing.
         return None
-    suffixes = [name_suffix(names) for names in run_names(analysis)]
+    suffixes = [name_suffix(names) for names in run_names(analysis, job=job)]
     named = copy.deepcopy(workflow)
     title = "Deadline Cloud file names"
 
     def add_list(values: list[str], node_id: str) -> None:
-        if core:
+        if job:
             _create_lists(values, node_id, title, named)
         else:
             # Text Values reads a line for each value.
@@ -882,7 +923,7 @@ def _name_saves(
         node_id = f"deadline_names_{number}"
         if isinstance(prefix, str):
             prefixes = [prefix + suffix for suffix in suffixes]
-            if not core and any(
+            if not job and any(
                 re.search(r"[\r\n]", text) or not text.strip(" \t") for text in prefixes
             ):
                 return None
@@ -916,7 +957,7 @@ def name_local_outputs(
     analysis = _analyze(prompt, Path(input_dir) if input_dir else None, list_io)
     if analysis.shape is None or analysis.count > MAX_LOCAL_ITEMS:
         return None
-    return _name_saves(prompt, analysis, core=False)
+    return _name_saves(prompt, analysis, job=False)
 
 
 # ---------------------------------------------------------------------------------------------

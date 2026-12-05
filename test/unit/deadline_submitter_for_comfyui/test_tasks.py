@@ -443,6 +443,64 @@ def test_folder_images_that_link_outside_the_input_directory_arent_tasks(tmp_pat
     assert sorted(_images_in_tasks(plan)) == ["a", "b"]
 
 
+def test_a_folder_with_an_image_that_links_outside_is_named_as_a_local_run_loads_it(
+    tmp_path, monkeypatch
+):
+    """
+    A local run loads every image, including one that links outside the input folder, which the
+    job doesn't attach, so its tasks leave it out. Each local file is named after its own image,
+    and the job's files after theirs. Lists matched one to one would pair differently without
+    it, so then the job runs as one task, and a local run keeps ComfyUI's names.
+    """
+    input_dir = tmp_path / "input"
+    _images(input_dir / "products", "a.png", "c.png")
+    _images(tmp_path / "Documents", "out.png")
+    _symlink(input_dir / "products" / "out.png", tmp_path / "Documents" / "out.png")
+    real_listdir = os.listdir
+    monkeypatch.setattr(
+        tasks.os,
+        "listdir",
+        lambda path: (
+            ["a.png", "out.png", "c.png"] if Path(path).name == "products" else real_listdir(path)
+        ),
+    )
+    alone = _folder_workflow()
+    assert job_tasks(tasks.plan_tasks(alone, input_dir)) == [{"image": "a"}, {"image": "c"}]
+    named = tasks.name_local_outputs(alone, input_dir)
+    assert named is not None
+    assert prefixes(named, "9") == ["ComfyUI_image-a", "ComfyUI_image-out", "ComfyUI_image-c"]
+    # A job template that can't split runs the job's images in one task, named as their tasks
+    # would be.
+    one_task = tasks.plan_tasks(alone, input_dir, split=False)
+    assert prefixes(one_task.workflow, "9") == ["ComfyUI_image-a", "ComfyUI_image-c"]
+
+    combined = workflow(
+        n5={"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        n7=int_list("1, 2"),
+        n8=combine(a=["5", 0], b=["7", 0]),
+        n3=sampler(seed=["8", 1]),
+        n6={"class_type": "ImageBlend", "inputs": {"image": ["8", 0], "image2": ["3", 0]}},
+        n9=save(["6", 0]),
+    )
+    assert job_tasks(tasks.plan_tasks(combined, input_dir)) == [
+        {"image": image, "seed": seed} for image in ("a", "c") for seed in ("1", "2")
+    ]
+    named = tasks.name_local_outputs(combined, input_dir)
+    assert named is not None
+    assert prefixes(named, "9") == [
+        f"ComfyUI_image-{image}_seed-{seed}" for image in ("a", "out", "c") for seed in (1, 2)
+    ]
+
+    paired = copy.deepcopy(combined)
+    del paired["8"]
+    paired["3"]["inputs"]["seed"] = ["7", 0]
+    paired["6"]["inputs"]["image"] = ["5", 0]
+    plan = tasks.plan_tasks(paired, input_dir)
+    assert job_tasks(plan) == [{}]
+    assert tasks.ONE_TASK_WARNING in plan.warnings
+    assert tasks.name_local_outputs(paired, input_dir) is None
+
+
 @pytest.mark.parametrize(
     "folder", ["absolute", "elsewhere/../products", "products/", "./products", "linked input"]
 )

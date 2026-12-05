@@ -42,7 +42,7 @@ def _fake_io() -> types.SimpleNamespace:
 
     return types.SimpleNamespace(
         ComfyNode=ComfyNode,
-        Schema=lambda **fields: types.SimpleNamespace(**fields),
+        Schema=types.SimpleNamespace,
         NodeOutput=NodeOutput,
         **{name: kind(name) for name in ("Combo", "Int", "Float", "String", "AnyType")},
     )
