@@ -26,8 +26,9 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
     """Return the fresh worker output directory; retain runner inputs and logs in work.
 
     Only the CPU runtime option differs from the captured workload values. OpenJD maps its
-    original paths to the retained bundle and independent empty worker input/output directories.
-    No template scripts are replaced, and no Deadline queue environment or upload is simulated.
+    original paths to the retained bundle, copied model attachments, and independent empty worker
+    input/output directories. No template scripts are replaced, and no Deadline queue environment
+    or network upload is simulated.
     """
     openjd = shutil.which("openjd")
     assert openjd is not None, "Install the integration dependencies: hatch run integ:sync"
@@ -64,6 +65,20 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
     assert not list(output_dir.iterdir())
     original = Path(submission.request["bundleDir"])
     assert not original.exists(), "The original submission must be gone before replaying its copy."
+    # Copy exactly the listed model inputs, outside the worker's default model directories.
+    # The render must find them through the template's mapped model-root configuration.
+    original_model_root = Path(submission.parameters["ComfyModelRoot0"])
+    worker_model_root = work / "model-attachments"
+    worker_model_root.mkdir()
+    references = yaml.safe_load((submission.bundle / "asset_references.yaml").read_text())
+    model_files = references["assetReferences"]["inputs"]["filenames"]
+    assert model_files, "The synthetic workflow must attach its mock checkpoint."
+    for filename in model_files:
+        source = Path(filename)
+        target = worker_model_root / source.relative_to(original_model_root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        assert not target.samefile(source), "Worker models must be independent copies."
     template_path = submission.bundle / "template.yaml"
     template_bytes = template_path.read_bytes()
     template = yaml.safe_load(template_bytes)
@@ -79,6 +94,7 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
                 (str(original), submission.bundle),
                 (submission.parameters["InputDir"], input_dir),
                 (submission.parameters["OutputDir"], output_dir),
+                (str(original_model_root), worker_model_root),
             )
         ],
     }
@@ -244,6 +260,10 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path) -> Path
             probe.connect_ex(("127.0.0.1", int(port_match[1]))) != 0
         ), f"Worker server still running after OpenJD onExit. Logs: {work}"
     assert template_path.read_bytes() == template_bytes, "The captured template was modified."
+    configs = list(sessions.rglob("extra_model_paths.yaml"))
+    assert len(configs) == 1, f"Expected one worker model-path config, found {configs}."
+    config = json.loads(configs[0].read_text(encoding="utf-8"))
+    assert config["attached_model_root_0"] == {"checkpoints": str(worker_model_root)}
     return output_dir
 
 

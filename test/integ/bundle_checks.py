@@ -64,9 +64,9 @@ def check_template(
     host_requirements: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
-    Checks that the bundle's job template is the repository's, with only the description and
-    each step's host requirements set, when they're given. The repository's has no host
-    requirements, so a job whose form wasn't edited runs on any worker. Returns the template.
+    Checks the repository template plus the mock checkpoint's mapped model root, description,
+    and host requirements. These expectations are independent of the production template
+    transformation. Returns the template.
     """
     expected = yaml.safe_load(submit.JOB_TEMPLATE.read_text(encoding="utf-8"))
     if description is not None:
@@ -74,6 +74,22 @@ def check_template(
     if host_requirements is not None:
         for step in expected["steps"]:
             step["hostRequirements"] = host_requirements
+    expected["parameterDefinitions"].append(
+        {
+            "name": "ComfyModelRoot0",
+            "type": "PATH",
+            "objectType": "DIRECTORY",
+            "dataFlow": "NONE",
+            "userInterface": {"control": "HIDDEN"},
+        }
+    )
+    [environment] = expected["jobEnvironments"]
+    environment["variables"].update(
+        {
+            "COMFYUI_MODEL_ROOTS": '[["checkpoints", "COMFYUI_MODEL_ROOT_0"]]',
+            "COMFYUI_MODEL_ROOT_0": "{{Param.ComfyModelRoot0}}",
+        }
+    )
     template = yaml.safe_load((submission.bundle / "template.yaml").read_text(encoding="utf-8"))
     if template != expected:
         diff = difflib.unified_diff(
@@ -136,13 +152,15 @@ def check_workflow(submission: Submission) -> None:
 
 def check_asset_references(submission: Submission) -> None:
     """
-    Check the exact staged mock checkpoint, custom-node source, and attachment references.
+    Check the original mock checkpoint, staged custom-node source, and exact attachment list.
     """
     path = submission.bundle / "asset_references.yaml"
     references = yaml.safe_load(path.read_text(encoding="utf-8"))
-    model = Path(submission.parameters["ModelDirectory"]) / "checkpoints" / MOCK_MODEL_NAME
+    model = Path(submission.parameters["ComfyModelRoot0"]) / MOCK_MODEL_NAME
     pack = Path(submission.parameters["CustomNodesDirectory"]) / TEST_NODE_PACK.name
     assert submission.local(str(model)).read_bytes() == MOCK_MODEL_BYTES
+    assert not (submission.bundle / "local_models").exists()
+    assert not submission.parameters.get("ModelDirectory")
     assert (
         submission.local(str(pack / "__init__.py")).read_bytes()
         == (TEST_NODE_PACK / "__init__.py").read_bytes()
@@ -184,7 +202,7 @@ def check_bundle(
         "CondaPackages": conda_packages,
         "InputDir": str(base_directory / "input"),
         "OutputDir": str(base_directory / "output"),
-        "ModelDirectory": str(Path(submission.request["bundleDir"]) / "local_models"),
+        "ComfyModelRoot0": str(base_directory / "models" / "checkpoints"),
         "CustomNodesDirectory": str(Path(submission.request["bundleDir"]) / "local_nodes"),
         **(parameters or {}),
     }
