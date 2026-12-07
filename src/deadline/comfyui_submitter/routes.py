@@ -42,6 +42,7 @@ from .get_local_assets import (
     workflow_file_inputs,
     write_asset_references,
 )
+from .model_paths import attach_model_paths
 from .submit import (
     DEFAULT_WORKFLOW_NAME,
     FOLDER_LOADERS,
@@ -186,12 +187,13 @@ class _Prepared:
 
 @dataclass
 class _Staged:
-    """What was placed in the job bundle to attach, and the folders the job maps them through."""
+    """Files to attach, staged folders, and mapped original model-folder parameters."""
 
     model_dir: Path | None = None
     node_dir: Path | None = None
     filenames: list[Path] = field(default_factory=list)
     directories: list[Path] = field(default_factory=list)
+    model_values: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -618,15 +620,33 @@ def _prepare(
 
 
 def _stage_prepared(
-    prepared: _Prepared, workflow: dict[str, Any], bundle_dir: Path, attach_nodes: bool = True
+    prepared: _Prepared,
+    workflow: dict[str, Any],
+    bundle_dir: Path,
+    attach_nodes: bool = True,
+    template: Path | None = None,
 ) -> _Staged:
     """
-    Stages the local models and custom node packs into the bundle, under the directories Deadline
-    Cloud maps on the worker. Without attach_nodes, the job loads no attached custom nodes, so
-    none are staged.
+    Attaches models from their original paths when the template supports mapped model roots.
+    Older templates stage models into the bundle. Custom node packs are still staged; without
+    attach_nodes, none are staged.
     """
+    mapped = (
+        attach_model_paths(
+            prepared.local_models,
+            prepared.model_directories,
+            bundle_dir
+            / ("template.json" if template.suffix.lower() == ".json" else "template.yaml"),
+        )
+        if template is not None
+        else None
+    )
     model_dir = bundle_dir / "local_models"
-    staged = _stage_local_models(prepared.local_models, prepared.model_directories, model_dir)
+    staged = (
+        mapped.filenames
+        if mapped is not None
+        else _stage_local_models(prepared.local_models, prepared.model_directories, model_dir)
+    )
     if set(staged) != set(prepared.local_models):
         # The plan counted on attaching these, so warn about the ones that couldn't be.
         prepared.warnings = [w for w in prepared.warnings if w not in prepared.model_warnings]
@@ -645,10 +665,11 @@ def _stage_prepared(
         prepared.warnings.extend(prepared.node_warnings)
 
     return _Staged(
-        model_dir=model_dir if staged else None,
+        model_dir=model_dir if staged and mapped is None else None,
         node_dir=node_dir if nodes else None,
         filenames=[*staged.values(), *(path for path in nodes.values() if path.is_file())],
         directories=[path for path in nodes.values() if path.is_dir()],
+        model_values=mapped.values if mapped is not None else {},
     )
 
 
@@ -1308,7 +1329,9 @@ async def _build_bundle(
     # The job ignores attached packs with Attach Custom Nodes off, so they aren't uploaded.
     attach_nodes = _attaches_nodes(definitions, parameters)
     # Copying models and custom nodes can take a while when the bundle is on another volume.
-    staged = await asyncio.to_thread(_stage_prepared, prepared, workflow, bundle_dir, attach_nodes)
+    staged = await asyncio.to_thread(
+        _stage_prepared, prepared, workflow, bundle_dir, attach_nodes, template
+    )
     if assets is None:
         # A request without the panel's list attaches what the workflow's file inputs name, and
         # warns about what they name that isn't attached.
@@ -1337,6 +1360,8 @@ async def _build_bundle(
         values["ModelDirectory"] = str(staged.model_dir)
     if staged.node_dir is not None:
         values["CustomNodesDirectory"] = str(staged.node_dir)
+    # Generated mapped roots cannot be overridden by values supplied by the panel.
+    values.update(staged.model_values)
     return _Bundle(bundle_dir, workflow_path, values, prepared.warnings)
 
 

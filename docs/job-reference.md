@@ -70,7 +70,8 @@ in these job parameters:
 | `WorkflowFile` | The API-format workflow in the job bundle | No | Required |
 | `OutputDir` | ComfyUI's output directory | **Job Properties > Output Directory** | Optional. Without it, outputs aren't returned. |
 | `InputDir` | ComfyUI's input directory, so load nodes on the worker find the attached input files | No | Optional. Without it, input files aren't mapped on the worker. |
-| `ModelDirectory` | The job bundle's folder of attached models, when the job attaches models | No | Without it, models aren't attached. The template has to point ComfyUI at that folder. |
+| `ModelDirectory` | A staged model folder when original model folders cannot be mapped | No | Without it, models aren't attached. Older templates use this folder to load the staged models. |
+| `ComfyModelRoot0`, … | Original model folders, mapped by Deadline Cloud to their worker locations | No | Generated for templates supporting `COMFYUI_MODEL_ROOTS`; only the selected model files are attached. |
 | `CustomNodesDirectory` | The job bundle's folder of attached custom node packs, when the job attaches any | No | Without it, custom nodes aren't attached. The template has to add that folder to ComfyUI's `custom_nodes` paths. |
 | `CondaPackages` | A `comfy` package no newer than your ComfyUI's release, such as `comfy<0.47`. See [Conda Packages](panel.md#conda-packages). | **Job submission settings** | Limited to your ComfyUI's release only when its default is `comfy` |
 | `CondaChannels` | See [Conda channels](configuration.md#conda-channels) | **Job submission settings** | A queue environment parameter, not the template's |
@@ -81,6 +82,16 @@ hidden paths: `InputDir`, `ModelDirectory` and `CustomNodesDirectory`.
 
 The template's other parameters are hidden and keep their defaults. See
 [Custom job templates](configuration.md#custom-job-templates).
+
+The supplied template attaches models from their original file paths, so the persistent
+job-attachments hash cache can reuse hashes across submissions and workflows. It adds hidden
+PATH parameters for the folders those models are loaded from. The worker uses their mapped
+locations in ComfyUI's extra model paths configuration. Moving a model or changing its
+modification time can require hashing it again.
+
+Older custom templates retain the staged `ModelDirectory` layout. Staging is also used when
+the source file's layout does not match its logical model name, or adding the folder parameters
+would exceed the template's parameter limit. Such submissions can still rehash unchanged models.
 
 ## Timeouts
 
@@ -145,8 +156,11 @@ and Comfy Desktop keeps it in its own location. The bundle's folder is named
 | `template.yaml` | The job template, with the description and host requirements you set |
 | `<workflow name>_api.json` | The workflow in API format |
 | `asset_references.yaml` | The files the job attaches |
-| `local_models/` | The attached models, in their model folders |
+| `local_models/` | Staged models, when the template cannot map their original folders |
 | `local_nodes/` | The attached custom node packs |
+
+Models attached from their original paths remain outside the bundle. Keep those files available
+until the bundle is submitted.
 
 The bundle is deleted once its job is created, or when you cancel. A failed submission's bundle is
 kept, so you can look into it, and deleted once it's a day old, the next time ComfyUI starts or you

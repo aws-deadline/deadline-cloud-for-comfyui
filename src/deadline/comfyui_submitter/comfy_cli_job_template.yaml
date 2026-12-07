@@ -164,6 +164,8 @@ jobEnvironments:
     COMFY_NO_TELEMETRY: "1"
     COMFYUI_SESSION_DIR: "{{Session.WorkingDirectory}}"
     COMFYUI_MODEL_DIRECTORY: "{{Param.ModelDirectory}}"
+    # The submitter fills this list and adds mapped PATH parameters for model folders.
+    COMFYUI_MODEL_ROOTS: "[]"
     COMFYUI_ATTACH_CUSTOM_NODES: "{{Param.AttachCustomNodes}}"
     COMFYUI_CUSTOM_NODES_DIRECTORY: "{{Param.CustomNodesDirectory}}"
     COMFYUI_EXTRA_MODEL_PATHS_CONFIG: "{{Param.ExtraModelPathsConfig}}"
@@ -208,6 +210,16 @@ jobEnvironments:
         from pathlib import Path
 
         paths = {}
+        # These roots are OpenJD PATH parameters, already mapped for the worker OS.
+        # Files stay at their original paths on submission so the persistent hash cache works.
+        for index, (folder, variable) in enumerate(json.loads(os.environ.get("COMFYUI_MODEL_ROOTS", "[]"))):
+            if (
+                re.fullmatch(r"[A-Za-z0-9_]+", folder)
+                and folder not in {"base_path", "is_default", "custom_nodes"}
+            ):
+                root = os.environ[variable]
+                if root and Path(root).is_dir():
+                    paths[f"attached_model_root_{index}"] = {folder: root}
         custom_nodes = os.environ.get("COMFYUI_CUSTOM_NODES_DIR", "")
         if custom_nodes and Path(custom_nodes).is_dir():
             paths["conda_custom_nodes"] = {"custom_nodes": custom_nodes}

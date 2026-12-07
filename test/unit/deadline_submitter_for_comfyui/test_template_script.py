@@ -33,17 +33,27 @@ PARSED_TEMPLATE = decode_job_template(template=TEMPLATE, supported_extensions=["
 
 
 def environment_values(
-    tmp_path: Path, raw_parameters: dict[str, str] | None = None, /, **parameters: str
+    tmp_path: Path,
+    raw_parameters: dict[str, str] | None = None,
+    job_template: dict | None = None,
+    /,
+    **parameters: str,
 ) -> dict[str, str]:
     """Resolve the job environment's variables as OpenJD does, without editing script source."""
-    values = {p["name"]: str(p.get("default", "")) for p in TEMPLATE["parameterDefinitions"]}
+    document = job_template if job_template is not None else TEMPLATE
+    parsed = (
+        decode_job_template(template=document, supported_extensions=["EXPR"])
+        if job_template is not None
+        else PARSED_TEMPLATE
+    )
+    values = {p["name"]: str(p.get("default", "")) for p in document["parameterDefinitions"]}
     values.update(parameters)
     symbols = SymbolTable(source={"Session.WorkingDirectory": str(tmp_path)})
     for parameter, value in values.items():
         symbols["Param." + parameter] = value
         symbols["RawParam." + parameter] = (raw_parameters or {}).get(parameter, value)
-    assert PARSED_TEMPLATE.jobEnvironments is not None
-    [environment] = PARSED_TEMPLATE.jobEnvironments
+    assert parsed.jobEnvironments is not None
+    [environment] = parsed.jobEnvironments
     assert environment.variables is not None
     return {name: value.resolve(symtab=symbols) for name, value in environment.variables.items()}
 
@@ -210,6 +220,49 @@ def write_model_paths(
     )
     assert result.returncode == 0, result.stderr
     return yaml.safe_load((tmp_path / "extra_model_paths.yaml").read_text())
+
+
+def test_original_model_roots_use_mapped_paths_on_the_worker(tmp_path):
+    """The generated config uses translated PATH parameters, never raw workstation paths."""
+    from deadline.comfyui_submitter.model_paths import attach_model_paths
+
+    template = tmp_path / "template.yaml"
+    template.write_text(submit.JOB_TEMPLATE.read_text())
+    models = {}
+    directories = {}
+    for folder, name in (
+        ("checkpoints", "nested/shared.safetensors"),
+        ("loras", "shared.safetensors"),
+    ):
+        source = tmp_path / "workstation" / folder / name
+        source.parent.mkdir(parents=True)
+        source.write_bytes(folder.encode())
+        models[f"{folder}/{name}"] = source
+        directories[f"{folder}/{name}"] = folder
+    result = attach_model_paths(models, directories, template)
+    assert result is not None
+    document = yaml.safe_load(template.read_text())
+    mapped = {}
+    raw = {}
+    for index, folder in enumerate(("checkpoints", "loras")):
+        target = tmp_path / 'worker models "quoted" 雪' / folder
+        target.mkdir(parents=True)
+        mapped[f"ComfyModelRoot{index}"] = str(target)
+        raw[f"ComfyModelRoot{index}"] = rf"X:\workstation\models\{folder}"
+    environment = environment_values(tmp_path, raw, document, **mapped)
+    subprocess.run(
+        ["bash", "-c", "set -euo pipefail\n" + enter_script("# ComfyUI can't read an empty")],
+        env={"PATH": os.environ["PATH"], **environment},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    config = json.loads((tmp_path / "extra_model_paths.yaml").read_text())
+    assert config == {
+        f"attached_model_root_{index}": {folder: mapped[f"ComfyModelRoot{index}"]}
+        for index, folder in enumerate(("checkpoints", "loras"))
+    }
+    assert all(value not in json.dumps(config) for value in raw.values())
 
 
 def test_model_paths_map_every_attached_model_folder(tmp_path):

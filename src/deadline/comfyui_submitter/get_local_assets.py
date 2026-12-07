@@ -4,9 +4,9 @@ Finds the local files an API-format ComfyUI workflow reads (input images, videos
 but not custom nodes) and writes them to a job bundle's asset_references.yaml. Only the inputs
 that ComfyUI's node definitions mark as files, or offer files in, are read, and only files in
 ComfyUI's input, output and temp folders are attached. Model files are not part of that scan. A
-model the workflow loads is staged into the job's model directory and attached from there. A
-custom node pack the workflow uses is staged into the job's custom nodes directory in the same
-way.
+model the workflow loads is attached at its original path when the job template supports mapped
+model roots; otherwise it is staged into the job's model directory. A custom node pack the
+workflow uses is staged into the job's custom nodes directory.
 """
 
 from __future__ import annotations

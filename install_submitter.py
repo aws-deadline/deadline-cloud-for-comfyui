@@ -74,6 +74,7 @@ RUNTIME_FILES = (
     PACKAGE_DIR / "bridge.py",
     PACKAGE_DIR / "comfy_cli_job_template.yaml",
     PACKAGE_DIR / "get_local_assets.py",
+    PACKAGE_DIR / "model_paths.py",
     PACKAGE_DIR / "routes.py",
     PACKAGE_DIR / "submit.py",
     # The panel that build_panel compiles. ComfyUI loads every script in the web folder, so other
