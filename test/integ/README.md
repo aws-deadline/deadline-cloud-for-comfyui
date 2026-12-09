@@ -97,6 +97,12 @@ The fake bridge logs the panel in to a fake farm and queue, runs the real bridge
 `queue` command on a fake Conda queue environment, and copies each submitted bundle
 before the server deletes it.
 
+Captured bundles also pass through the real Deadline library's parameter reader before
+submitted values are applied, matching the submission validation order. This catches hidden
+parameters without defaults that OpenJD execution with supplied values alone would accept.
+The checks then merge queue parameters, apply submitted values, and verify mapped model roots.
+No AWS calls are made.
+
 `test_comfy_version_default.py` checks the supported-version happy path separately:
 it reads the running ComfyUI's `/system_stats`, independently calculates the next-minor
 upper bound, and checks both the real `/deadline/plan` response and the parameters
