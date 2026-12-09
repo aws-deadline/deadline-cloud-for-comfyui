@@ -1,10 +1,10 @@
 specificationVersion: 'jobtemplate-2023-09'
 name: ComfyUI Workflow (comfy-cli)
 description: >
-  Runs a ComfyUI workflow headlessly with comfy-cli, as a task for each item of its lists. A job
+  Runs a ComfyUI workflow headlessly with comfy-cli, as a task for each value of its lists. A job
   environment starts ComfyUI once per session with comfy launch, loading the models and custom
   nodes attached to the job, so every task in the session reuses the warm server. Each task sets
-  its items in the workflow and runs it with comfy run.
+  its values in the workflow and runs it with comfy run.
 # Attach Custom Nodes is a BOOL parameter, which needs EXPR.
 extensions: ["EXPR"]
 
@@ -53,7 +53,7 @@ parameterDefinitions:
   default: "./output"
   description: >
     Choose the output directory. ComfyUI writes the outputs of Save nodes here, with each
-    task's items added to each file name prefix.
+    task's values added to each file name prefix.
 
 # Model Parameters
 - name: ModelDirectory
@@ -870,7 +870,10 @@ steps:
 
         # Put this task's values in the workflow. The ComfyUI Submitter marks each list it splits with
         # _meta keys: its task parameter, the parameter's value for each of its items, what file
-        # names show for each, and each item's number when the job leaves some of them out.
+        # names show for each, and each item's number when the job leaves some of them out. Workers
+        # don't need the Deadline Cloud value nodes: each is replaced with a Create List of the
+        # task's value, which reaches its fields through a link, as in a local run.
+        VALUE_NODES = ("DeadlineIntValues", "DeadlineFloatValues", "DeadlineTextValues")
         # What file names show for each list's value in this task, by task parameter.
         shown = {}
         # The number, from 1, of each list's item in this task, by task parameter.
@@ -953,7 +956,13 @@ steps:
                 listed = meta.get("deadline_numbers")
                 numbers[name] = index + 1 if listed is None else int(listed[index])
                 inputs = node["inputs"]
-                if node["class_type"] == "LoadImageDataSetFromFolder":
+                if node["class_type"] in VALUE_NODES:
+                    # The same node ID, so what it connects to stays connected.
+                    workflow[node_id] = {
+                        "class_type": "CreateList",
+                        "inputs": {"inputs.input0": meta["deadline_items"][index]},
+                    }
+                elif node["class_type"] == "LoadImageDataSetFromFolder":
                     # Load just the task's image, from a folder that holds only it, so it's loaded
                     # as a local run loads it.
                     inputs["folder"] = task_folder(meta["deadline_files"][index])
@@ -976,6 +985,13 @@ steps:
             if shown.keys() != TASK_VALUES.keys():
                 raise ValueError(sorted(TASK_VALUES))
         except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            fail(MISMATCH)
+        # The ComfyUI Submitter replaces the value nodes it doesn't split with core Create List nodes.
+        if any(
+            node.get("class_type") in VALUE_NODES
+            and not has_node(node["class_type"])
+            for node in workflow.values()
+        ):
             fail(MISMATCH)
 
         # A Save node that no list reaches saves once in a local run, so only the first task saves

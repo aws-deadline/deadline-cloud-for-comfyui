@@ -51,6 +51,28 @@ def items(count: int) -> dict:
     return create_list(*range(100, 100 + count))
 
 
+def int_values(start=1, end=4, step=1, *, values="", mode="Range") -> dict:
+    return {
+        "class_type": "DeadlineIntValues",
+        "inputs": {"mode": mode, "start": start, "end": end, "step": step, "values": values},
+    }
+
+
+def int_list(values: str) -> dict:
+    return int_values(0, 0, 1, values=values, mode="List")
+
+
+def float_list(values: str) -> dict:
+    return {
+        "class_type": "DeadlineFloatValues",
+        "inputs": {"mode": "List", "start": 0.0, "end": 0.0, "step": 1.0, "values": values},
+    }
+
+
+def text_values(*lines: str) -> dict:
+    return {"class_type": "DeadlineTextValues", "inputs": {"values": "\n".join(lines)}}
+
+
 def sampler(**inputs: Any) -> dict:
     return {
         "class_type": "KSampler",
@@ -85,6 +107,10 @@ def job_tasks(plan: tasks.TaskPlan) -> list[dict[str, str]]:
         {name: str(value.value) for name, value in task.items()}
         for task in StepParameterSpaceIterator(space=space)
     ]
+
+
+def class_types(plan: tasks.TaskPlan) -> set[str]:
+    return {node["class_type"] for node in plan.workflow.values()}
 
 
 def create_list_values(workflow: dict, node_id: str) -> list:
@@ -220,6 +246,62 @@ def test_lists_into_fields_with_the_same_name_get_unique_names():
     )
     assert [parameter.name for parameter in plan.parameters] == ["seed", "seed_2"]
     assert job_tasks(plan) == [{"seed": "1", "seed_2": "1"}, {"seed": "2", "seed_2": "2"}]
+
+
+def test_an_int_list_into_a_seed_runs_a_task_per_seed():
+    plan = tasks.plan_tasks(_seeds(int_values(1, 4)))
+    assert definitions(plan) == [{"name": "seed", "type": "INT", "range": [1, 2, 3, 4]}]
+    assert plan.combination is None
+    assert plan.warnings == []
+    assert job_tasks(plan) == [{"seed": str(seed)} for seed in (1, 2, 3, 4)]
+    # The node stays, with its values, which the task script puts in the workflow.
+    assert plan.workflow["5"]["_meta"][tasks.ITEMS_META] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize(
+    "seeds, kind",
+    [
+        ("42, 9007199254740992", "INT"),
+        ("42, -9007199254740992", "INT"),
+        ("42, 9007199254740993", "STRING"),
+        ("42, -9007199254740993", "STRING"),
+        ("42, 9223372036854775808", "STRING"),
+        ("42, 18446744073709551615", "STRING"),
+    ],
+)
+def test_seeds_keep_all_64_bits(seeds, kind):
+    """
+    A whole number past 2**53 either way is a STRING task parameter, so it stays exact where a
+    number is held as a 64-bit float, and on the worker, which holds an INT as a signed 64-bit
+    integer, below the 2**64 - 1 that KSampler's seed takes.
+    """
+    plan = tasks.plan_tasks(
+        workflow(n5=int_list(seeds), n3=sampler(seed=["5", 0]), n9=save(["3", 0]))
+    )
+    assert [parameter.type for parameter in plan.parameters] == [kind]
+    assert [task["seed"] for task in job_tasks(plan)] == [s.strip() for s in seeds.split(",")]
+
+
+def test_floats_show_a_decimal_in_monitor():
+    plan = tasks.plan_tasks(
+        workflow(n5=float_list("5, 6.5, 8"), n3=sampler(cfg=["5", 0]), n9=save(["3", 0]))
+    )
+    assert job_tasks(plan) == [{"cfg": "5.0"}, {"cfg": "6.5"}, {"cfg": "8.0"}]
+    # As text, so Deadline Cloud keeps the decimal as it's written.
+    assert definitions(plan) == [{"name": "cfg", "type": "STRING", "range": ["5.0", "6.5", "8.0"]}]
+
+
+def test_text_values_are_numbered_by_line():
+    """Prompts would make long names, so tasks show the line number."""
+    plan = tasks.plan_tasks(
+        workflow(
+            n5=text_values("a car, studio", "a car, rain", "a car, desert"),
+            n6={"class_type": "CLIPTextEncode", "inputs": {"text": ["5", 0], "clip": ["1", 1]}},
+            n3=sampler(positive=["6", 0]),
+            n9=save(["3", 0]),
+        )
+    )
+    assert definitions(plan) == [{"name": "text", "type": "INT", "range": [1, 2, 3]}]
 
 
 def _images(folder: Path, *names: str) -> None:
@@ -427,6 +509,34 @@ def test_a_folder_with_images_it_doesnt_attach_matched_with_a_list_runs_as_one_t
     ]
 
 
+def test_value_nodes_matched_with_a_folder_in_one_task_are_create_lists_without_names(tmp_path):
+    """As a Create List matched with a folder is: the worker loads the folder in its own order,
+    so the runs can't be named in advance. Workers don't need the value nodes, whether the
+    template can't split or the job doesn't attach every image."""
+    folder = tmp_path / "products"
+    _images(folder, "bag.png", "hat.png")
+    paired = workflow(
+        n5={"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        n7=int_values(1, 2),
+        n3=sampler(seed=["7", 0]),
+        n6={"class_type": "ImageBlend", "inputs": {"image": ["5", 0], "image2": ["3", 0]}},
+        n9=save(["6", 0]),
+    )
+    for plan, warnings in (
+        (tasks.plan_tasks(paired, tmp_path, split=False), [tasks.TEMPLATE_WARNING]),
+        (
+            tasks.plan_tasks(paired, tmp_path, attached=tasks.Attached.of([folder / "bag.png"])),
+            [tasks.unattached_warning("products", ["hat.png"]), tasks.ONE_TASK_WARNING],
+        ),
+    ):
+        assert plan.parameters == []
+        assert plan.warnings == warnings
+        assert plan.workflow["9"]["inputs"]["filename_prefix"] == "ComfyUI"
+        assert not class_types(plan) & set(tasks.DEADLINE_NODES)
+        assert create_list_values(plan.workflow, "7") == [1, 2]
+        assert plan.workflow["3"]["inputs"]["seed"] == ["7", 0]
+
+
 def test_the_warning_for_images_it_doesnt_attach_names_at_most_5():
     names = [f"{number}.png" for number in range(1, 8)]
     warning = tasks.unattached_warning("a\nfolder", names)
@@ -464,6 +574,45 @@ def test_long_image_names_add_their_numbers_to_file_names(tmp_path, monkeypatch)
     # The task script numbers the items as they're listed.
     plan = tasks.plan_tasks(_folder_workflow(), tmp_path)
     assert tasks.NUMBERS_META not in plan.workflow["5"]["_meta"]
+
+
+# Fields whose names have 32 characters, the most a task parameter's name has.
+LONG_FIELDS = ("seed_from_a_field_with_long_name", "noise_seed_from_a_long_named_one")
+LONG_LINE = ", ".join(["a red sports car on a rainy street at night"] * 4)
+
+
+def long_values() -> dict[str, dict]:
+    """Two lists of seeds into fields with long names, whose first seeds, of 20 digits, add 108
+    bytes to file names, matched one to one with a Text Values whose first line is long."""
+    return workflow(
+        n5=int_list("18446744073709551615, 1"),
+        n6=int_list("18446744073709551614, 2"),
+        n7=text_values(LONG_LINE, "a red sports car"),
+        n8={"class_type": "CLIPTextEncode", "inputs": {"text": ["7", 0], "clip": ["1", 1]}},
+        n3=sampler(**{LONG_FIELDS[0]: ["5", 0], LONG_FIELDS[1]: ["6", 0]}, positive=["8", 0]),
+        n9=save(["3", 0]),
+    )
+
+
+def test_long_values_add_their_numbers_to_file_names_as_items_do():
+    """A run whose values would add more than 100 bytes adds their numbers, locally and in a job
+    that runs as one task. A Text Values line, however long, adds its number."""
+    first, second = LONG_FIELDS
+    expected = ["ComfyUI_items-1-1-1", f"ComfyUI_{first}-1_{second}-2_text-2"]
+    named = tasks.name_local_outputs(long_values())
+    assert named is not None
+    assert prefixes(named, "9") == expected
+    one_task = tasks.plan_tasks(long_values(), split=False)
+    assert prefixes(one_task.workflow, "9") == expected
+    # The task script numbers each value by its place in the list, as a local run does.
+    plan = tasks.plan_tasks(long_values())
+    assert job_tasks(plan) == [
+        {first: "18446744073709551615", second: "18446744073709551614", "text": "1"},
+        {first: "1", second: "2", "text": "2"},
+    ]
+    assert not any(tasks.NUMBERS_META in plan.workflow[node_id]["_meta"] for node_id in "567")
+    assert plan.workflow["7"]["_meta"][tasks.NAMES_META] == ["1", "2"]
+    assert plan.workflow["7"]["_meta"][tasks.ITEMS_META] == [LONG_LINE, "a red sports car"]
 
 
 @pytest.mark.parametrize(
@@ -525,11 +674,55 @@ def test_lists_in_branches_that_never_meet_run_as_one_task_unchanged():
     assert plan.warnings == [tasks.ONE_TASK_WARNING]
     assert tasks.ONE_TASK_WARNING == (
         "This job runs as one task, because its lists can't be split into tasks that match a "
-        "local Run. To get a task for each item, connect the lists so they meet at one node."
+        "local Run. To get a task for each value, connect the lists so they meet at one node."
     )
     # Nothing is named, locally or on the farm.
     assert plan.workflow == prompt
     assert tasks.name_local_outputs(prompt) is None
+
+
+def test_lists_in_branches_that_never_meet_run_as_one_task_without_the_nodes():
+    """A local run saves branch A 12 times and branch B 3 times, which no split matches. Workers
+    don't have the value nodes, so core Create Lists hold their values, nested past 10."""
+    plan = tasks.plan_tasks(
+        workflow(
+            n5=int_values(1, 12),
+            n3=sampler(seed=["5", 0]),
+            n9=save(["3", 0], "BranchA"),
+            n6=text_values("x, y", "z", "w"),
+            n7={"class_type": "CLIPTextEncode", "inputs": {"text": ["6", 0], "clip": ["1", 1]}},
+            n4=sampler(positive=["7", 0]),
+            n10=save(["4", 0], "BranchB"),
+        )
+    )
+    assert job_tasks(plan) == [{}]
+    assert plan.warnings == [tasks.ONE_TASK_WARNING]
+    assert not class_types(plan) & set(tasks.DEADLINE_NODES)
+    assert plan.workflow["3"]["inputs"]["seed"] == ["5", 0]
+    assert create_list_values(plan.workflow, "5") == list(range(1, 13))
+    assert create_list_values(plan.workflow, "6") == ["x, y", "z", "w"]
+    # Nothing is named, locally or on the farm.
+    assert plan.workflow["9"]["inputs"]["filename_prefix"] == "BranchA"
+
+
+def test_a_value_node_whose_values_arent_known_until_it_runs_is_refused():
+    """A widget wired from another node: neither the tasks nor one task without the node can
+    hold its values."""
+    wired = int_values()
+    wired["inputs"]["end"] = ["6", 0]
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(
+            workflow(
+                n6={"class_type": "PrimitiveInt", "inputs": {"value": 4}},
+                n5=wired,
+                n3=sampler(seed=["5", 0]),
+                n9=save(["3", 0]),
+            )
+        )
+    assert str(raised.value) == (
+        "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they "
+        "meet at one node."
+    )
 
 
 def _whole_lists(class_type: str):
@@ -610,10 +803,18 @@ def _paired(count: int) -> dict[str, dict]:
         ((_many_lists(17), _many_lists(16)), 2),
         # 10,000 tasks in a job.
         ((_seeds(items(10_001)), _seeds(items(10_000))), 10_000),
+        # 1,024 values in a list that isn't a range of whole numbers.
+        (
+            (
+                _seeds(int_list(", ".join(str(number * number) for number in range(1025)))),
+                _seeds(int_list(", ".join(str(number * number) for number in range(1024)))),
+            ),
+            1024,
+        ),
         # Paired lists are listed task by task, and OpenJD lists at most 1,024 values.
         ((_paired(1025), _paired(1024)), 1024),
     ],
-    ids=["16 lists", "10,000 tasks", "1,024 pairs"],
+    ids=["16 lists", "10,000 tasks", "1,024 values", "1,024 pairs"],
 )
 def test_jobs_over_deadline_clouds_limits_are_refused(planned, tasks_at_the_limit):
     over, at = planned
@@ -631,6 +832,34 @@ def test_long_lists_are_openjd_range_expressions():
     plan = tasks.plan_tasks(_seeds(items(2000)))
     assert definitions(plan) == [{"name": "seed", "type": "INT", "range": "1-2000"}]
     assert len(job_tasks(plan)) == 2000
+
+
+def test_long_int_ranges_are_openjd_range_expressions():
+    """OpenJD lists at most 1,024 values, and a range expression holds more."""
+    plan = tasks.plan_tasks(_seeds(int_values(1, 4000, 2)))
+    assert definitions(plan) == [{"name": "seed", "type": "INT", "range": "1-3999:2"}]
+    assert len(job_tasks(plan)) == 2000
+
+
+@pytest.mark.parametrize(
+    "values, message",
+    [
+        ("1, 1.5", "Int Values #5: '1.5' isn't a valid value."),
+        ("1, 2, 1", "Int Values #5: '1' is repeated."),
+        ("", "Int Values #5: Type at least one value."),
+    ],
+)
+def test_invalid_values_say_which_node(values, message):
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(_seeds(int_list(values)))
+    assert str(raised.value) == message
+
+
+def test_values_outside_a_fields_limits_are_tasks_as_a_local_run_runs_them():
+    """Each task passes its value through a link, as a local run does, which ComfyUI doesn't check
+    against the field's limits."""
+    plan = tasks.plan_tasks(_seeds(int_list("-5, 1")))
+    assert job_tasks(plan) == [{"seed": "-5"}, {"seed": "1"}]
 
 
 def test_the_workflows_own_submitter_keys_are_dropped():
@@ -658,9 +887,19 @@ def test_a_template_that_cant_split_runs_one_task_named_like_a_local_run():
     assert plan.warnings == [tasks.TEMPLATE_WARNING]
     assert tasks.TEMPLATE_WARNING == (
         "This job template can't split lists into tasks, so the job runs as one task. Use the "
-        "extension's job template to get a task for each item."
+        "extension's job template to get a task for each value."
     )
     assert prefixes(plan.workflow, "9") == [f"Seeds_seed-{number}" for number in (1, 2, 3, 4)]
+
+
+def test_a_template_that_cant_split_runs_value_nodes_as_core_create_lists():
+    """Workers don't need the value nodes: the one task's workflow holds their values, named in
+    the order it runs them, in Create Lists of Create Lists past 10."""
+    plan = tasks.plan_tasks(_seeds(int_values(1, 12)), split=False)
+    assert plan.warnings == [tasks.TEMPLATE_WARNING]
+    assert not class_types(plan) & set(tasks.DEADLINE_NODES)
+    assert create_list_values(plan.workflow, "5") == list(range(1, 13))
+    assert prefixes(plan.workflow, "9") == [f"ComfyUI_seed-{seed}" for seed in range(1, 13)]
 
 
 def test_task_parameters_are_passed_as_arguments_not_written_into_the_script():
@@ -694,6 +933,56 @@ def test_a_local_run_names_files_like_the_jobs_tasks_with_core_nodes():
     assert {key: node for key, node in named.items() if key in prompt and key != "9"} == {
         key: node for key, node in prompt.items() if key != "9"
     }
+
+
+def test_a_local_run_names_files_with_the_value_nodes_values():
+    """As the job's tasks name them: floats with a decimal, in core Create List nodes. The value
+    nodes stay, since a local ComfyUI has them."""
+    prompt = workflow(
+        n5=int_values(1, 4),
+        n6=float_list("5, 6.5, 8"),
+        n3=sampler(seed=["5", 0], cfg=["6", 0]),
+        n9=save(["3", 0]),
+    )
+    assert job_tasks(tasks.plan_tasks(prompt)) == [
+        {"seed": "1", "cfg": "5.0"},
+        {"seed": "2", "cfg": "6.5"},
+        {"seed": "3", "cfg": "8.0"},
+        {"seed": "4", "cfg": "8.0"},
+    ]
+    named = tasks.name_local_outputs(prompt)
+    assert named is not None
+    assert prefixes(named, "9") == [
+        "ComfyUI_seed-1_cfg-5.0",
+        "ComfyUI_seed-2_cfg-6.5",
+        "ComfyUI_seed-3_cfg-8.0",
+        "ComfyUI_seed-4_cfg-8.0",
+    ]
+    assert {named[key]["class_type"] for key in named if key not in prompt} == {"CreateList"}
+    assert (named["5"], named["6"]) == (prompt["5"], prompt["6"])
+
+
+def test_a_local_run_doesnt_work_out_values_it_wont_name(monkeypatch):
+    """ComfyUI names a local run's outputs while it queues the run, and a run of more than
+    10,000 values keeps ComfyUI's names, so a longer list isn't read, nor are more values named.
+    Submitting reads them all."""
+    longer = int_list(", ".join(str(number) for number in range(10_001)))
+
+    def unread(*args: Any) -> None:
+        raise AssertionError("A local run worked out values it doesn't name")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tasks, "int_values", unread)
+        assert tasks.name_local_outputs(_seeds(longer)) is None
+    with monkeypatch.context() as patched:
+        patched.setattr(tasks, "format_value", unread)
+        assert tasks.name_local_outputs(_seeds(int_values(1, 10_001))) is None
+    named = tasks.name_local_outputs(_seeds(int_values(1, 10_000)))
+    assert named is not None
+    assert len(prefixes(named, "9")) == 10_000
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(_seeds(longer))
+    assert str(raised.value) == tasks.OVER_THE_LIMITS
 
 
 def test_a_local_run_adds_values_to_every_save_node():

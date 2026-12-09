@@ -1,9 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """
-Plans how a workflow's lists run as Deadline Cloud tasks. A list is the items of a core Create
-List, or the images that a core Load Image (from Folder) loads. Locally, ComfyUI runs the nodes
-after a list once for each item, all in one queued run, and a node that two lists meet at pairs
-them in order, repeating the shorter list's last item.
+Plans how a workflow's lists run as Deadline Cloud tasks. A list is the values of an Int Values,
+Float Values or Text Values node, the items of a core Create List, or the images that a core Load
+Image (from Folder) loads. Locally, ComfyUI runs the nodes after a list once for each item, all in
+one queued run, and a node that two lists meet at pairs them in order, repeating the shorter
+list's last item.
 
 The farm renders exactly what a local run renders, split into tasks: each item is a task of the
 job's RunWorkflow step, and its values are added to every Save node's file name prefix, locally
@@ -35,12 +36,25 @@ from .submit import (
     real_path,
     without_submitter_meta,
 )
+from .values import (
+    DISPLAY_NAMES,
+    FLOAT_VALUES,
+    INT_VALUES,
+    LIST,
+    TEXT_VALUES,
+    float_values,
+    format_value,
+    int_values,
+    text_values,
+)
 
 CREATE_LIST = "CreateList"
 FOLDER_LOADER = "LoadImageDataSetFromFolder"
 # The images Load Image (from Folder) loads, by the end of their names in lowercase.
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
-SOURCE_NODES = (CREATE_LIST, FOLDER_LOADER)
+VALUE_NODES = (INT_VALUES, FLOAT_VALUES, TEXT_VALUES)
+DEADLINE_NODES = VALUE_NODES
+SOURCE_NODES = (*VALUE_NODES, CREATE_LIST, FOLDER_LOADER)
 
 # OpenJD allows 16 task parameters in a step.
 MAX_TASK_PARAMETERS = 16
@@ -64,13 +78,17 @@ OVER_THE_LIMITS = (
     f"{MAX_TASK_PARAMETERS} lists, and {MAX_RANGE_LIST:,} values in a list. Use fewer values or "
     "lists."
 )
+CANT_SPLIT = (
+    "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they meet "
+    "at one node."
+)
 ONE_TASK_WARNING = (
     "This job runs as one task, because its lists can't be split into tasks that match a local "
-    "Run. To get a task for each item, connect the lists so they meet at one node."
+    "Run. To get a task for each value, connect the lists so they meet at one node."
 )
 TEMPLATE_WARNING = (
     "This job template can't split lists into tasks, so the job runs as one task. Use the "
-    "extension's job template to get a task for each item."
+    "extension's job template to get a task for each value."
 )
 
 
@@ -129,6 +147,7 @@ class Attached:
 TASK_META = "deadline_task"
 VALUES_META = "deadline_values"
 NAMES_META = "deadline_names"
+ITEMS_META = "deadline_items"
 FILES_META = "deadline_files"
 # Each item's number, from 1, when the job leaves some of a list's items out.
 NUMBERS_META = "deadline_numbers"
@@ -196,6 +215,8 @@ class Source:
     values: list[str]
     # What file names show for each item.
     names: list[str]
+    # A value node's values, which the task script puts in the workflow.
+    items: list[Any] | None = None
     # A folder's images, as paths in the input directory.
     files: list[str] | None = None
     # The task parameter's name.
@@ -241,7 +262,7 @@ class TaskParameter:
 class TaskPlan:
     """How a workflow runs as tasks."""
 
-    # The workflow to submit, marked for the task script.
+    # The workflow to submit: marked for the task script, without value nodes it doesn't split.
     workflow: dict[str, Any]
     parameters: list[TaskParameter] = field(default_factory=list)
     # The OpenJD combination expression, when there's more than one parameter.
@@ -257,6 +278,13 @@ def _is_link(value: Any) -> TypeGuard[list[Any]]:
         and isinstance(value[1], int)
         and not isinstance(value[1], bool)
     )
+
+
+def _title(node: Mapping[str, Any]) -> str:
+    meta = node.get("_meta")
+    title = meta.get("title") if isinstance(meta, dict) else None
+    class_type = str(node.get("class_type"))
+    return str(title) if title else DISPLAY_NAMES.get(class_type, class_type)
 
 
 def _identifier(text: str) -> str:
@@ -344,6 +372,16 @@ def _image_names(files: list[str]) -> list[str]:
     return unique
 
 
+_NUMBER_INPUTS = ("mode", "start", "end", "step", "values")
+
+
+def _list_length(inputs: Mapping[str, Any]) -> int:
+    """How many values an Int Values or Float Values list has, counted as values.py splits it,
+    without reading them."""
+    text = inputs.get("values")
+    return sum(1 for item in text.split(",") if item.strip(" \t")) if isinstance(text, str) else 0
+
+
 class _Analyzer:
     """Works out how many runs each node of an API workflow makes, and from which lists."""
 
@@ -380,6 +418,45 @@ class _Analyzer:
                     )
 
     # Lists
+
+    def value_source(self, node_id: str, node: dict[str, Any]) -> Source:
+        """
+        A value node's list. Raises SubmitError when its values are invalid, and _NotSplit when
+        a widget it uses is wired from another node, so its values aren't known until it runs, or
+        for a local run, when the node makes more values than a local run names.
+        """
+        inputs = node.get("inputs") or {}
+        class_type = node["class_type"]
+        if class_type == TEXT_VALUES:
+            used: tuple[str, ...] = ("values",)
+        elif inputs.get("mode") == LIST:
+            used = ("mode", "values")
+        else:
+            used = ("mode", "start", "end", "step")
+        if any(_is_link(inputs.get(name)) for name in used):
+            raise _NotSplit
+        # ComfyUI names a local run's outputs while it queues the run, and a run of more than
+        # MAX_LOCAL_ITEMS keeps ComfyUI's names, so a longer list isn't read, and more values
+        # aren't named.
+        if self.local and used == ("mode", "values") and _list_length(inputs) > MAX_LOCAL_ITEMS:
+            raise _NotSplit
+        try:
+            if class_type == INT_VALUES:
+                items: list[Any] = int_values(*(inputs.get(name) for name in _NUMBER_INPUTS))
+            elif class_type == FLOAT_VALUES:
+                items = float_values(*(inputs.get(name) for name in _NUMBER_INPUTS))
+            else:
+                items = text_values(inputs.get("values"))
+        except ValueError as e:
+            raise SubmitError(f"{_title(node)} #{node_id}: {e}.") from None
+        if self.local and len(items) > MAX_LOCAL_ITEMS:
+            raise _NotSplit
+        if class_type == TEXT_VALUES:
+            # Text values are named by their line: the prompts would make long names.
+            numbers = [str(number) for number in range(1, len(items) + 1)]
+            return Source(node_id, class_type, numbers, numbers, items)
+        shown = [format_value(item) for item in items]
+        return Source(node_id, class_type, shown, shown, items)
 
     def create_list_source(self, node_id: str, node: dict[str, Any]) -> Source:
         inputs = node.get("inputs") or {}
@@ -529,7 +606,9 @@ class _Analyzer:
         class_type = str(node.get("class_type"))
         inputs = node.get("inputs") or {}
         source = None
-        if class_type == CREATE_LIST:
+        if class_type in VALUE_NODES:
+            source = self.value_source(node_id, node)
+        elif class_type == CREATE_LIST:
             source = self.create_list_source(node_id, node)
         elif class_type == FOLDER_LOADER:
             source = self.folder_source(node_id, node)
@@ -560,7 +639,13 @@ class _Analyzer:
     def name_sources(self, order: list[str]) -> None:
         """Names each list's task parameter after the field it changes: text, then text_2."""
         taken: set[str] = set()
-        fallback = {CREATE_LIST: "item", FOLDER_LOADER: "image"}
+        fallback = {
+            INT_VALUES: "int",
+            FLOAT_VALUES: "float",
+            TEXT_VALUES: "text",
+            CREATE_LIST: "item",
+            FOLDER_LOADER: "image",
+        }
         for node_id in order:
             source = self.sources[node_id]
             name = _identifier(self.field_name(node_id) or "") or fallback[source.class_type]
@@ -606,7 +691,7 @@ def _analyze(
     """
     Works out whether the lists that reach the Save nodes split into tasks that match a local
     run. With local, it's for naming a local run's outputs. attached is what a submission
-    attaches.
+    attaches. Raises SubmitError for a value node whose values are invalid.
     """
     analyzer = _Analyzer(workflow, input_dir, list_io, local, attached)
     analysis = _Analysis(analyzer)
@@ -758,6 +843,42 @@ def _create_lists(items: Sequence[Any], root: str, title: str, workflow: dict[st
     add(list(items), root)
 
 
+def _replace_value_nodes(analyzer: _Analyzer, kept: Iterable[str]) -> None:
+    """
+    Replaces the value nodes that aren't in kept with core Create List nodes that hold the same
+    values, so workers don't need the Deadline Cloud nodes, and removes the value nodes that
+    nothing uses.
+    """
+    workflow = analyzer.workflow
+    kept = set(kept)
+    replaced = [
+        node_id
+        for node_id, node in workflow.items()
+        if node.get("class_type") in DEADLINE_NODES and node_id not in kept
+    ]
+
+    def used(node_id: str) -> bool:
+        return any(
+            consumer in workflow
+            for (source, _), consumers in analyzer.consumers.items()
+            if source == node_id
+            for consumer, _ in consumers
+        )
+
+    # Removing one can leave the nodes before it unused.
+    while unused := [node_id for node_id in replaced if node_id in workflow and not used(node_id)]:
+        for node_id in unused:
+            del workflow[node_id]
+    for node_id in [node_id for node_id in replaced if node_id in workflow]:
+        node = workflow[node_id]
+        try:
+            source = analyzer.sources.get(node_id) or analyzer.value_source(node_id, node)
+        except _NotSplit:
+            raise SubmitError(CANT_SPLIT) from None
+        # The Create List takes the node's ID, so what it connects to stays connected.
+        _create_lists(source.items or [], node_id, _title(node), workflow)
+
+
 def _mark(analysis: _Analysis) -> None:
     """Marks the lists that the task script splits, with each task's values."""
     workflow = analysis.analyzer.workflow
@@ -772,6 +893,8 @@ def _mark(analysis: _Analysis) -> None:
                 NAMES_META: source.on_the_farm(source.names),
             }
         )
+        if source.items is not None:
+            meta[ITEMS_META] = source.items
         if source.files is not None:
             meta[FILES_META] = source.on_the_farm(source.files)
         if source.attached is not None:
@@ -810,6 +933,7 @@ def plan_tasks(
             plan.warnings.append(ONE_TASK_WARNING)
         elif analysis.order:
             plan.warnings.append(TEMPLATE_WARNING)
+        _replace_value_nodes(analyzer, ())
         # The job template runs it as one task, so the workflow names each run's outputs as a
         # local run names them, unless a list is a folder's images: the worker's Load Image (from
         # Folder) loads them in the order its own file system lists them, which needn't be this
@@ -822,6 +946,7 @@ def plan_tasks(
         raise SubmitError(OVER_THE_LIMITS)
     plan.parameters, plan.combination = _parameters(analysis)
     _mark(analysis)
+    _replace_value_nodes(analyzer, analysis.order)
     return plan
 
 

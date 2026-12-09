@@ -72,6 +72,7 @@ from .submit import (
 )
 from .tasks import (
     CREATE_LIST,
+    DEADLINE_NODES,
     SOURCE_NODES,
     Attached,
     TaskPlan,
@@ -160,7 +161,7 @@ class _Prepared:
     """What a workflow submits with, before the job bundle exists."""
 
     # How the workflow runs as tasks, with the workflow to submit: its lists marked when the
-    # template runs them as tasks.
+    # template runs them as tasks, and without the value nodes it doesn't split.
     tasks: TaskPlan
     # Job parameter values the submitter fills in. WorkflowFile isn't known until the bundle exists.
     values: dict[str, Any] = field(default_factory=dict)
@@ -214,7 +215,8 @@ def _installed_node_packs(workflow: dict[str, Any]) -> _InstalledNodes:
         import nodes
     except ImportError:
         return installed
-    for class_type in {node["class_type"] for node in workflow.values()}:
+    # The extension's own value nodes aren't attached: the task script replaces them.
+    for class_type in {node["class_type"] for node in workflow.values()} - set(DEADLINE_NODES):
         name = _custom_node_pack_name(nodes.NODE_CLASS_MAPPINGS.get(class_type))
         if name is None:
             continue

@@ -3124,6 +3124,46 @@ def test_jobs_give_tasks_only_to_the_folder_images_the_panel_attaches(comfy, mon
     assert images_in_tasks(body) == ["a", "b", "c"]
 
 
+def _int_values(start: int = 1, end: int = 4, **extra: Any) -> dict:
+    return {
+        "class_type": "DeadlineIntValues",
+        "inputs": {"mode": "Range", "start": start, "end": end, "step": 1, "values": ""},
+        **extra,
+    }
+
+
+def _values_workflow(**nodes: dict) -> dict:
+    """WORKFLOW with Int Values into KSampler's seed, whose images Save Image saves."""
+    workflow: dict[str, Any] = copy.deepcopy(WORKFLOW)
+    workflow["3"]["inputs"]["seed"] = ["5", 0]
+    workflow["9"]["inputs"]["images"] = ["3", 0]
+    return {**workflow, "5": _int_values(), **nodes}
+
+
+def test_jobs_run_each_value_as_a_task(comfy, monkeypatch):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    submitted = {"jobId": "job-1", "farmId": "farm-1", "queueId": "queue-1"}
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {"submit": [result(submitted)]})
+    workflow = _values_workflow(**{"5": _int_values(7, 9)})
+    status, body = run(post(comfy, {"workflow": workflow, "name": "seeds"}))
+    assert status == 202, body
+    bundle_dir = Path(body["job_bundle"])
+    # The node's values, rather than numbered items.
+    assert _task_space(bundle_dir) == {
+        "taskParameterDefinitions": [{"name": "seed", "type": "INT", "range": [7, 8, 9]}]
+    }
+    template = yaml.safe_load((bundle_dir / "template.yaml").read_text())
+    assert template["steps"][0]["script"]["actions"]["onRun"]["args"][-1] == (
+        "seed={{Task.Param.seed}}"
+    )
+    # The job's parameters are the template's: the values are task parameters.
+    assert not any(name.endswith("Items") or name == "seed" for name in sent_parameters(requests))
+    # Marked for the task script, which replaces it with each task's value.
+    sent = json.loads(Path(body["workflow_file"]).read_text())
+    assert sent["5"]["_meta"]["deadline_task"] == "seed"
+    assert sent["5"]["_meta"]["deadline_items"] == [7, 8, 9]
+
+
 def _many_lists(count: int) -> dict:
     workflow = _list_workflow(**{str(100 + i): _create_list(2) for i in range(count)})
     workflow["3"]["inputs"].update({f"field{i}": [str(100 + i), 0] for i in range(count)})
@@ -3151,7 +3191,7 @@ def test_jobs_over_deadline_clouds_limits_are_refused(comfy, monkeypatch, path, 
 
 ONE_TASK = (
     "This job runs as one task, because its lists can't be split into tasks that match a local "
-    "Run. To get a task for each item, connect the lists so they meet at one node."
+    "Run. To get a task for each value, connect the lists so they meet at one node."
 )
 
 
@@ -3181,6 +3221,28 @@ def test_lists_that_never_meet_run_as_one_task_with_a_warning(comfy, monkeypatch
     assert sent["7"] == workflow["7"]
 
 
+def test_value_nodes_in_lists_that_never_meet_are_create_lists_in_the_one_task(comfy, monkeypatch):
+    workflow = _values_workflow(
+        **{
+            "6": {"class_type": "KSampler", "inputs": {"seed": ["7", 0], "model": ["4", 0]}},
+            "7": _int_values(1, 3),
+            "10": {
+                "class_type": "SaveImage",
+                "inputs": {"filename_prefix": "b", "images": ["6", 0]},
+            },
+        }
+    )
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, body = run(post(comfy, {"workflow": workflow}))
+    assert status == 202, body
+    assert _task_space(Path(body["job_bundle"])) is None
+    assert ONE_TASK in body["warnings"]
+    sent = json.loads(Path(body["workflow_file"]).read_text())
+    # Workers don't need the value nodes.
+    assert {node["class_type"] for node in sent.values()} & {"DeadlineIntValues"} == set()
+    assert sent["7"]["inputs"] == {f"inputs.input{index}": index + 1 for index in range(3)}
+
+
 def _studio_step_with_task_parameters(comfy, monkeypatch) -> Path:
     template = yaml.safe_load(submit.JOB_TEMPLATE.read_text())
     template["steps"][0]["parameterSpace"] = {
@@ -3206,7 +3268,7 @@ def test_templates_that_cant_split_run_lists_in_one_task(comfy, monkeypatch, own
     assert status == 200, plan
     assert (
         "This job template can't split lists into tasks, so the job runs as one task. Use the "
-        "extension's job template to get a task for each item."
+        "extension's job template to get a task for each value."
     ) in plan["warnings"]
     status, body = run(post(comfy, {"workflow": _list_workflow()}))
     assert status == 202, body
@@ -3214,6 +3276,44 @@ def test_templates_that_cant_split_run_lists_in_one_task(comfy, monkeypatch, own
     assert yaml.safe_load(template) == yaml.safe_load(studio.read_text())
     sent = json.loads(Path(body["workflow_file"]).read_text())
     assert sent["5"] == _create_list()
+
+
+def test_templates_that_cant_split_run_value_nodes_as_create_lists(comfy, monkeypatch):
+    """Workers don't need the value nodes: the one task's workflow holds their values."""
+    use_basic_template(comfy, monkeypatch)
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, body = run(post(comfy, {"workflow": _values_workflow()}))
+    assert status == 202, body
+    sent = json.loads(Path(body["workflow_file"]).read_text())
+    assert sent["5"]["class_type"] == "CreateList"
+    assert list(sent["5"]["inputs"].values()) == [1, 2, 3, 4]
+
+
+def test_the_value_nodes_arent_attached_as_a_custom_node_pack(comfy, monkeypatch):
+    """They're this extension's own nodes, which the task script replaces on the workers."""
+    extension = write_pack(comfy.tmp_path / "custom_nodes" / "deadline-cloud-for-comfyui")
+    fake_nodes(
+        monkeypatch,
+        {
+            class_type: "custom_nodes.deadline-cloud-for-comfyui"
+            for class_type in ("DeadlineIntValues", "DeadlineFloatValues", "DeadlineTextValues")
+        },
+        {"deadline-cloud-for-comfyui": extension},
+    )
+    workflow = _values_workflow(
+        **{
+            "6": {"class_type": "CLIPTextEncode", "inputs": {"text": ["7", 0]}},
+            "7": {"class_type": "DeadlineTextValues", "inputs": {"values": "a\nb"}},
+        }
+    )
+    workflow["3"]["inputs"]["positive"] = ["6", 0]
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
+    assert status == 200, plan
+    assert plan["localNodes"] == []
+    status, body = run(post(comfy, {"workflow": workflow}))
+    assert status == 202, body
+    assert not (Path(body["job_bundle"]) / "local_nodes").exists()
 
 
 def _create_list_loaded(monkeypatch) -> None:
@@ -3238,6 +3338,17 @@ def test_a_local_run_names_its_outputs_like_the_jobs_tasks(comfy, monkeypatch):
     assert named["client_id"] == "tab-1"
 
 
+def test_a_local_run_names_value_nodes_outputs_with_their_values(comfy, monkeypatch):
+    """In core Create Lists, as for any list. The value node stays: this ComfyUI has it."""
+    _create_list_loaded(monkeypatch)
+    prompt = _values_workflow(**{"5": _int_values(7, 9)})
+    named = comfy.routes._name_local_run({"prompt": copy.deepcopy(prompt)})["prompt"]
+    names = named[named["9"]["inputs"]["filename_prefix"][0]]
+    assert names["class_type"] == "CreateList"
+    assert list(names["inputs"].values()) == [f"comfyui_seed-{seed}" for seed in (7, 8, 9)]
+    assert named["5"] == prompt["5"]
+
+
 @pytest.mark.parametrize(
     "prompt",
     [
@@ -3255,8 +3366,10 @@ def test_a_local_run_names_its_outputs_like_the_jobs_tasks(comfy, monkeypatch):
                 },
             }
         ),
+        # Invalid values: the node reports them when the prompt runs.
+        _values_workflow(**{"5": _int_values(4, 1, inputs={"mode": "Nope"})}),
     ],
-    ids=["no lists", "already named", "one task"],
+    ids=["no lists", "already named", "one task", "invalid values"],
 )
 @pytest.mark.parametrize("loaded", [True, False], ids=["", "Create List didn't load"])
 def test_a_local_run_keeps_comfyuis_names_otherwise(comfy, monkeypatch, prompt, loaded):
