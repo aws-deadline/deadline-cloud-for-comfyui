@@ -1131,12 +1131,13 @@ async def call_deadline_cloud(request: web.Request) -> web.Response:
     body = await _read_body(request)
     if isinstance(body, web.Response):
         return body
-    if command == "set-defaults":
-        try:
+    try:
+        _region(body)
+        if command == "set-defaults":
             # Only the checked IDs reach the CLI config, which the IDs also name sections of.
             body = _default_ids(body)
-        except SubmitError as e:
-            return _error(400, str(e))
+    except SubmitError as e:
+        return _error(400, str(e))
     try:
         result = await _run_bridge(
             command, body, LOGIN_TIMEOUT if command == "login" else BRIDGE_TIMEOUT
@@ -1156,10 +1157,25 @@ _DEFAULT_IDS = {
 }
 
 
+# What an AWS region looks like, such as us-west-2 or us-gov-west-1.
+_REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]{1,2}")
+
+
+def _region(body: dict[str, Any]) -> str:
+    """
+    The AWS region of the request's farm, which the panel has from the farm list, or "" when it
+    doesn't know it. The library then uses the region saved for the farm. Raises SubmitError.
+    """
+    value = body.get("region", "")
+    if not isinstance(value, str) or (value and not _REGION.fullmatch(value)):
+        raise SubmitError("region must be an AWS region, such as us-west-2, or empty.")
+    return value
+
+
 def _default_ids(body: dict[str, Any]) -> dict[str, str]:
     """
     The farm, queue and storage profile IDs to save as the defaults, each checked before any is
-    saved. An empty string clears that default. Raises SubmitError.
+    saved, with the farm's region. An empty string clears that default. Raises SubmitError.
     """
     ids: dict[str, str] = {}
     for key, (kind, pattern) in _DEFAULT_IDS.items():
@@ -1169,6 +1185,9 @@ def _default_ids(body: dict[str, Any]) -> dict[str, str]:
         if not isinstance(value, str) or (value and not pattern.fullmatch(value)):
             raise SubmitError(f"{key} must be a Deadline Cloud {kind} ID, or empty to clear it.")
         ids[key] = value
+    region = _region(body)
+    if region:
+        ids["region"] = region
     return ids
 
 
@@ -1416,6 +1435,7 @@ async def submit_job(request: web.Request) -> web.Response:
     if not (isinstance(farm_id, str) and farm_id and isinstance(queue_id, str) and queue_id):
         return _error(400, "Choose a farm and a queue.")
     try:
+        region = _region(body)
         config = load_config()
         settings = _string_map(body.get("settings"), "settings")
         check_job_settings(settings)
@@ -1445,6 +1465,9 @@ async def submit_job(request: web.Request) -> web.Response:
     storage_profile = body.get("storageProfileId")
     if isinstance(storage_profile, str):
         submission["storageProfileId"] = storage_profile
+    # The job goes to the farm's region, not the profile's, when the panel knows it.
+    if region:
+        submission["region"] = region
     try:
         process = await _bridge_process("submit", cli)
     except SubmitError as e:

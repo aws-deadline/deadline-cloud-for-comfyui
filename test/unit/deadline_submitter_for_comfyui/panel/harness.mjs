@@ -1453,6 +1453,30 @@ if (scenario === "host-form") {
   reset().listeners.click();
   result.reset = { ...shown(), sent: await sent() };
 }
+if (scenario === "farm-region") {
+  // The library lists farm-2 in another region than the profile's, with no name since the artist
+  // reaches it only through a queue membership.
+  api.handlers["/deadline/cloud/farms"] = async () => ({
+    farms: [
+      { farmId: "farm-1", displayName: "Farm", region: "us-west-2" },
+      { farmId: "farm-2", displayName: "farm-2", region: "eu-west-1" },
+    ],
+  });
+  await ui.loadAccount(true);
+  const before = api.calls.length;
+  await ui.selectFarm("farm-2");
+  await ui.selectQueue("queue-1");
+  await settle();
+  const regions = (path) =>
+    api.calls
+      .slice(before)
+      .filter((call) => call.path === path)
+      .map(({ body }) => body.region);
+  result.queues = regions("/deadline/cloud/queues");
+  result.queue = regions("/deadline/cloud/queue");
+  result.setDefaults = regions("/deadline/cloud/set-defaults");
+  result.submitted = (await submitAgain())?.region;
+}
 // Exits once the result is written. Node writes to a pipe asynchronously on macOS, so exiting
 // straight away would cut off a long result, such as a request with 5,000 files.
 process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0));

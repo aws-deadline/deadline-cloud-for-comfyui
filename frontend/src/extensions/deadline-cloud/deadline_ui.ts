@@ -20,6 +20,8 @@ interface Account {
 interface Farm {
   farmId: string;
   displayName: string;
+  // The AWS region the library found the farm in, or "" when it didn't say.
+  region?: string;
 }
 
 interface Queue {
@@ -553,6 +555,13 @@ async function loadFarms() {
   }
 }
 
+// The AWS region of a listed farm, so calls for it go there rather than to the profile's region.
+// "" when the farm isn't listed or the library didn't say, and then the library uses the region
+// saved for the farm.
+function farmRegion(farmId: string): string {
+  return state.farms?.find((farm) => farm.farmId === farmId)?.region ?? "";
+}
+
 // Identifies the farm and queue that queue details are for.
 function targetKey(farmId: string, queueId: string): string {
   return JSON.stringify([farmId, queueId]);
@@ -592,7 +601,7 @@ async function loadQueues() {
   state.queueError = null;
   refresh(...TARGET_SECTIONS);
   try {
-    const { queues } = await cloud<{ queues: Queue[] }>("queues", { farmId });
+    const { queues } = await cloud<{ queues: Queue[] }>("queues", { farmId, region: farmRegion(farmId) });
     // Each request runs its own bridge, so an earlier farm's answer can come last.
     if (state.farmId !== farmId) {
       return;
@@ -628,7 +637,7 @@ async function loadQueue() {
   state.queueError = null;
   refresh(...TARGET_SECTIONS);
   try {
-    const queue = await cloud<QueueDetails>("queue", { farmId, queueId });
+    const queue = await cloud<QueueDetails>("queue", { farmId, queueId, region: farmRegion(farmId) });
     if (!current()) {
       return;
     }
@@ -678,6 +687,7 @@ async function saveDefaults() {
   try {
     await cloud("set-defaults", {
       farmId: state.farmId,
+      region: farmRegion(state.farmId),
       queueId: state.queueId,
       storageProfileId: state.storageProfileId ?? "",
     });
@@ -1292,6 +1302,7 @@ export async function submit() {
       // The server sends this submission's events to this tab only.
       clientId: api.clientId,
       farmId: state.farmId,
+      region: farmRegion(state.farmId),
       queueId: state.queueId,
       storageProfileId: shownStorageProfileId(),
       ...request,

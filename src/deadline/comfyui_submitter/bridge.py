@@ -54,10 +54,15 @@ def emit(event: str, **data: Any) -> None:
 
 
 def _config(request: dict[str, Any]):
-    """The Deadline Cloud config, with the request's farm, queue and storage profile."""
+    """
+    The Deadline Cloud config, with the request's farm, its region, queue and storage profile. The
+    library sends each call for the farm to defaults.farm_region, or to the profile's region when
+    that isn't set.
+    """
     from deadline.client.config import config_file
 
     config = config_file.read_config()
+    # The farm comes first: the config keeps the region and queue under the farm's ID.
     for key, setting in (
         ("farmId", "defaults.farm_id"),
         ("queueId", "defaults.queue_id"),
@@ -65,7 +70,15 @@ def _config(request: dict[str, Any]):
     ):
         if key in request:
             config_file.set_setting(setting, str(request[key] or ""), config=config)
+    # No region means the panel doesn't know it, so the farm keeps the region saved for it.
+    if request.get("farmId") and request.get("region"):
+        config_file.set_setting("defaults.farm_region", str(request["region"]), config=config)
     return config
+
+
+def _farm(request: dict[str, Any]) -> dict[str, Any]:
+    """The request's farm and region, for a config that calls that farm's region."""
+    return {key: request[key] for key in ("farmId", "region") if key in request}
 
 
 def status(request: dict[str, Any]) -> dict[str, Any]:
@@ -107,7 +120,12 @@ def farms(request: dict[str, Any]) -> dict[str, Any]:
     response = api.list_farms(config=_config({}))
     return {
         "farms": [
-            {"farmId": farm["farmId"], "displayName": farm.get("displayName", farm["farmId"])}
+            {
+                "farmId": farm["farmId"],
+                "displayName": farm.get("displayName", farm["farmId"]),
+                # The library lists farms in every region, and tags each with the one it's in.
+                "region": farm.get("region") or "",
+            }
             for farm in response.get("farms", [])
         ]
     }
@@ -116,7 +134,7 @@ def farms(request: dict[str, Any]) -> dict[str, Any]:
 def queues(request: dict[str, Any]) -> dict[str, Any]:
     from deadline.client import api
 
-    response = api.list_queues(config=_config({}), farmId=request["farmId"])
+    response = api.list_queues(config=_config(_farm(request)), farmId=request["farmId"])
     return {
         "queues": [
             {"queueId": queue["queueId"], "displayName": queue.get("displayName", queue["queueId"])}
@@ -159,7 +177,7 @@ def queue(request: dict[str, Any]) -> dict[str, Any]:
     """
     from deadline.client import api
 
-    config = _config({})
+    config = _config(_farm(request))
     parameters = api.get_queue_parameter_definitions(
         farmId=request["farmId"], queueId=request["queueId"], config=config
     )
@@ -191,20 +209,23 @@ DEFAULT_IDS = {
     "queueId": re.compile(r"queue-[0-9a-f]{32}"),
     "storageProfileId": re.compile(r"sp-[0-9a-f]{32}"),
 }
+# What an AWS region looks like, such as us-west-2 or us-gov-west-1. An empty string is unknown.
+REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]{1,2}")
 
 
 def set_defaults(request: dict[str, Any]) -> dict[str, Any]:
     """
-    Saves the farm, queue and storage profile as the defaults. Every ID is checked before
-    anything is saved: the config names sections after the farm ID.
+    Saves the farm, its region, the queue and storage profile as the defaults. Every value is
+    checked before anything is saved: the config names sections after the farm ID.
     """
     from deadline.client.config import config_file
 
-    for key, pattern in DEFAULT_IDS.items():
+    for key, pattern in (*DEFAULT_IDS.items(), ("region", REGION)):
         value = request.get(key, "")
         if not isinstance(value, str) or (value and not pattern.fullmatch(value)):
-            raise ValueError(f"{key} isn't a Deadline Cloud ID.")
-    config_file.write_config(_config({key: request[key] for key in DEFAULT_IDS if key in request}))
+            raise ValueError(f"{key} isn't a Deadline Cloud ID or AWS region.")
+    keys = (*DEFAULT_IDS, "region")
+    config_file.write_config(_config({key: request[key] for key in keys if key in request}))
     return {}
 
 

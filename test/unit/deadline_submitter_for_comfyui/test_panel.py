@@ -274,6 +274,16 @@ def test_a_farm_or_queue_the_panel_doesnt_list_isnt_submitted_to(run_scenario):
     }
 
 
+def test_calls_for_a_farm_send_the_region_it_was_listed_in(run_scenario):
+    """A farm in another region than the profile's is called there, and saved with its region."""
+    assert run_scenario("farm-region") == {
+        "queues": ["eu-west-1"],
+        "queue": ["eu-west-1"],
+        "setDefaults": ["eu-west-1", "eu-west-1"],
+        "submitted": "eu-west-1",
+    }
+
+
 def test_switching_queues_forgets_the_previous_queues_details(run_scenario):
     """Nothing from queue 1, its parameters or its storage profile, is shown or sent to queue 2."""
     result = run_scenario("switch-queue")
