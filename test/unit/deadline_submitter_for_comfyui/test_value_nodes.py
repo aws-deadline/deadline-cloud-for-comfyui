@@ -44,7 +44,7 @@ def _fake_io() -> types.SimpleNamespace:
         ComfyNode=ComfyNode,
         Schema=types.SimpleNamespace,
         NodeOutput=NodeOutput,
-        **{name: kind(name) for name in ("Combo", "Int", "Float", "String")},
+        **{name: kind(name) for name in ("Combo", "Int", "Float", "String", "AnyType")},
     )
 
 
@@ -72,6 +72,7 @@ NAMES = {
     "DeadlineIntValues": "Int Values",
     "DeadlineFloatValues": "Float Values",
     "DeadlineTextValues": "Text Values",
+    "DeadlineCombineValues": "Combine Values",
 }
 
 
@@ -93,6 +94,23 @@ def test_the_nodes_keep_the_ids_and_widget_names_saved_workflows_use(nodes):
     # 64-bit seeds, as KSampler's seed takes them.
     assert inputs(nodes, "DeadlineIntValues")["end"].options["max"] == 2**64 - 1
     assert list(inputs(nodes, "DeadlineTextValues")) == ["values"]
+    combine = schema(nodes, "DeadlineCombineValues")
+    names = list("abcdefghijklmnop")
+    assert [declared.name for declared in combine.inputs] == names
+    assert [output.options.get("id") for output in combine.outputs] == names
+    assert combine.is_input_list is True
+    assert all(output.options["is_output_list"] for output in combine.outputs)
+
+
+def test_combine_values_outputs_every_combination_first_input_slowest(nodes):
+    """Each output is its own input's values: an input left empty doesn't shift the outputs."""
+    combine = nodes.NODE_CLASS_MAPPINGS["DeadlineCombineValues"]
+    outputs = combine.execute(a=[1, 2], c=[5.0, 6.5, 8.0]).outputs
+    assert len(outputs) == 16
+    assert outputs[0] == [1, 1, 1, 2, 2, 2]
+    assert outputs[1] == []
+    assert outputs[2] == [5.0, 6.5, 8.0] * 2
+    assert all(output == [] for output in outputs[3:])
 
 
 def test_the_extension_registers_the_value_nodes(nodes):

@@ -33,11 +33,13 @@ from .test_tasks import (
     LOADER,
     LONG_FIELDS,
     LONG_LINE,
+    combine,
     create_list,
     float_list,
     int_values,
     items,
     job_tasks,
+    long_combinations,
     long_values,
     prefixes,
     sampler,
@@ -1452,6 +1454,140 @@ def test_long_values_add_their_numbers_to_file_names_as_a_local_run_does(tmp_pat
     ]
 
 
+COMBINED = {
+    "1": LOADER,
+    "5": int_values(1, 2),
+    "6": float_list("5, 6.5, 8"),
+    "7": {"class_type": "DeadlineCombineValues", "inputs": {"a": ["5", 0], "b": ["6", 0]}},
+    "3": sampler(seed=["7", 0], cfg=["7", 1]),
+    "9": save(["3", 0]),
+}
+
+
+def test_combine_values_is_replaced_with_each_combinations_values(tmp_path):
+    results = run_planned(tmp_path, COMBINED)
+    ran = [workflow for _, _, workflow in results]
+    # Combine Values' outputs are its inputs, each a Create List of the task's value.
+    assert all(
+        w["3"]["inputs"]["seed"] == ["5", 0] and w["3"]["inputs"]["cfg"] == ["6", 0] for w in ran
+    )
+    assert [(w["5"], w["6"]) for w in ran] == [
+        (one_item(seed), one_item(cfg)) for seed in (1, 2) for cfg in (5.0, 6.5, 8.0)
+    ]
+    assert all(not class_types(workflow) & DEADLINE_NODES for workflow in ran)
+    # The task script and the local run's names come from separate code, which must agree.
+    named = tasks.name_local_outputs(COMBINED)
+    assert named is not None
+    assert [w["9"]["inputs"]["filename_prefix"] for w in ran] == prefixes(named, "9")
+
+
+def test_long_combinations_add_each_values_number_to_file_names_as_a_local_run_does(tmp_path):
+    """The number of each value in its own list, not the combination's."""
+    workflow = long_combinations()
+    results = run_planned(tmp_path, workflow)
+    assert [code for code, _, _ in results] == [0, 0, 0, 0], results
+    named = tasks.name_local_outputs(workflow)
+    assert named is not None
+    assert [ran["9"]["inputs"]["filename_prefix"] for _, _, ran in results] == prefixes(named, "9")
+    assert results[0][2]["9"]["inputs"]["filename_prefix"] == "ComfyUI_items-1-1"
+    first, second = LONG_FIELDS
+    assert f"Output files end in _items-1-1, for {first}, {second}." in results[0][1]
+
+
+def test_combinations_with_a_folders_images_load_each_tasks_image(tmp_path, monkeypatch):
+    """Each task has a folder of its own image and a Create List of its seed, as each of a local
+    run's combinations does. An image the job doesn't attach keeps its number, so a long image
+    name adds the number a local run gives it."""
+    input_dir = tmp_path / "input"
+    folder = input_dir / "products"
+    folder.mkdir(parents=True)
+    long_name = "x" * 120 + ".png"
+    listed = ["shoe.png", "hat.png", long_name]
+    for name in listed:
+        (folder / name).write_bytes(b"png")
+    real_listdir = os.listdir
+    monkeypatch.setattr(
+        tasks.os, "listdir", lambda path: listed if Path(path) == folder else real_listdir(path)
+    )
+    workflow = {
+        "1": LOADER,
+        "3": {"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        "5": int_values(1, 2),
+        "8": combine(a=["3", 0], b=["5", 0]),
+        "6": sampler(seed=["8", 1]),
+        "7": {"class_type": "ImageBlend", "inputs": {"image": ["8", 0], "image2": ["6", 0]}},
+        "9": save(["7", 0]),
+    }
+    attached = tasks.Attached.of([folder / "shoe.png", folder / long_name])
+    plan = tasks.plan_tasks(workflow, input_dir, attached=attached)
+    results = []
+    for number, values in enumerate(job_tasks(plan)):
+        work = tmp_path / f"task{number}"
+        work.mkdir()
+        results.append(run_task(work, copy.deepcopy(plan.workflow), values, input_dir=input_dir))
+    assert [code for code, _, _ in results] == [0, 0, 0, 0], results
+    named = tasks.name_local_outputs(workflow, input_dir)
+    assert named is not None
+    # The local run's names, but for the image the job doesn't attach.
+    assert [ran["9"]["inputs"]["filename_prefix"] for _, _, ran in results] == [
+        name for name in prefixes(named, "9") if "image-hat" not in name
+    ]
+    assert [ran["9"]["inputs"]["filename_prefix"] for _, _, ran in results[2:]] == [
+        "fox_items-3-1",
+        "fox_items-3-2",
+    ]
+    loaded = []
+    for number, (_, _, ran) in enumerate(results):
+        assert not class_types(ran) & DEADLINE_NODES
+        assert ran["7"]["inputs"]["image"] == ["3", 0]
+        assert ran["6"]["inputs"]["seed"] == ["5", 0]
+        assert ran["5"] == one_item(number % 2 + 1)
+        [images] = json.loads((tmp_path / f"task{number}" / "folders.json").read_text()).values()
+        loaded.extend(images)
+    assert loaded == ["shoe.png", "shoe.png", long_name, long_name]
+
+
+def test_a_job_that_combines_reads_the_session_only_when_it_splits_a_folder(tmp_path):
+    """As without Combine Values: a job whose tasks make folders of their own images reads its
+    inputs from the session's folder, and one that combines value nodes alone reads InputDir,
+    where core Load Image finds its image."""
+    with_folder = {
+        "1": LOADER,
+        "2": LOAD_FOX,
+        "3": {"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        "5": int_values(1, 2),
+        "7": combine(a=["3", 0], b=["5", 0]),
+        "6": sampler(seed=["7", 1]),
+        "4": {"class_type": "ImageBlend", "inputs": {"image": ["7", 0], "image2": ["2", 0]}},
+        "8": {"class_type": "ImageBlend", "inputs": {"image": ["4", 0], "image2": ["6", 0]}},
+        "9": save(["8", 0]),
+    }
+    values_alone = {
+        "1": LOADER,
+        "2": LOAD_FOX,
+        "3": float_list("5, 6.5"),
+        "5": int_values(1, 2),
+        "7": combine(a=["3", 0], b=["5", 0]),
+        "6": sampler(cfg=["7", 0], seed=["7", 1]),
+        "4": {"class_type": "ImageBlend", "inputs": {"image": ["6", 0], "image2": ["2", 0]}},
+        "9": save(["4", 0]),
+    }
+    for name, workflow in (("folder", with_folder), ("values", values_alone)):
+        inputs = _shared_inputs(tmp_path / name)
+        plan = tasks.plan_tasks(workflow, inputs)
+        assert plan.combination is not None, plan.warnings
+        session = tmp_path / name / "session"
+        session.mkdir()
+        launch = _run_enter_read_only(session, inputs, plan.workflow)
+        folder = session / "comfyui" / "input"
+        if workflow is with_folder:
+            assert launch[launch.index("--input-directory") + 1] == str(folder)
+            assert sorted(path.name for path in folder.iterdir()) == ["fox.png"]
+        else:
+            assert launch[launch.index("--input-directory") + 1] == str(inputs)
+            assert not list(folder.iterdir())
+
+
 def _create_list():
     return {
         "2": {"class_type": "PrimitiveString", "inputs": {"value": "a"}},
@@ -1769,6 +1905,13 @@ def _with_file(plan: tasks.TaskPlan, image: Any) -> dict:
         (lambda tmp_path: tasks.plan_tasks(PAIRED).workflow, {"seed": "1"}),
         # A value for a list the workflow doesn't have, which would otherwise run whole.
         (lambda tmp_path: _without_marks(_seeds_plan()), {"seed": "2"}),
+        # Combine Values' output whose input isn't connected.
+        (
+            lambda tmp_path: tasks.plan_tasks(
+                {**COMBINED, "3": sampler(seed=["7", 0], cfg=["7", 1], steps=["7", 2])}
+            ).workflow,
+            {"seed": "1", "cfg": "5.0"},
+        ),
         *[
             (
                 lambda tmp_path, image=image: _with_file(
@@ -1822,6 +1965,24 @@ def test_a_value_node_left_in_the_workflow_fails_on_a_worker_without_it(tmp_path
         "1": LOADER,
         "5": int_values(1, 3),
         "3": sampler(seed=["5", 0]),
+        "9": save(["3", 0]),
+    }
+    server, _ = _object_info_server()
+    try:
+        code, output, _ = run_task(tmp_path, workflow, port=server.server_port)
+    finally:
+        server.shutdown()
+    assert code == 1
+    assert MISMATCH in output
+
+
+def test_a_combine_values_left_in_the_workflow_fails_on_a_worker_without_it(tmp_path):
+    """A workflow that didn't come from the submitter can still have the node in it."""
+    workflow = {
+        "1": LOADER,
+        "5": {"class_type": "PrimitiveInt", "inputs": {"value": 3}},
+        "7": {"class_type": "DeadlineCombineValues", "inputs": {"a": ["5", 0]}},
+        "3": sampler(seed=["7", 0]),
         "9": save(["3", 0]),
     }
     server, _ = _object_info_server()

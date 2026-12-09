@@ -64,6 +64,15 @@ def test_value_nodes_are_only_as_tall_as_what_they_show(measured):
     assert measured["intCreated"]["height"] == measured["intCreated"]["content"]
     assert measured["intAdded"]["height"] == measured["intAdded"]["content"]
     assert measured["textCreated"]["height"] == measured["textCreated"]["content"]
+    # Combine Values defines 16 inputs and outputs, and a new one shows only a.
+    assert measured["combineDefined"]["height"] > measured["combineCreated"]["height"]
+    created = measured["combineCreated"]
+    assert created["inputs"] == ["a"] and created["outputs"] == ["a:*"]
+    assert created["height"] == created["content"]
+    assert measured["combineAdded"]["height"] == measured["combineAdded"]["content"]
+    # A workflow saved with a node taller than its slots, as an earlier build left it.
+    loaded = measured["combineLoadedTall"]
+    assert loaded["height"] == loaded["content"] < 400
 
 
 def test_a_pasted_value_node_in_list_mode_shows_its_list(measured):
@@ -91,3 +100,18 @@ def test_whats_wrong_with_a_nodes_values_is_drawn_in_comfyuis_error_red(measured
     assert colors["withTheme"] == ["'1' is repeated", "#ff4444"]
     assert colors["withoutTheme"] == ["'1' is repeated", "#E00"]
     assert colors["valid"] == ["2 values: 1, 2", "#999"]
+    # Combine Values makes at most 100,000 combinations, and says so.
+    assert colors["tooManyCombinations"] == ["More than 100,000 combinations", "#ff4444"]
+    assert colors["combinations"] == ["1,000 × 100 = 100,000 combinations", "#999"]
+
+
+def test_every_combine_values_slot_has_the_marker_of_a(measured):
+    """
+    The frontend draws a's input as an optional one (a hollow circle) and its output as a list (a
+    grid), from the node's definition. Every slot the extension adds is drawn the same, including
+    slots a workflow saved without markers.
+    """
+    assert measured["shapesCreated"] == {"inputs": ["a:7"], "outputs": ["a:6"]}
+    grown = {"inputs": ["a:7", "b:7", "c:7"], "outputs": ["a:6", "b:6", "c:6"]}
+    assert measured["shapesGrown"] == grown
+    assert measured["shapesRestored"] == grown

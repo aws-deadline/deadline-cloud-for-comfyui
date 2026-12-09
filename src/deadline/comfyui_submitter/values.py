@@ -1,15 +1,17 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """
-The values that the Int Values, Float Values and Text Values nodes produce. It doesn't import
-ComfyUI, so the nodes, the submitter's task planning and the tests share it.
-frontend/src/extensions/deadline-cloud/value_preview.ts follows the same rules for the preview
-line on each node.
+The values that the Int Values, Float Values and Text Values nodes produce, and what Combine Values
+makes of them. It doesn't import ComfyUI, so the nodes, the submitter's task planning and the
+tests share it. frontend/src/extensions/deadline-cloud/value_preview.ts follows the same rules
+for the preview line on each node.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -17,10 +19,12 @@ from typing import Any
 INT_VALUES = "DeadlineIntValues"
 FLOAT_VALUES = "DeadlineFloatValues"
 TEXT_VALUES = "DeadlineTextValues"
+COMBINE_VALUES = "DeadlineCombineValues"
 DISPLAY_NAMES = {
     INT_VALUES: "Int Values",
     FLOAT_VALUES: "Float Values",
     TEXT_VALUES: "Text Values",
+    COMBINE_VALUES: "Combine Values",
 }
 
 RANGE = "Range"
@@ -35,6 +39,8 @@ MAX_INT = 2**64 - 1
 FLOAT_LIMIT = 1e15
 # The most values one node makes. MAX_TASKS in tasks.py is lower, but a local run can make more.
 MAX_VALUES = 100_000
+# Combine Values' inputs and outputs, a to p.
+COMBINE_NAMES = tuple("abcdefghijklmnop")
 
 _INT = re.compile(r"[+-]?[0-9]+", re.ASCII)
 _FLOAT = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", re.ASCII)
@@ -45,6 +51,7 @@ _BLANK = re.compile(r"[ \t]*")
 # The submitter adds the node's name, as in "Int Values #12: '1.5' isn't a valid value.".
 NO_VALUES = "Type at least one value"
 TOO_MANY_VALUES = f"More than {MAX_VALUES:,} values"
+TOO_MANY_COMBINATIONS = f"More than {MAX_VALUES:,} combinations"
 # Widget values the widgets themselves don't allow, from API or hand-edited workflows.
 BAD_SETTINGS = "Check the node's settings"
 
@@ -177,6 +184,19 @@ def text_values(values: Any) -> list[str]:
         raise ValueError(NO_VALUES)
     _check_count(len(lines))
     return lines
+
+
+def combinations(lists: Sequence[Sequence[Any]]) -> list[list[Any]]:
+    """
+    Every combination of the lists' items, as one list per input: the first list changes slowest,
+    as in seed 1 with each cfg, then seed 2. Combine Values outputs these. Raises ValueError.
+    """
+    if not lists:
+        return []
+    if math.prod(len(items) for items in lists) > MAX_VALUES:
+        raise ValueError(TOO_MANY_COMBINATIONS)
+    rows = list(itertools.product(*lists))
+    return [[row[index] for row in rows] for index in range(len(lists))]
 
 
 def format_float(value: float) -> str:

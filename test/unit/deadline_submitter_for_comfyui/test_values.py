@@ -102,6 +102,21 @@ def test_text_values_are_one_per_line(text, expected):
     assert values.text_values(text) == expected
 
 
+def test_combinations_change_the_first_list_slowest():
+    """Seed 1 with each cfg, then seed 2, as one list per input."""
+    assert values.combinations([[1, 2], [5.0, 6.5, 8.0]]) == [
+        [1, 1, 1, 2, 2, 2],
+        [5.0, 6.5, 8.0, 5.0, 6.5, 8.0],
+    ]
+    assert values.combinations([["a"], [1, 2], ["x", "y"]]) == [
+        ["a", "a", "a", "a"],
+        [1, 1, 2, 2],
+        ["x", "y", "x", "y"],
+    ]
+    assert values.combinations([[3, 1]]) == [[3, 1]]
+    assert values.combinations([]) == []
+
+
 def test_value_nodes_have_a_limit_on_their_values():
     """A local Run can make more values than a job's 10,000 tasks, but not without bound."""
     limit = values.MAX_VALUES
@@ -112,6 +127,8 @@ def test_value_nodes_have_a_limit_on_their_values():
         values.int_values("Range", 0, 2**64 - 1, 1, "")
     with pytest.raises(ValueError):
         values.float_values("Range", 0.0, 1e15, 1e-9, "")
+    with pytest.raises(ValueError, match="^More than 100,000 combinations$"):
+        values.combinations([list(range(1000)), list(range(1000))])
 
 
 # Each node says what's wrong in a few words that fit on it.

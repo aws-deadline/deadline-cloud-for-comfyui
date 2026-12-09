@@ -69,8 +69,19 @@ def float_list(values: str) -> dict:
     }
 
 
+def float_range(start: float, end: float, step: float) -> dict:
+    return {
+        "class_type": "DeadlineFloatValues",
+        "inputs": {"mode": "Range", "start": start, "end": end, "step": step, "values": ""},
+    }
+
+
 def text_values(*lines: str) -> dict:
     return {"class_type": "DeadlineTextValues", "inputs": {"values": "\n".join(lines)}}
+
+
+def combine(**lists: list) -> dict:
+    return {"class_type": "DeadlineCombineValues", "inputs": dict(lists)}
 
 
 def sampler(**inputs: Any) -> dict:
@@ -164,8 +175,8 @@ def test_create_list_items_are_tasks():
 
 
 def test_two_lists_pair_in_order_repeating_the_shorter_ones_last():
-    """As ComfyUI runs them locally: 4 seeds with 3 cfgs make 4 tasks, without a warning, since
-    a local Run pairs them the same way."""
+    """As ComfyUI runs them locally: 4 seeds with 3 cfgs make 4 tasks, with a warning that they're
+    matched one to one, not in every combination."""
     plan = tasks.plan_tasks(
         workflow(
             n5=items(4),
@@ -175,12 +186,48 @@ def test_two_lists_pair_in_order_repeating_the_shorter_ones_last():
         )
     )
     assert plan.combination == "(seed, cfg)"
-    assert plan.warnings == []
+    assert plan.warnings == [tasks.PAIRING_WARNING]
     assert job_tasks(plan) == [
         {"seed": "1", "cfg": "1"},
         {"seed": "2", "cfg": "2"},
         {"seed": "3", "cfg": "3"},
         {"seed": "4", "cfg": "3"},
+    ]
+
+
+def test_combine_values_makes_every_combination_first_input_slowest():
+    plan = tasks.plan_tasks(
+        workflow(
+            n5=int_values(1, 4),
+            n6=float_list("5, 6.5, 8"),
+            n7=combine(a=["5", 0], b=["6", 0]),
+            n3=sampler(seed=["7", 0], cfg=["7", 1]),
+            n9=save(["3", 0]),
+        )
+    )
+    assert [parameter.name for parameter in plan.parameters] == ["seed", "cfg"]
+    assert plan.combination == "seed * cfg"
+    assert job_tasks(plan) == [
+        {"seed": str(seed), "cfg": cfg} for seed in (1, 2, 3, 4) for cfg in ("5.0", "6.5", "8.0")
+    ]
+
+
+def test_combine_values_orders_by_its_inputs_whatever_they_connect_to():
+    """b's list changes fastest, even though it's wired into an earlier field."""
+    plan = tasks.plan_tasks(
+        workflow(
+            n5=float_list("5, 6.5"),
+            n6=int_values(1, 2),
+            n7=combine(a=["6", 0], b=["5", 0]),
+            n3=sampler(cfg=["7", 1], seed=["7", 0]),
+            n9=save(["3", 0]),
+        )
+    )
+    assert job_tasks(plan) == [
+        {"seed": "1", "cfg": "5.0"},
+        {"seed": "1", "cfg": "6.5"},
+        {"seed": "2", "cfg": "5.0"},
+        {"seed": "2", "cfg": "6.5"},
     ]
 
 
@@ -228,6 +275,83 @@ def test_lists_planned_again_with_other_items_count_them_again():
         named = tasks.name_local_outputs(planned)
         assert named is not None
         assert len(prefixes(named, "9")) == max(count, 3)
+
+
+def test_lists_combined_before_another_node_make_every_combination():
+    prompt = workflow(
+        n5=text_values("p1", "p2", "p3"),
+        n7=int_values(1, 4),
+        n8=combine(a=["5", 0], b=["7", 0]),
+        n6=_encoded_prompts(["8", 0]),
+        n3=sampler(seed=["8", 1], positive=["6", 0]),
+        n9=save(["3", 0], "x"),
+    )
+    plan = tasks.plan_tasks(prompt)
+    assert job_tasks(plan) == [
+        {"text": str(line), "seed": str(seed)} for line in (1, 2, 3) for seed in (1, 2, 3, 4)
+    ]
+    named = tasks.name_local_outputs(prompt)
+    assert named is not None
+    assert prefixes(named, "9") == [
+        f"x_text-{line}_seed-{seed}" for line in (1, 2, 3) for seed in (1, 2, 3, 4)
+    ]
+
+
+def test_lists_meeting_outside_combine_values_warn_once_even_when_equal():
+    """The warning shows whenever lists are matched one to one, and never for one list or lists
+    that meet only through Combine Values."""
+    paired = workflow(
+        n5=int_values(1, 3),
+        n6=float_list("5, 6.5, 8"),
+        n3=sampler(seed=["5", 0], cfg=["6", 0]),
+        n9=save(["3", 0]),
+    )
+    plan = tasks.plan_tasks(paired)
+    assert plan.pairing_warning == tasks.PAIRING_WARNING
+    assert plan.warnings == [tasks.PAIRING_WARNING]
+    assert tasks.PAIRING_WARNING == (
+        "Your lists are matched one to one (first with first, second with second), not in every "
+        "combination. To run every combination, connect them through a Combine Values custom "
+        "node."
+    )
+    combined = workflow(
+        n5=int_values(1, 3),
+        n6=float_list("5, 6.5"),
+        n7=combine(a=["5", 0], b=["6", 0]),
+        n3=sampler(seed=["7", 0], cfg=["7", 1]),
+        n9=save(["3", 0]),
+    )
+    for unpaired in (SEEDS_INTO_SAMPLER, combined):
+        plan = tasks.plan_tasks(unpaired)
+        assert plan.pairing_warning is None and plan.warnings == []
+
+
+def test_combine_values_of_things_that_arent_lists_runs_once():
+    """As one item does: a list it meets isn't matched one to one with it, and a Save node that
+    only it reaches saves once, as one that no list reaches does. The task script resolves it."""
+    meets = workflow(
+        n5=int_values(1, 3),
+        n6={"class_type": "PrimitiveFloat", "inputs": {"value": 7.0}},
+        n8={"class_type": "PrimitiveInt", "inputs": {"value": 20}},
+        n7=combine(a=["6", 0], b=["8", 0]),
+        n3=sampler(seed=["5", 0], cfg=["7", 0], steps=["7", 1]),
+        n9=save(["3", 0], "Varied"),
+    )
+    apart = copy.deepcopy(meets)
+    apart["3"] = sampler(seed=["5", 0])
+    apart["4"] = sampler(cfg=["7", 0], steps=["7", 1])
+    apart["10"] = save(["4", 0], "Still")
+    for prompt in (meets, apart):
+        plan = tasks.plan_tasks(prompt)
+        assert job_tasks(plan) == [{"seed": "1"}, {"seed": "2"}, {"seed": "3"}]
+        assert plan.pairing_warning is None and plan.warnings == []
+        assert plan.workflow["7"]["_meta"][tasks.COMBINE_META] is True
+        named = tasks.name_local_outputs(prompt)
+        assert named is not None
+        assert prefixes(named, "9") == ["Varied_seed-1", "Varied_seed-2", "Varied_seed-3"]
+        if prompt is apart:
+            assert plan.workflow["10"]["_meta"][tasks.ONCE_META] is True
+            assert named["10"]["inputs"]["filename_prefix"] == "Still"
 
 
 def test_lists_into_fields_with_the_same_name_get_unique_names():
@@ -398,6 +522,23 @@ def test_a_folder_with_an_image_that_links_outside_is_named_as_a_local_run_loads
     assert named is not None
     assert prefixes(named, "9") == ["ComfyUI_image-a", "ComfyUI_image-out", "ComfyUI_image-c"]
 
+    combined = workflow(
+        n5={"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        n7=int_list("1, 2"),
+        n8=combine(a=["5", 0], b=["7", 0]),
+        n3=sampler(seed=["8", 1]),
+        n6={"class_type": "ImageBlend", "inputs": {"image": ["8", 0], "image2": ["3", 0]}},
+        n9=save(["6", 0]),
+    )
+    assert job_tasks(tasks.plan_tasks(combined, input_dir)) == [
+        {"image": image, "seed": seed} for image in ("a", "c") for seed in ("1", "2")
+    ]
+    named = tasks.name_local_outputs(combined, input_dir)
+    assert named is not None
+    assert prefixes(named, "9") == [
+        f"ComfyUI_image-{image}_seed-{seed}" for image in ("a", "out", "c") for seed in (1, 2)
+    ]
+
     paired = workflow(
         n5={"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
         n7=create_list(1, 2),
@@ -509,6 +650,35 @@ def test_a_folder_with_images_it_doesnt_attach_matched_with_a_list_runs_as_one_t
     ]
 
 
+def _combined_folder() -> dict:
+    """A folder's images through Combine Values with two seeds."""
+    return workflow(
+        n5={"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        n7=int_list("1, 2"),
+        n8=combine(a=["5", 0], b=["7", 0]),
+        n3=sampler(seed=["8", 1]),
+        n6={"class_type": "ImageBlend", "inputs": {"image": ["8", 0], "image2": ["3", 0]}},
+        n9=save(["6", 0]),
+    )
+
+
+def test_images_the_submission_doesnt_attach_arent_in_combinations(tmp_path, monkeypatch):
+    """Every other combination is as a local run makes it, so the job runs every combination of
+    the images it attaches, which keep their numbers."""
+    folder = tmp_path / "products"
+    _images(folder, "bag.png", "hat.png", "shoe.png")
+    _listed_as(monkeypatch, "products", ["bag.png", "hat.png", "shoe.png"])
+    attached = tasks.Attached.of([folder / "bag.png", folder / "shoe.png"])
+    plan = tasks.plan_tasks(_combined_folder(), tmp_path, attached=attached)
+    assert plan.combination == "image * seed"
+    assert job_tasks(plan) == [
+        {"image": image, "seed": seed} for image in ("bag", "shoe") for seed in ("1", "2")
+    ]
+    assert plan.workflow["5"]["_meta"][tasks.NUMBERS_META] == [1, 3]
+    assert plan.workflow["8"]["_meta"][tasks.COMBINE_META] is True
+    assert plan.warnings == [tasks.unattached_warning("products", ["hat.png"])]
+
+
 def test_value_nodes_matched_with_a_folder_in_one_task_are_create_lists_without_names(tmp_path):
     """As a Create List matched with a folder is: the worker loads the folder in its own order,
     so the runs can't be named in advance. Workers don't need the value nodes, whether the
@@ -523,7 +693,10 @@ def test_value_nodes_matched_with_a_folder_in_one_task_are_create_lists_without_
         n9=save(["6", 0]),
     )
     for plan, warnings in (
-        (tasks.plan_tasks(paired, tmp_path, split=False), [tasks.TEMPLATE_WARNING]),
+        (
+            tasks.plan_tasks(paired, tmp_path, split=False),
+            [tasks.PAIRING_WARNING, tasks.TEMPLATE_WARNING],
+        ),
         (
             tasks.plan_tasks(paired, tmp_path, attached=tasks.Attached.of([folder / "bag.png"])),
             [tasks.unattached_warning("products", ["hat.png"]), tasks.ONE_TASK_WARNING],
@@ -615,6 +788,35 @@ def test_long_values_add_their_numbers_to_file_names_as_items_do():
     assert plan.workflow["7"]["_meta"][tasks.ITEMS_META] == [LONG_LINE, "a red sports car"]
 
 
+def long_combinations() -> dict[str, dict]:
+    """Every combination of two lists of seeds into fields with long names: the combination of
+    their first seeds, of 20 digits, adds 108 bytes to file names."""
+    return workflow(
+        n5=int_list("18446744073709551615, 1"),
+        n6=int_list("18446744073709551614, 2"),
+        n7=combine(a=["5", 0], b=["6", 0]),
+        n3=sampler(**{LONG_FIELDS[0]: ["7", 0], LONG_FIELDS[1]: ["7", 1]}),
+        n9=save(["3", 0]),
+    )
+
+
+def test_long_combinations_add_each_values_number_to_file_names():
+    """A combination whose values would add more than 100 bytes adds the number of each value in
+    its own list, not the combination's."""
+    first, second = LONG_FIELDS
+    named = tasks.name_local_outputs(long_combinations())
+    assert named is not None
+    assert prefixes(named, "9") == [
+        "ComfyUI_items-1-1",
+        f"ComfyUI_{first}-18446744073709551615_{second}-2",
+        f"ComfyUI_{first}-1_{second}-18446744073709551614",
+        f"ComfyUI_{first}-1_{second}-2",
+    ]
+    plan = tasks.plan_tasks(long_combinations())
+    assert plan.combination == f"{first} * {second}"
+    assert not any(tasks.NUMBERS_META in plan.workflow[node_id]["_meta"] for node_id in "56")
+
+
 @pytest.mark.parametrize(
     "folder", ["absolute", "elsewhere/../products", "products/", "./products", "linked input"]
 )
@@ -674,7 +876,8 @@ def test_lists_in_branches_that_never_meet_run_as_one_task_unchanged():
     assert plan.warnings == [tasks.ONE_TASK_WARNING]
     assert tasks.ONE_TASK_WARNING == (
         "This job runs as one task, because its lists can't be split into tasks that match a "
-        "local Run. To get a task for each value, connect the lists so they meet at one node."
+        "local Run. To get a task for each value, connect the lists so they meet at one node, or "
+        "through Combine Values."
     )
     # Nothing is named, locally or on the farm.
     assert plan.workflow == prompt
@@ -703,6 +906,37 @@ def test_lists_in_branches_that_never_meet_run_as_one_task_without_the_nodes():
     assert create_list_values(plan.workflow, "6") == ["x, y", "z", "w"]
     # Nothing is named, locally or on the farm.
     assert plan.workflow["9"]["inputs"]["filename_prefix"] == "BranchA"
+
+
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        # Lists in branches that never meet.
+        {
+            "n7": combine(a=["5", 0], b=["6", 0]),
+            "n3": sampler(seed=["7", 0], cfg=["7", 1]),
+            "n9": save(["3", 0]),
+            "n20": int_list("7, 8, 9"),
+            "n4": sampler(seed=["20", 0]),
+            "n10": save(["4", 0], "Other"),
+        },
+        # A list used twice: directly and through Combine Values.
+        {
+            "n7": combine(a=["5", 0], b=["6", 0]),
+            "n3": sampler(seed=["5", 0], cfg=["7", 1]),
+            "n9": save(["3", 0]),
+        },
+    ],
+    ids=["branches", "used twice"],
+)
+def test_combine_values_in_a_workflow_that_cant_split_is_refused(nodes):
+    """Core nodes can't make its combinations, so a worker without it couldn't run them."""
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(workflow(n5=int_list("1, 2"), n6=float_list("5, 6.5"), **nodes))
+    assert str(raised.value) == (
+        "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they "
+        "meet at one node, or through Combine Values."
+    )
 
 
 def test_a_value_node_whose_values_arent_known_until_it_runs_is_refused():
@@ -803,6 +1037,25 @@ def _paired(count: int) -> dict[str, dict]:
         ((_many_lists(17), _many_lists(16)), 2),
         # 10,000 tasks in a job.
         ((_seeds(items(10_001)), _seeds(items(10_000))), 10_000),
+        (
+            (
+                workflow(
+                    n5=int_values(1, 101),
+                    n6=float_range(0.0, 9.9, 0.1),
+                    n7=combine(a=["5", 0], b=["6", 0]),
+                    n3=sampler(seed=["7", 0], cfg=["7", 1]),
+                    n9=save(["3", 0]),
+                ),
+                workflow(
+                    n5=int_values(1, 100),
+                    n6=float_range(0.0, 9.9, 0.1),
+                    n7=combine(a=["5", 0], b=["6", 0]),
+                    n3=sampler(seed=["7", 0], cfg=["7", 1]),
+                    n9=save(["3", 0]),
+                ),
+            ),
+            10_000,
+        ),
         # 1,024 values in a list that isn't a range of whole numbers.
         (
             (
@@ -814,7 +1067,7 @@ def _paired(count: int) -> dict[str, dict]:
         # Paired lists are listed task by task, and OpenJD lists at most 1,024 values.
         ((_paired(1025), _paired(1024)), 1024),
     ],
-    ids=["16 lists", "10,000 tasks", "1,024 values", "1,024 pairs"],
+    ids=["16 lists", "10,000 tasks", "10,000 combinations", "1,024 values", "1,024 pairs"],
 )
 def test_jobs_over_deadline_clouds_limits_are_refused(planned, tasks_at_the_limit):
     over, at = planned
@@ -902,6 +1155,25 @@ def test_a_template_that_cant_split_runs_value_nodes_as_core_create_lists():
     assert prefixes(plan.workflow, "9") == [f"ComfyUI_seed-{seed}" for seed in range(1, 13)]
 
 
+def test_combine_values_with_a_template_that_cant_split_is_refused():
+    """Core nodes can't make its combinations, so the job couldn't run as one task without it."""
+    combined = workflow(
+        n5=int_values(1, 2),
+        n6=float_list("5, 6.5"),
+        n7=combine(a=["5", 0], b=["6", 0]),
+        n3=sampler(seed=["7", 0], cfg=["7", 1]),
+        n9=save(["3", 0]),
+    )
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(combined, split=False)
+    assert str(raised.value) == (
+        "This job template can't split lists into tasks. Use the extension's job template to get "
+        "a task for each value."
+    )
+    # The extension's job template splits it.
+    assert len(job_tasks(tasks.plan_tasks(combined))) == 4
+
+
 def test_task_parameters_are_passed_as_arguments_not_written_into_the_script():
     plan = tasks.plan_tasks(_paired(2))
     template = tasks.add_task_parameters(TEMPLATE, plan)
@@ -985,6 +1257,48 @@ def test_a_local_run_doesnt_work_out_values_it_wont_name(monkeypatch):
     assert str(raised.value) == tasks.OVER_THE_LIMITS
 
 
+def test_combinations_are_counted_before_any_is_made(monkeypatch):
+    """Combine Values multiplies its lists, so a few short lists can make more combinations than
+    a local run names or a job runs. Neither makes them to find out: a local run keeps ComfyUI's
+    names, and submitting is refused."""
+    names = "abcd"
+    many = workflow(
+        **{f"n{10 + number}": int_values(1, 1000) for number in range(len(names))},
+        n7=combine(**{name: [str(10 + number), 0] for number, name in enumerate(names)}),
+        n3=sampler(**{f"field_{name}": ["7", number] for number, name in enumerate(names)}),
+        n9=save(["3", 0]),
+    )
+
+    def made(*args: Any) -> None:
+        raise AssertionError("The combinations were made")
+
+    monkeypatch.setattr(tasks, "_runs", made)
+    assert tasks.name_local_outputs(many) is None
+    for split in (True, False):
+        with pytest.raises(SubmitError) as raised:
+            tasks.plan_tasks(many, split=split)
+        assert str(raised.value) == (tasks.OVER_THE_LIMITS if split else tasks.TEMPLATE_REFUSAL)
+
+
+def test_a_local_run_names_every_combination_like_the_jobs_tasks():
+    prompt = workflow(
+        n5=int_values(1, 4),
+        n6=float_list("5, 6.5, 8"),
+        n7=combine(a=["5", 0], b=["6", 0]),
+        n3=sampler(seed=["7", 0], cfg=["7", 1]),
+        n9=save(["3", 0]),
+    )
+    named = tasks.name_local_outputs(prompt)
+    assert named is not None
+    assert prefixes(named, "9") == [
+        f"ComfyUI_seed-{seed}_cfg-{cfg}" for seed in (1, 2, 3, 4) for cfg in ("5.0", "6.5", "8.0")
+    ]
+    # Only the Save node's prefix changes.
+    assert {key: node for key, node in named.items() if key in prompt and key != "9"} == {
+        key: node for key, node in prompt.items() if key != "9"
+    }
+
+
 def test_a_local_run_adds_values_to_every_save_node():
     prompt = workflow(
         n5=create_list("a", "b"),
@@ -1024,8 +1338,16 @@ def test_a_local_run_adds_values_to_a_wired_prefix():
             n4=sampler(seed=["20", 0]),
             n10=save(["4", 0], "Other"),
         ),
+        # Combine Values of things that aren't lists runs once, and adds nothing.
+        workflow(
+            n5={"class_type": "PrimitiveInt", "inputs": {"value": 3}},
+            n7=combine(a=["5", 0]),
+            n3=sampler(seed=["7", 0]),
+            n6={"class_type": "PrimitiveString", "inputs": {"value": "wired"}},
+            n9=save(["3", 0], ["6", 0]),
+        ),
     ],
-    ids=["no lists", "one task"],
+    ids=["no lists", "one task", "no lists through combine values"],
 )
 def test_a_local_run_keeps_comfyuis_names_when_the_job_runs_one_task(prompt):
     assert tasks.name_local_outputs(prompt) is None

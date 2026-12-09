@@ -1,10 +1,10 @@
 specificationVersion: 'jobtemplate-2023-09'
 name: ComfyUI Workflow (comfy-cli)
 description: >
-  Runs a ComfyUI workflow headlessly with comfy-cli, as a task for each value of its lists. A job
-  environment starts ComfyUI once per session with comfy launch, loading the models and custom
-  nodes attached to the job, so every task in the session reuses the warm server. Each task sets
-  its values in the workflow and runs it with comfy run.
+  Runs a ComfyUI workflow headlessly with comfy-cli, as a task for each value of its lists, or
+  each combination. A job environment starts ComfyUI once per session with comfy launch, loading
+  the models and custom nodes attached to the job, so every task in the session reuses the warm
+  server. Each task sets its values in the workflow and runs it with comfy run.
 # Attach Custom Nodes is a BOOL parameter, which needs EXPR.
 extensions: ["EXPR"]
 
@@ -872,14 +872,23 @@ steps:
         # _meta keys: its task parameter, the parameter's value for each of its items, what file
         # names show for each, and each item's number when the job leaves some of them out. Workers
         # don't need the Deadline Cloud value nodes: each is replaced with a Create List of the
-        # task's value, which reaches its fields through a link, as in a local run.
+        # task's value, which reaches its fields through a link, as in a local run, and Combine
+        # Values with what its inputs then are.
         VALUE_NODES = ("DeadlineIntValues", "DeadlineFloatValues", "DeadlineTextValues")
+        COMBINE_OUTPUTS = "abcdefghijklmnop"
         # What file names show for each list's value in this task, by task parameter.
         shown = {}
         # The number, from 1, of each list's item in this task, by task parameter.
         numbers = {}
         # Each list's item in this task. The first task has the first item of every list.
         indices = []
+
+
+        def is_link(value):
+            return (
+                isinstance(value, list) and len(value) == 2
+                and isinstance(value[1], int) and not isinstance(value[1], bool)
+            )
 
 
         # This task's folders, removed when it ends, including when it's canceled.
@@ -943,6 +952,15 @@ steps:
             return os.path.relpath(folder, INPUT_DIR).replace(os.sep, "/")
 
 
+        def resolve(link, depth=0):
+            """What a link to Combine Values is in this task: the link or value of its input."""
+            source, output = str(link[0]), link[1]
+            if source not in combines or depth >= 64:
+                return link
+            upstream = workflow[source]["inputs"][COMBINE_OUTPUTS[output] if output >= 0 else ""]
+            return resolve(upstream, depth + 1) if is_link(upstream) else upstream
+
+
         try:
             for node_id, node in list(workflow.items()):
                 meta = node.get("_meta") or {}
@@ -984,11 +1002,23 @@ steps:
             # run whole in every task.
             if shown.keys() != TASK_VALUES.keys():
                 raise ValueError(sorted(TASK_VALUES))
+            combines = {
+                node_id for node_id, node in workflow.items()
+                if (node.get("_meta") or {}).get("deadline_combine") is True
+            }
+            for node_id, node in workflow.items():
+                if node_id not in combines:
+                    inputs = node.get("inputs", {})
+                    for key, value in list(inputs.items()):
+                        if is_link(value):
+                            inputs[key] = resolve(value)
+            for node_id in combines:
+                del workflow[node_id]
         except (AttributeError, IndexError, KeyError, TypeError, ValueError):
             fail(MISMATCH)
         # The ComfyUI Submitter replaces the value nodes it doesn't split with core Create List nodes.
         if any(
-            node.get("class_type") in VALUE_NODES
+            node.get("class_type") in (*VALUE_NODES, "DeadlineCombineValues")
             and not has_node(node["class_type"])
             for node in workflow.values()
         ):

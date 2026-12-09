@@ -125,6 +125,24 @@ def test_previews_say_what_the_node_makes(call, class_type, widgets, shown):
     assert preview(call, class_type, *widgets) == shown
 
 
+@pytest.mark.parametrize(
+    "counts, shown",
+    [
+        ([4, 3], "4 × 3 = 12 combinations"),
+        ([1000, 20], "1,000 × 20 = 20,000 combinations"),
+        # As many as the node makes, and more, which it refuses as values.py does.
+        ([1000, 100], "1,000 × 100 = 100,000 combinations"),
+        ([1000, 101], "More than 100,000 combinations"),
+        ([4, None], "4 × ? combinations"),
+        ([4], "4 combinations"),
+        ([], "Connect two or more lists"),
+    ],
+)
+def test_combine_values_previews_its_combinations(call, counts, shown):
+    [result] = call(("combinePreview", [counts]))
+    assert result == {"value": shown}
+
+
 # Widget values that the preview and the nodes must read alike, including ones they refuse.
 INT_CASES = [
     ["Range", 1, 4, 1, ""],

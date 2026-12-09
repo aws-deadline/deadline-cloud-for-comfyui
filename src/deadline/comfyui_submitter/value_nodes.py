@@ -1,10 +1,11 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """
 The Deadline Cloud value nodes. Each outputs a ComfyUI list, so a local run runs the workflow once
-for each value, as ComfyUI does with lists, and a Deadline Cloud job runs each value as its own
-task. Workers don't need these nodes: the job's task script replaces them with each task's values.
-The frontend extension in frontend/src/extensions/deadline-cloud/deadline_values.ts hides the
-widgets of the mode that isn't chosen, and shows each node's preview line.
+for each value, as ComfyUI does with lists, and a Deadline Cloud job runs each value, or each
+combination of values, as its own task. Workers don't need these nodes: the job's task script
+replaces them with each task's values. The frontend extension in
+frontend/src/extensions/deadline-cloud/deadline_values.ts hides the widgets of the mode that isn't
+chosen, shows each node's preview line, and grows Combine Values' slots.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from typing import Any
 from comfy_api.latest import io
 
 from .values import (
+    COMBINE_NAMES,
+    COMBINE_VALUES,
     DISPLAY_NAMES,
     FLOAT_LIMIT,
     FLOAT_VALUES,
@@ -23,6 +26,7 @@ from .values import (
     MODES,
     RANGE,
     TEXT_VALUES,
+    combinations,
     float_values,
     int_values,
     text_values,
@@ -139,10 +143,40 @@ class DeadlineTextValues(io.ComfyNode):
         return io.NodeOutput(text_values(values))
 
 
+class DeadlineCombineValues(io.ComfyNode):
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id=COMBINE_VALUES,
+            display_name=DISPLAY_NAMES[COMBINE_VALUES],
+            category=CATEGORY,
+            description=(
+                "Every combination of two or more lists. Each output is its input's values, "
+                "repeated so that the outputs together make every combination, the first input "
+                "changing slowest. Each combination runs as its own task on Deadline Cloud."
+            ),
+            search_aliases=["every combination", "cartesian product", "grid", *SEARCH_ALIASES],
+            is_input_list=True,
+            inputs=[io.AnyType.Input(name, optional=True) for name in COMBINE_NAMES],
+            outputs=[
+                io.AnyType.Output(id=name, display_name=name, is_output_list=True)
+                for name in COMBINE_NAMES
+            ],
+        )
+
+    @classmethod
+    def execute(cls, **lists: Any) -> io.NodeOutput:
+        connected = [name for name in COMBINE_NAMES if lists.get(name) is not None]
+        columns = dict(zip(connected, combinations([list(lists[name]) for name in connected])))
+        # An output whose input isn't connected has no values.
+        return io.NodeOutput(*(columns.get(name, []) for name in COMBINE_NAMES))
+
+
 VALUE_NODE_CLASSES: dict[str, type[io.ComfyNode]] = {
     INT_VALUES: DeadlineIntValues,
     FLOAT_VALUES: DeadlineFloatValues,
     TEXT_VALUES: DeadlineTextValues,
+    COMBINE_VALUES: DeadlineCombineValues,
 }
 
 NODE_CLASS_MAPPINGS: dict[str, Any] = dict(VALUE_NODE_CLASSES)

@@ -3,6 +3,7 @@
 // register, and a graph whose nodes the harness adds.
 export const app = {
   extensions: [],
+  configuringGraph: false,
   graph: { _nodes: [], extra: {} },
   registerExtension(extension) {
     app.extensions.push(extension);

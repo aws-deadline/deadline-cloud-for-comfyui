@@ -44,7 +44,21 @@ declare module "*/scripts/app.js" {
     function: () => void;
   }
 
-  // The parts of LiteGraph's nodes and widgets that the value nodes' extension uses.
+  // The parts of LiteGraph's nodes, slots and widgets that the value nodes' extension uses.
+  export type SlotType = string | number;
+
+  export interface NodeSlot {
+    name: string;
+    type: SlotType;
+    label?: string;
+    // How the slot's marker is drawn, such as RenderShape.HollowCircle (7) for an optional input
+    // and LiteGraph.GRID_SHAPE (6) for a list output.
+    shape?: number;
+    // An input's link, and an output's links, by link ID.
+    link?: number | null;
+    links?: number[] | null;
+  }
+
   export interface NodeWidget {
     name: string;
     type?: string;
@@ -65,12 +79,21 @@ declare module "*/scripts/app.js" {
     comfyClass?: string;
     title?: string;
     size: [number, number];
+    inputs: NodeSlot[];
+    outputs: NodeSlot[];
     widgets?: NodeWidget[];
     graph?: Graph | null;
+    addInput(name: string, type: SlotType, extra?: Partial<NodeSlot>): NodeSlot;
+    addOutput(name: string, type: SlotType, extra?: Partial<NodeSlot>): NodeSlot;
+    removeInput(slot: number): void;
+    removeOutput(slot: number): void;
     addCustomWidget(widget: NodeWidget): NodeWidget;
+    getInputNode(slot: number): GraphNode | null;
+    getInputLink(slot: number): { origin_id: number | string; origin_slot: number; type?: SlotType } | null;
     computeSize(): [number, number];
     setSize(size: [number, number]): void;
     setDirtyCanvas(foreground: boolean, background?: boolean): void;
+    onConnectionsChange?: (...args: unknown[]) => unknown;
     // Called once the node is in a graph.
     onAdded?: (...args: unknown[]) => unknown;
     onConfigure?: (...args: unknown[]) => unknown;
@@ -112,6 +135,8 @@ declare module "*/scripts/app.js" {
     extensionManager: ExtensionManager;
     // The open workflow. ComfyUI saves its extra with it.
     graph: Graph & { extra: Record<string, unknown> };
+    // Whether a workflow is being loaded, when restoring its links calls connection callbacks.
+    configuringGraph?: boolean;
     registerExtension(extension: ComfyExtension): void;
     graphToPrompt(): Promise<GraphPrompt>;
   }

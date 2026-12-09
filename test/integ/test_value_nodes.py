@@ -18,7 +18,7 @@ from conftest import ComfyUI, open_panel, open_popover
 from graphs import Node, build_graph, node_layout, node_preview, set_widget
 from image_checks import value_color
 from playwright.sync_api import Page, expect
-from task_checks import CFG, Case, check_tasks_on_the_farm, png, sampler_graph
+from task_checks import CFG, TEXT, Case, check_tasks_on_the_farm, png, sampler_graph
 
 # The prompts of the approved mock's Text Values: three lines, each with commas.
 PROMPTS = [
@@ -32,6 +32,14 @@ def int_range(start: int, end: int, step: int = 1) -> Node:
     return Node("DeadlineIntValues", {"mode": "Range", "start": start, "end": end, "step": step})
 
 
+def int_list(values: str) -> Node:
+    return Node("DeadlineIntValues", {"mode": "List", "values": values})
+
+
+def float_range(start: float, end: float, step: float) -> Node:
+    return Node("DeadlineFloatValues", {"mode": "Range", "start": start, "end": end, "step": step})
+
+
 def float_list(values: str) -> Node:
     return Node("DeadlineFloatValues", {"mode": "List", "values": values})
 
@@ -40,12 +48,49 @@ def text_values(lines: list[str]) -> Node:
     return Node("DeadlineTextValues", {"values": "\n".join(lines)})
 
 
+def number(value: float) -> str:
+    """A float as file names and Deadline Cloud monitor show it: with at least one decimal."""
+    return repr(float(value))
+
+
 SEEDS = [1, 2, 3, 4]
+# Int Values, List: comma-separated, with a seed only 64 bits hold, as KSampler's can.
+BIG_SEEDS = [1, 2, 2**64 - 1]
+# Float Values' Range 5.0 to 6.0 in steps of 0.5, each shown with a decimal.
+HALVES = [5.0, 5.5, 6.0]
 
 CASES = [
+    # Combine Values: every combination, with the first input changing slowest. Each list is
+    # named by the field it connects to, through Combine Values. The seeds are an Int Values list
+    # with a 64-bit seed, and the cfg values a Float Values range, worked out without
+    # floating-point drift.
+    Case(
+        "combine",
+        *sampler_graph(
+            "Combine",
+            {
+                "seeds": int_list(", ".join(str(seed) for seed in BIG_SEEDS)),
+                "cfgs": float_range(5.0, 6.0, 0.5),
+                "combine": Node("DeadlineCombineValues"),
+            },
+            [
+                ("seeds", 0, "combine", "a"),
+                ("cfgs", 0, "combine", "b"),
+                ("combine", "a", "sampler", "seed"),
+                ("combine", "b", "sampler", "cfg"),
+            ],
+        ),
+        tasks=[{"seed": str(seed), "cfg": number(cfg)} for seed in BIG_SEEDS for cfg in HALVES],
+        images=[
+            (png("Combine", f"seed-{seed}", f"cfg-{number(cfg)}"), value_color(seed, cfg, TEXT))
+            for seed in BIG_SEEDS
+            for cfg in HALVES
+        ],
+    ),
     # Lists that meet indirectly: the prompts reach the sampler through a text encoder, as
     # CLIP Text Encode's conditioning reaches KSampler's positive, and meet the seeds there.
-    # ComfyUI pairs them in order, the 3 prompts repeating the last for the 4th seed.
+    # ComfyUI pairs them in order, the 3 prompts repeating the last for the 4th seed, and the
+    # panel warns that they're matched one to one.
     Case(
         "indirect",
         *sampler_graph(
@@ -61,6 +106,7 @@ CASES = [
                 ("encode", 0, "sampler", "positive"),
             ],
         ),
+        paired=True,
         tasks=[{"seed": str(seed), "text": str(line)} for seed, line in zip(SEEDS, [1, 2, 3, 3])],
         images=[
             (
@@ -121,6 +167,7 @@ VALUE_NODES = {
     "DeadlineIntValues": "Int Values",
     "DeadlineFloatValues": "Float Values",
     "DeadlineTextValues": "Text Values",
+    "DeadlineCombineValues": "Combine Values",
 }
 
 
@@ -159,3 +206,36 @@ def test_value_nodes_show_what_they_make(page: Page, comfy: ComfyUI) -> None:
     # A node says what's wrong with its values.
     set_widget(page, ids["seeds"], "values", "42, 7, 42")
     assert node_preview(page, ids["seeds"]) == "'42' is repeated"
+
+
+def test_combine_values_grows_its_slots(page: Page, comfy: ComfyUI) -> None:
+    """Combine Values adds a slot for each list connected, with an output typed like it, and
+    counts the combinations its lists make, updated as they're edited."""
+    ids = build_graph(
+        page,
+        {
+            "seeds": int_range(1, 4),
+            "cfgs": float_list("5, 6.5, 8"),
+            "combine": Node("DeadlineCombineValues"),
+        },
+        [("seeds", 0, "combine", "a"), ("cfgs", 0, "combine", "b")],
+    )
+    assert node_preview(page, ids["combine"]) == "4 × 3 = 12 combinations"
+    # A new empty slot after each connected list, and an output typed like each input.
+    page.wait_for_function(
+        "(id) => window.app.graph.getNodeById(Number(id)).inputs.length === 3", arg=ids["combine"]
+    )
+    assert node_layout(page, ids["combine"]) == {
+        "inputs": ["a", "b", "c"],
+        "outputs": [["a", "INT"], ["b", "FLOAT"], ["c", "*"]],
+        "hidden": [],
+    }
+    # The count follows the lists' widgets as they're edited.
+    set_widget(page, ids["seeds"], "end", 6)
+    assert node_preview(page, ids["combine"]) == "6 × 3 = 18 combinations"
+    set_widget(page, ids["seeds"], "mode", "List")
+    set_widget(page, ids["seeds"], "values", "42, 1234, 9001")
+    assert node_preview(page, ids["combine"]) == "3 × 3 = 9 combinations"
+    # Combine Values can't count a list whose values are wrong.
+    set_widget(page, ids["seeds"], "values", "42, 7, 42")
+    assert node_preview(page, ids["combine"]) == "? × 3 combinations"

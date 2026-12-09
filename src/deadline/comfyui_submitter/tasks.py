@@ -4,12 +4,12 @@ Plans how a workflow's lists run as Deadline Cloud tasks. A list is the values o
 Float Values or Text Values node, the items of a core Create List, or the images that a core Load
 Image (from Folder) loads. Locally, ComfyUI runs the nodes after a list once for each item, all in
 one queued run, and a node that two lists meet at pairs them in order, repeating the shorter
-list's last item.
+list's last item. Combine Values makes every combination of its lists instead.
 
-The farm renders exactly what a local run renders, split into tasks: each item is a task of the
-job's RunWorkflow step, and its values are added to every Save node's file name prefix, locally
-too, so the names match. A workflow whose lists can't be split that way, such as lists in branches
-that never meet, runs as one task, as it would locally.
+The farm renders exactly what a local run renders, split into tasks: each item, or each
+combination, is a task of the job's RunWorkflow step, and its values are added to every Save
+node's file name prefix, locally too, so the names match. A workflow whose lists can't be split
+that way, such as lists in branches that never meet, runs as one task, as it would locally.
 
 It doesn't import ComfyUI. The caller says which node types take or make whole lists.
 """
@@ -37,6 +37,8 @@ from .submit import (
     without_submitter_meta,
 )
 from .values import (
+    COMBINE_NAMES,
+    COMBINE_VALUES,
     DISPLAY_NAMES,
     FLOAT_VALUES,
     INT_VALUES,
@@ -53,7 +55,7 @@ FOLDER_LOADER = "LoadImageDataSetFromFolder"
 # The images Load Image (from Folder) loads, by the end of their names in lowercase.
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 VALUE_NODES = (INT_VALUES, FLOAT_VALUES, TEXT_VALUES)
-DEADLINE_NODES = VALUE_NODES
+DEADLINE_NODES = (*VALUE_NODES, COMBINE_VALUES)
 SOURCE_NODES = (*VALUE_NODES, CREATE_LIST, FOLDER_LOADER)
 
 # OpenJD allows 16 task parameters in a step.
@@ -85,13 +87,32 @@ CONNECTED_FIELD = (
     "a field it uses is connected to another node, so Deadline Cloud can't make a task for each "
     "value. Type the values on the node."
 )
+# A Combine Values in a workflow whose lists can't be split, which core nodes can't make the
+# combinations of: lists in branches that never meet, or a list used both directly and through
+# Combine Values.
+CANT_SPLIT = (
+    "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they meet "
+    "at one node, or through Combine Values."
+)
 ONE_TASK_WARNING = (
     "This job runs as one task, because its lists can't be split into tasks that match a local "
-    "Run. To get a task for each value, connect the lists so they meet at one node."
+    "Run. To get a task for each value, connect the lists so they meet at one node, or through "
+    "Combine Values."
+)
+# A Combine Values in a job that runs as one task because its job template can't split, which
+# core nodes can't make the combinations of.
+TEMPLATE_REFUSAL = (
+    "This job template can't split lists into tasks. Use the extension's job template to get a "
+    "task for each value."
 )
 TEMPLATE_WARNING = (
     "This job template can't split lists into tasks, so the job runs as one task. Use the "
     "extension's job template to get a task for each value."
+)
+# The panel's warning, in the side panel and the quick submit popover, when lists run in pairs.
+PAIRING_WARNING = (
+    "Your lists are matched one to one (first with first, second with second), not in every "
+    "combination. To run every combination, connect them through a Combine Values custom node."
 )
 
 
@@ -154,6 +175,7 @@ ITEMS_META = "deadline_items"
 FILES_META = "deadline_files"
 # Each item's number, from 1, when the job leaves some of a list's items out.
 NUMBERS_META = "deadline_numbers"
+COMBINE_META = "deadline_combine"
 # On a Save node that no list reaches: only the first task saves it, with ComfyUI's own names.
 ONCE_META = "deadline_once"
 # Marks the nodes the submitter adds, so a prompt it changed isn't named again.
@@ -195,13 +217,25 @@ class Leaf:
 
 
 @dataclass(frozen=True)
+class Const:
+    """Something that isn't a list, wired into Combine Values: one item."""
+
+
+@dataclass(frozen=True)
 class Zip:
     """Lists that meet at a node, paired in order: the shorter ones repeat their last item."""
 
-    parts: tuple[Leaf, ...]
+    parts: tuple[Shape, ...]
 
 
-Shape = Leaf | Zip
+@dataclass(frozen=True)
+class Product:
+    """Combine Values: every combination of its lists, the first changing slowest."""
+
+    parts: tuple[Shape, ...]
+
+
+Shape = Leaf | Const | Zip | Product
 
 
 class _NotSplit(Exception):
@@ -271,6 +305,8 @@ class TaskPlan:
     # The OpenJD combination expression, when there's more than one parameter.
     combination: str | None = None
     warnings: list[str] = field(default_factory=list)
+    # PAIRING_WARNING when lists run in pairs, which warnings has too, or None.
+    pairing_warning: str | None = None
 
 
 def _is_link(value: Any) -> TypeGuard[list[Any]]:
@@ -306,8 +342,11 @@ class _Sizes:
     def __call__(self, shape: Shape) -> int:
         if isinstance(shape, Leaf):
             return self.counts[shape.source]
+        if isinstance(shape, Const):
+            return 1
         if shape not in self._memo:
-            self._memo[shape] = max(self(part) for part in shape.parts)
+            sizes = [self(part) for part in shape.parts]
+            self._memo[shape] = max(sizes) if isinstance(shape, Zip) else math.prod(sizes)
         return self._memo[shape]
 
 
@@ -315,28 +354,44 @@ def _indices(shape: Shape, run: int, out: dict[str, int], size: _Sizes) -> None:
     """Adds the item of each list that a run uses to out."""
     if isinstance(shape, Leaf):
         out[shape.source] = run
-    else:
+    elif isinstance(shape, Zip):
         for part in shape.parts:
             _indices(part, min(run, size(part) - 1), out, size)
+    elif isinstance(shape, Product):
+        for part in reversed(shape.parts):
+            count = size(part)
+            _indices(part, run % count, out, size)
+            run //= count
 
 
 def _leaves(shape: Shape) -> list[str]:
-    """The lists in a shape, in order."""
+    """The lists in a shape, in order, as often as they're in it."""
     if isinstance(shape, Leaf):
         return [shape.source]
-    return [part.source for part in shape.parts]
+    if isinstance(shape, Const):
+        return []
+    return [source for part in shape.parts for source in _leaves(part)]
 
 
 def _zip(shapes: Iterable[Shape]) -> Shape | None:
     """Lists meeting at a node. Nested pairings flatten, and the same one counts once."""
-    parts: list[Leaf] = []
+    parts: list[Shape] = []
     for shape in shapes:
         for part in shape.parts if isinstance(shape, Zip) else (shape,):
             if part not in parts:
                 parts.append(part)
+    # Combine Values of things that aren't lists makes one item, which a list it meets repeats.
+    parts = [part for part in parts if not isinstance(part, Const)] or parts
     if not parts:
         return None
     return parts[0] if len(parts) == 1 else Zip(tuple(parts))
+
+
+def _only_combined(shape: Shape) -> bool:
+    """Whether a shape's lists meet only through Combine Values, which OpenJD multiplies."""
+    if isinstance(shape, Zip):
+        return False
+    return not isinstance(shape, Product) or all(_only_combined(part) for part in shape.parts)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -566,7 +621,7 @@ class _Analyzer:
         if not isinstance(node, dict):
             return None
         class_type = str(node.get("class_type"))
-        if class_type not in SOURCE_NODES:
+        if class_type not in (*SOURCE_NODES, COMBINE_VALUES):
             _, outputs = self.list_io(class_type)
             # A list that Deadline Cloud doesn't know the items of.
             if output < len(outputs) and outputs[output]:
@@ -619,6 +674,19 @@ class _Analyzer:
             self.sources[node_id] = source
             self.size.counts[node_id] = source.count
             return Leaf(node_id)
+        if class_type == COMBINE_VALUES:
+            parts: list[Shape] = []
+            for name in COMBINE_NAMES:
+                value = inputs.get(name)
+                if _is_link(value):
+                    shape = self.output_shape(str(value[0]), value[1])
+                    parts.append(Const() if shape is None else shape)
+            if not parts:
+                raise _NotSplit
+            # Of things that aren't lists, it makes one item.
+            if all(isinstance(part, Const) for part in parts):
+                return Const()
+            return parts[0] if len(parts) == 1 else Product(tuple(parts))
         shapes = [
             shape
             for value in inputs.values()
@@ -632,10 +700,15 @@ class _Analyzer:
 
     # Names
 
-    def field_name(self, node_id: str, output: int = 0) -> str | None:
-        """The input field that a node's output connects to."""
-        for _, key in self.consumers.get((node_id, output), []):
-            if not str(key).startswith("filename_prefix"):
+    def field_name(self, node_id: str, output: int = 0, depth: int = 0) -> str | None:
+        """The input field that a node's output connects to, followed through Combine Values."""
+        for consumer, key in self.consumers.get((node_id, output), []):
+            node = self.workflow.get(consumer) or {}
+            if node.get("class_type") == COMBINE_VALUES and key in COMBINE_NAMES and depth < 32:
+                name = self.field_name(consumer, COMBINE_NAMES.index(key), depth + 1)
+                if name:
+                    return name
+            elif not str(key).startswith("filename_prefix"):
                 return str(key)
         return None
 
@@ -701,6 +774,13 @@ def _analyze(
     saves = _saves(workflow)
     try:
         shapes = {save: analyzer.node_shape(save) for save in saves}
+        # A Save node that only Combine Values of things that aren't lists reaches saves once, as
+        # one that no list reaches does, unless no list reaches any Save node.
+        if any(not isinstance(save_shape, (Const, type(None))) for save_shape in shapes.values()):
+            shapes = {
+                save: None if isinstance(save_shape, Const) else save_shape
+                for save, save_shape in shapes.items()
+            }
         listed = [shape for shape in shapes.values() if shape is not None]
         shape = _zip(listed)
         if shape is None:
@@ -711,10 +791,15 @@ def _analyze(
         if any(analyzer.size(save_shape) != count for save_shape in listed):
             raise _NotSplit
         order = _leaves(shape)
+        # A task finds its items by their values, and every list's values are different, so no
+        # two tasks have the same values, unless a list is used twice, such as directly and
+        # through Combine Values.
+        if len(set(order)) != len(order):
+            raise _NotSplit
         # The job leaves out the runs of the images it can't attach. That keeps every other run as
-        # a local run makes it only for a list on its own: lists matched one to one would pair
-        # differently after a missing image.
-        if isinstance(shape, Zip) and any(
+        # a local run makes it only for a list on its own, or lists that meet only through Combine
+        # Values: lists matched one to one would pair differently after a missing image.
+        if not _only_combined(shape) and any(
             analyzer.sources[source].attached is not None for source in order
         ):
             raise _NotSplit
@@ -756,12 +841,14 @@ def _range(values: list[str], kind: str) -> list[Any] | str:
 
 def _parameters(analysis: _Analysis) -> tuple[list[TaskParameter], str | None]:
     """
-    The task parameters and their combination: a list on its own, or every task's values listed,
-    which OpenJD pairs in order. Raises SubmitError over OpenJD's limits.
+    The task parameters and their combination: a list on its own, Combine Values' lists multiplied,
+    as a * b, or every task's values listed, which OpenJD pairs in order. Raises SubmitError over
+    OpenJD's limits.
     """
     assert analysis.shape is not None
     sources = [analysis.analyzer.sources[node_id] for node_id in analysis.order]
-    if isinstance(analysis.shape, Leaf):
+    product = _only_combined(analysis.shape)
+    if product:
         ranges = [source.on_the_farm(source.values) for source in sources]
     else:
         ranges = [[] for _ in sources]
@@ -775,7 +862,7 @@ def _parameters(analysis: _Analysis) -> tuple[list[TaskParameter], str | None]:
     names = [parameter.name for parameter in parameters]
     if len(names) < 2:
         return parameters, None
-    return parameters, "(" + ", ".join(names) + ")"
+    return parameters, " * ".join(names) if product else "(" + ", ".join(names) + ")"
 
 
 def name_suffix(names: Sequence[tuple[str, str, int]]) -> str:
@@ -846,11 +933,14 @@ def _create_lists(items: Sequence[Any], root: str, title: str, workflow: dict[st
     add(list(items), root)
 
 
-def _replace_value_nodes(analyzer: _Analyzer, kept: Iterable[str]) -> None:
+def _replace_value_nodes(
+    analyzer: _Analyzer, kept: Iterable[str], refusal: str = CANT_SPLIT
+) -> None:
     """
     Replaces the value nodes that aren't in kept with core Create List nodes that hold the same
-    values, so workers don't need the Deadline Cloud nodes, and removes the value nodes that
-    nothing uses.
+    values, so workers don't need the Deadline Cloud nodes, and removes the value nodes and
+    Combine Values that nothing uses. Raises SubmitError with refusal for a Combine Values that
+    isn't kept, whose combinations core nodes can't make.
     """
     workflow = analyzer.workflow
     kept = set(kept)
@@ -874,6 +964,8 @@ def _replace_value_nodes(analyzer: _Analyzer, kept: Iterable[str]) -> None:
             del workflow[node_id]
     for node_id in [node_id for node_id in replaced if node_id in workflow]:
         node = workflow[node_id]
+        if node["class_type"] == COMBINE_VALUES:
+            raise SubmitError(refusal)
         try:
             source = analyzer.sources.get(node_id) or analyzer.value_source(node_id, node)
         except _NotSplit:
@@ -883,7 +975,7 @@ def _replace_value_nodes(analyzer: _Analyzer, kept: Iterable[str]) -> None:
 
 
 def _mark(analysis: _Analysis) -> None:
-    """Marks the lists that the task script splits, with each task's values."""
+    """Marks the lists and Combine Values that the task script splits, with each task's values."""
     workflow = analysis.analyzer.workflow
     sources = analysis.analyzer.sources
     for node_id in analysis.order:
@@ -902,8 +994,31 @@ def _mark(analysis: _Analysis) -> None:
             meta[FILES_META] = source.on_the_farm(source.files)
         if source.attached is not None:
             meta[NUMBERS_META] = [index + 1 for index in source.attached]
+    for node_id in _combined(analysis):
+        workflow[node_id].setdefault("_meta", {})[COMBINE_META] = True
     for node_id in analysis.once:
         workflow[node_id].setdefault("_meta", {})[ONCE_META] = True
+
+
+def _combined(analysis: _Analysis) -> list[str]:
+    """The Combine Values nodes that the split lists go through."""
+    return [
+        node_id
+        for node_id, shape in analysis.analyzer.shapes.items()
+        if analysis.analyzer.workflow[node_id].get("class_type") == COMBINE_VALUES
+        and shape is not None
+    ]
+
+
+def _runs_in_pairs(shape: Shape) -> bool:
+    """
+    Whether two or more lists meet outside Combine Values, where ComfyUI pairs them in order
+    rather than making every combination. This is the one place that decides when the panel
+    warns.
+    """
+    if isinstance(shape, Zip):
+        return True
+    return isinstance(shape, Product) and any(_runs_in_pairs(part) for part in shape.parts)
 
 
 def plan_tasks(
@@ -915,10 +1030,11 @@ def plan_tasks(
     attached: Attached | None = None,
 ) -> TaskPlan:
     """
-    Plans the tasks of a workflow: a task for each item of its lists, as the job template's task
-    script runs them, or one task when they can't be split to match a local run, or split is False
-    because the job template can't. A folder's images that aren't in attached, the input files a
-    submission attaches, don't get tasks. Raises SubmitError over the limits.
+    Plans the tasks of a workflow: a task for each item of its lists, or each combination, as the
+    job template's task script runs them, or one task when they can't be split to match a local
+    run, or split is False because the job template can't. A folder's images that aren't in
+    attached, the input files a submission attaches, don't get tasks. Raises SubmitError over the
+    limits.
     """
     # The task script follows the submitter's _meta keys, so a shared workflow's own could make it
     # split a list, or load files, that the panel never showed.
@@ -931,12 +1047,18 @@ def plan_tasks(
     plan.warnings.extend(
         unattached_warning(folder, images) for folder, images in analyzer.unattached.items()
     )
+    if analysis.shape is not None and _runs_in_pairs(analysis.shape):
+        plan.pairing_warning = PAIRING_WARNING
+        plan.warnings.append(PAIRING_WARNING)
     if analysis.shape is None or not split:
         if analysis.whole:
             plan.warnings.append(ONE_TASK_WARNING)
         elif analysis.order:
             plan.warnings.append(TEMPLATE_WARNING)
-        _replace_value_nodes(analyzer, ())
+        # A Combine Values is refused: its lists can't split, or they could but the template can't.
+        _replace_value_nodes(
+            analyzer, (), CANT_SPLIT if analysis.shape is None else TEMPLATE_REFUSAL
+        )
         # The job template runs it as one task, so the workflow names each run's outputs as a
         # local run names them, unless a list is a folder's images: the worker's Load Image (from
         # Folder) loads them in the order its own file system lists them, which needn't be this
@@ -949,7 +1071,7 @@ def plan_tasks(
         raise SubmitError(OVER_THE_LIMITS)
     plan.parameters, plan.combination = _parameters(analysis)
     _mark(analysis)
-    _replace_value_nodes(analyzer, analysis.order)
+    _replace_value_nodes(analyzer, [*analysis.order, *_combined(analysis)])
     return plan
 
 
@@ -962,6 +1084,7 @@ def _name_saves(
     runs, or with job, the runs of a job that runs as one task. None when a prefix can't be a list.
     """
     if not analysis.order:
+        # Combine Values of things that aren't lists runs once, and its tasks add nothing.
         return None
     suffixes = [name_suffix(names) for names in run_names(analysis, job=job)]
     named = copy.deepcopy(workflow)

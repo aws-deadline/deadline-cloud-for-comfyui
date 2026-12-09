@@ -3164,6 +3164,47 @@ def test_jobs_run_each_value_as_a_task(comfy, monkeypatch):
     assert sent["5"]["_meta"]["deadline_items"] == [7, 8, 9]
 
 
+def test_jobs_run_each_combination_as_a_task(comfy, monkeypatch):
+    """Combine Values' lists are multiplied, and the task script resolves the node it marks."""
+    workflow = _values_workflow(
+        **{
+            "6": _int_values(1, 3),
+            "7": {"class_type": "DeadlineCombineValues", "inputs": {"a": ["5", 0], "b": ["6", 0]}},
+        }
+    )
+    workflow["3"]["inputs"].update({"seed": ["7", 0], "steps": ["7", 1]})
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
+    assert status == 200, plan
+    assert plan["pairingWarning"] is None
+    status, body = run(post(comfy, {"workflow": workflow}))
+    assert status == 202, body
+    assert _task_space(Path(body["job_bundle"])) == {
+        "taskParameterDefinitions": [
+            {"name": "seed", "type": "INT", "range": [1, 2, 3, 4]},
+            {"name": "steps", "type": "INT", "range": [1, 2, 3]},
+        ],
+        "combination": "seed * steps",
+    }
+    sent = json.loads(Path(body["workflow_file"]).read_text())
+    assert sent["7"]["_meta"]["deadline_combine"] is True
+
+
+def test_the_plan_names_the_warning_that_lists_are_matched_one_to_one(comfy, monkeypatch):
+    """The popover shows it in full, apart from the other warnings, which it counts."""
+    workflow = _values_workflow(**{"6": _int_values(1, 3)})
+    workflow["3"]["inputs"]["steps"] = ["6", 0]
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
+    assert status == 200, plan
+    assert plan["pairingWarning"] == (
+        "Your lists are matched one to one (first with first, second with second), not in every "
+        "combination. To run every combination, connect them through a Combine Values custom "
+        "node."
+    )
+    assert plan["pairingWarning"] in plan["warnings"]
+
+
 def _many_lists(count: int) -> dict:
     workflow = _list_workflow(**{str(100 + i): _create_list(2) for i in range(count)})
     workflow["3"]["inputs"].update({f"field{i}": [str(100 + i), 0] for i in range(count)})
@@ -3191,7 +3232,8 @@ def test_jobs_over_deadline_clouds_limits_are_refused(comfy, monkeypatch, path, 
 
 ONE_TASK = (
     "This job runs as one task, because its lists can't be split into tasks that match a local "
-    "Run. To get a task for each value, connect the lists so they meet at one node."
+    "Run. To get a task for each value, connect the lists so they meet at one node, or through "
+    "Combine Values."
 )
 
 
@@ -3276,6 +3318,17 @@ def test_templates_that_cant_split_run_lists_in_one_task(comfy, monkeypatch, own
     assert yaml.safe_load(template) == yaml.safe_load(studio.read_text())
     sent = json.loads(Path(body["workflow_file"]).read_text())
     assert sent["5"] == _create_list()
+    # Combine Values' combinations can't be made with core nodes, so the job can't run as one task.
+    combined = _values_workflow(
+        **{"6": {"class_type": "DeadlineCombineValues", "inputs": {"a": ["5", 0]}}}
+    )
+    combined["3"]["inputs"]["seed"] = ["6", 0]
+    status, response = run(call(comfy, "/deadline/plan", {"workflow": combined}))
+    assert status == 400
+    assert response["error"] == (
+        "This job template can't split lists into tasks. Use the extension's job template to get "
+        "a task for each value."
+    )
 
 
 def test_templates_that_cant_split_run_value_nodes_as_create_lists(comfy, monkeypatch):
@@ -3296,7 +3349,12 @@ def test_the_value_nodes_arent_attached_as_a_custom_node_pack(comfy, monkeypatch
         monkeypatch,
         {
             class_type: "custom_nodes.deadline-cloud-for-comfyui"
-            for class_type in ("DeadlineIntValues", "DeadlineFloatValues", "DeadlineTextValues")
+            for class_type in (
+                "DeadlineIntValues",
+                "DeadlineFloatValues",
+                "DeadlineTextValues",
+                "DeadlineCombineValues",
+            )
         },
         {"deadline-cloud-for-comfyui": extension},
     )
@@ -3304,9 +3362,11 @@ def test_the_value_nodes_arent_attached_as_a_custom_node_pack(comfy, monkeypatch
         **{
             "6": {"class_type": "CLIPTextEncode", "inputs": {"text": ["7", 0]}},
             "7": {"class_type": "DeadlineTextValues", "inputs": {"values": "a\nb"}},
+            "8": {"class_type": "DeadlineCombineValues", "inputs": {"a": ["5", 0]}},
         }
     )
     workflow["3"]["inputs"]["positive"] = ["6", 0]
+    workflow["3"]["inputs"]["seed"] = ["8", 0]
     fake_tools(monkeypatch, comfy.tmp_path)
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
     assert status == 200, plan

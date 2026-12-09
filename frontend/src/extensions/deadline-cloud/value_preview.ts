@@ -11,6 +11,8 @@ export const MIN_INT = -(2n ** 63n);
 export const MAX_INT = 2n ** 64n - 1n;
 // The most values one node makes.
 export const MAX_VALUES = 100_000;
+// Combine Values' inputs and outputs, a to p.
+export const COMBINE_NAMES = "abcdefghijklmnop".split("");
 // A preview shows every value up to this many, and otherwise the first few and the last.
 const SHOWN_VALUES = 7;
 
@@ -22,6 +24,7 @@ const BLANK = /^[ \t]*$/;
 // What a node says is wrong, as values.py says it. They fit a node's width.
 const NO_VALUES = "Type at least one value";
 const TOO_MANY_VALUES = `More than ${MAX_VALUES.toLocaleString("en-US")} values`;
+export const TOO_MANY_COMBINATIONS = `More than ${MAX_VALUES.toLocaleString("en-US")} combinations`;
 // Widget values the widgets themselves don't allow, from API or hand-edited workflows.
 const BAD_SETTINGS = "Check the node's settings";
 
@@ -239,4 +242,25 @@ export function valuePreview(classType: string, widgets: Record<string, unknown>
   } catch (error) {
     return { count: null, text: error instanceof Error ? error.message : String(error) };
   }
+}
+
+// What a Combine Values node's preview line says, from the number of values of each connected
+// list, or null for a list whose number isn't known until it runs.
+export function combinePreview(counts: (number | null)[]): string {
+  if (!counts.length) {
+    return "Connect two or more lists";
+  }
+  const shown = counts.map((count) => (count === null ? "?" : count.toLocaleString("en-US")));
+  if (counts.some((count) => count === null)) {
+    return `${shown.join(" × ")} combinations`;
+  }
+  const total = counts.reduce((product, count) => product! * count!, 1)!;
+  // The node makes at most MAX_VALUES, as values.py's combinations does.
+  if (total > MAX_VALUES) {
+    return TOO_MANY_COMBINATIONS;
+  }
+  if (counts.length === 1) {
+    return plural(total, "combination");
+  }
+  return `${shown.join(" × ")} = ${plural(total, "combination")}`;
 }

@@ -71,6 +71,7 @@ from .submit import (
     write_private_text,
 )
 from .tasks import (
+    COMBINE_VALUES,
     CREATE_LIST,
     DEADLINE_NODES,
     SOURCE_NODES,
@@ -550,7 +551,7 @@ def _workflow_name(body: dict[str, Any]) -> str:
 def _has_lists(workflow: dict[str, Any]) -> bool:
     """Whether the workflow has nodes whose items could run as separate tasks."""
     return any(
-        isinstance(node, dict) and node.get("class_type") in SOURCE_NODES
+        isinstance(node, dict) and node.get("class_type") in (*SOURCE_NODES, COMBINE_VALUES)
         for node in workflow.values()
     )
 
@@ -970,6 +971,8 @@ def _plan(body: dict[str, Any], workflow: dict[str, Any], template: Path) -> dic
         "queueValues": (
             {CONDA_CHANNELS_PARAMETER: prepared.conda_channels} if prepared.conda_channels else {}
         ),
+        # The warning, also in warnings, that lists run in pairs, which the popover shows whole.
+        "pairingWarning": prepared.tasks.pairing_warning,
         "attachments": {
             "filenames": [str(path) for path in assets.filenames],
             "directories": [str(path) for path in assets.directories],

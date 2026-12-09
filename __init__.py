@@ -21,8 +21,8 @@ try:
 except Exception:  # Never break ComfyUI startup.
     logger.exception("Deadline Cloud Submitter: failed to register the /deadline routes")
 
-# The Int Values, Float Values and Text Values nodes. ComfyUI's node API is in comfy_api, which
-# ComfyUI 0.38.0 and later have.
+# The Int Values, Float Values, Text Values and Combine Values nodes. ComfyUI's node API is in
+# comfy_api, which ComfyUI 0.38.0 and later have.
 try:
     from deadline.comfyui_submitter.value_nodes import (
         NODE_CLASS_MAPPINGS as _VALUE_NODES,
