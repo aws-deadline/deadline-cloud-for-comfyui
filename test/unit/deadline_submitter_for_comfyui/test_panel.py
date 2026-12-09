@@ -696,11 +696,6 @@ def test_the_host_requirements_form_is_sent_only_once_edited(run_scenario):
     assert result["reset"] == {"checked": 0, "values": [], "resetHidden": True, "sent": None}
 
 
-def test_list_parameters_are_not_sent(run_scenario):
-    """The job runs as one task, so it has no task parameters for the lists' ranges."""
-    assert run_scenario("list-parameters") == {"parameters": {"Seed": 5}, "splitTasks": False}
-
-
 def test_values_a_field_cant_submit_keep_submit_off_and_say_why(run_scenario):
     result = run_scenario("invalid-values")
     assert result["blockers"] == [

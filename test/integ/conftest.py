@@ -428,21 +428,26 @@ def execute_workflow(page: Page) -> dict[str, Any]:
             return await response.json();
         }""")
     assert queued.get("prompt_id"), queued
+    return wait_for_history(page, queued["prompt_id"])
+
+
+def wait_for_history(page: Page, prompt_id: str, timeout: float = 30) -> dict[str, Any]:
+    """Wait until ComfyUI has run a queued prompt, and require it to have succeeded."""
     # Playwright treats an async predicate's Promise as truthy before it resolves.
     # Poll HTTP synchronously so an initially empty history waits for the actual result.
-    history_url = urllib.parse.urljoin(page.url, f"/history/{queued['prompt_id']}")
-    deadline = time.monotonic() + 30
+    history_url = urllib.parse.urljoin(page.url, f"/history/{prompt_id}")
+    deadline = time.monotonic() + timeout
     history = None
     while time.monotonic() < deadline:
         response = page.request.get(
             history_url, timeout=max(1, int((deadline - time.monotonic()) * 1000))
         )
         assert response.ok, response.text()
-        history = response.json().get(queued["prompt_id"])
+        history = response.json().get(prompt_id)
         if history is not None:
             break
         time.sleep(0.1)
-    assert isinstance(history, dict), f"No ComfyUI history within 30 seconds: {queued}"
+    assert isinstance(history, dict), f"No ComfyUI history within {timeout} seconds: {prompt_id}"
     assert history["status"]["completed"], history
     assert history["status"]["status_str"] == "success", history
     return history
