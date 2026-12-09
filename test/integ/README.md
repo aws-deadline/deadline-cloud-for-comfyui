@@ -127,15 +127,19 @@ the mock nodes, and OpenJD. Its [provenance and generation recipe](golden/README
 are checked in beside it. The shared Pillow helper requires both images to be PNGs
 with matching dimensions, color modes and decoded pixel bytes; the committed golden
 defines the expected image.
-Each case then submits through its own UI path and checks that its captured bundle includes
-the mock checkpoint, custom-node source, and correct model and node paths.
+Each case then submits through its own UI path and checks that its captured bundle lists
+the original mock checkpoint, includes the staged custom-node source, and supplies the correct
+mapped model-root and node parameters.
 
 Each case then runs its own captured `template.yaml` with `openjd run --step RunWorkflow`.
 The template and embedded workload scripts stay unchanged. A separate flat
 parameter file keeps captured workload values, drops queue-only parameters,
 and explicitly selects `ComfyUIArgs=--cpu` for this local test. OpenJD path mappings
-point deleted original bundle paths to the retained bundle, and map input and
-output paths to new, empty worker directories. A separate ComfyUI source copy
+point deleted original bundle paths to the retained bundle, map the original model folder to
+independent copies of exactly the listed model attachments, and map input and output paths
+to new, empty worker directories. Models are copied outside the worker's default model
+directories; the test checks that the worker's extra model paths configuration uses the mapped
+folder. A separate ComfyUI source copy
 excludes the UI's models, custom nodes, state, and `extra_model_paths.yaml`.
 
 The real template starts its own ComfyUI server through comfy-cli, executes the

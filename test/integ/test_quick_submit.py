@@ -1,8 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """
 Submits a workflow from the quick submit popover with only its job name changed, and checks the
-job bundle the server submitted: the repository's job template as it is, with parameter values
-that make a valid job for the comfy conda package's workers.
+job bundle the server submitted: the repository's job template with mapped model-root parameters
+and values that make a valid job for the comfy conda package's workers.
 
 The shared synthetic image workflow must execute from this path's actual captured bundle
 through OpenJD and match the checked-in synthetic golden image.

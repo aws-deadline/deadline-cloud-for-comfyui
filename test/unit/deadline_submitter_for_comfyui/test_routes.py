@@ -1772,7 +1772,17 @@ def test_a_hung_cli_version_check_is_killed(comfy, monkeypatch):
         os.kill(int(pid_file.read_text()), 0)
 
 
+def _use_legacy_model_template(comfy, monkeypatch):
+    """An older studio template still expects the model tree inside the bundle."""
+    document = yaml.safe_load(submit.JOB_TEMPLATE.read_text())
+    document["jobEnvironments"][0]["variables"].pop("COMFYUI_MODEL_ROOTS")
+    template = comfy.tmp_path / "legacy.yaml"
+    template.write_text(yaml.safe_dump(document, sort_keys=False))
+    monkeypatch.setenv(submit.TEMPLATE_ENV_VAR, str(template))
+
+
 def test_jobs_submits_when_local_model_staging_fails(comfy, monkeypatch):
+    _use_legacy_model_template(comfy, monkeypatch)
     fake_tools(monkeypatch, comfy.tmp_path)
     checkpoint = comfy.tmp_path / "models" / "checkpoints" / "m.safetensors"
     checkpoint.parent.mkdir(parents=True)
@@ -1857,16 +1867,12 @@ def test_jobs_lists_local_models_in_asset_references(comfy, monkeypatch):
     bundle = Path(body["job_bundle"])
     written = json.loads(Path(body["workflow_file"]).read_text())
     assert written["4"]["inputs"]["ckpt_name"] == "local.safetensors"
-    staged = [
-        bundle / "local_models" / "checkpoints" / name
-        for name in ("downloadable.safetensors", "local.safetensors")
-    ]
     references = yaml.safe_load((bundle / "asset_references.yaml").read_text())
-    assert references["assetReferences"]["inputs"]["filenames"] == [str(path) for path in staged]
+    assert references["assetReferences"]["inputs"]["filenames"] == [str(downloadable), str(local)]
     assert references["assetReferences"]["inputs"]["directories"] == []
     assert not (bundle / "local_models" / "checkpoints" / "other.safetensors").exists()
     parameters = sent_parameters(requests)
-    assert parameters["ModelDirectory"] == str(bundle / "local_models")
+    assert parameters["ComfyModelRoot0"] == str(checkpoints)
     assert body["warnings"] == []
 
 
@@ -1924,28 +1930,63 @@ def test_plan_warns_about_models_with_no_local_file(comfy, monkeypatch):
     assert "Put it in this machine's ComfyUI models folder" in body["warnings"][0]
 
 
-def test_jobs_attaches_local_models_through_model_directory(comfy, monkeypatch):
+def test_jobs_attaches_local_models_through_mapped_original_roots(comfy, monkeypatch):
     fake_cli(monkeypatch, comfy.tmp_path, "")
     checkpoint = _local_checkpoint(comfy)
     requests = fake_bridge(monkeypatch, comfy.tmp_path, {"submit": [result({"jobId": "job-1"})]})
     # The panel sends the hidden directory's empty default, and a file of the artist's own.
     body = {
         **JOB,
-        "parameters": {"ModelDirectory": ""},
+        "parameters": {"ModelDirectory": "", "ComfyModelRoot0": "/untrusted"},
         "attachments": {"filenames": ["/a/fox.png"], "directories": []},
     }
     status, response = run(call(comfy, "/deadline/jobs", body))
     assert status == 202
     assert response["warnings"] == []
     bundle = Path(response["job_bundle"])
-    staged = bundle / "local_models" / "checkpoints" / "m.safetensors"
-    assert staged.stat().st_ino == checkpoint.stat().st_ino
+    assert not (bundle / "local_models").exists()
     references = yaml.safe_load((bundle / "asset_references.yaml").read_text())
     assert references["assetReferences"]["inputs"]["filenames"] == sorted(
-        ["/a/fox.png", str(staged)]
+        ["/a/fox.png", str(checkpoint)]
     )
     sent = bridge_requests(requests)[0]["request"]["parameters"]
-    assert sent["ModelDirectory"] == str(bundle / "local_models")
+    assert sent["ComfyModelRoot0"] == str(checkpoint.parent)
+    assert sent.get("ModelDirectory", "") == ""
+
+
+def test_old_templates_still_stage_models_in_the_bundle(comfy, monkeypatch):
+    _use_legacy_model_template(comfy, monkeypatch)
+    fake_tools(monkeypatch, comfy.tmp_path)
+    checkpoint = _local_checkpoint(comfy)
+    status, response = run(post(comfy, {"workflow": WORKFLOW}))
+    assert status == 202
+    bundle = Path(response["job_bundle"])
+    staged = bundle / "local_models" / "checkpoints" / "m.safetensors"
+    assert staged.samefile(checkpoint)
+    inputs = yaml.safe_load((bundle / "asset_references.yaml").read_text())["assetReferences"][
+        "inputs"
+    ]
+    assert inputs["filenames"] == [str(staged)]
+
+
+def test_repeat_submissions_attach_the_same_original_model_path(comfy, monkeypatch):
+    """Deleting a submitted bundle cannot delete a model needed by the next submission."""
+    fake_tools(monkeypatch, comfy.tmp_path)
+    checkpoint = _local_checkpoint(comfy)
+    bundles = []
+    for _ in range(2):
+        status, response = run(post(comfy, {"workflow": WORKFLOW}))
+        assert status == 202
+        bundle = Path(response["job_bundle"])
+        bundles.append(bundle)
+        inputs = yaml.safe_load((bundle / "asset_references.yaml").read_text())["assetReferences"][
+            "inputs"
+        ]
+        assert inputs["filenames"] == [str(checkpoint)]
+        comfy.remove_bundle(bundle)
+        assert not bundle.exists()
+        assert checkpoint.is_file()
+    assert bundles[0] != bundles[1]
 
 
 def test_jobs_doesnt_attach_a_local_model_the_artist_removed(comfy, monkeypatch):
@@ -1976,8 +2017,11 @@ def test_jobs_attaches_the_local_models_the_artist_kept(comfy, monkeypatch):
     status, response = run(call(comfy, "/deadline/jobs", body))
     assert status == 202
     assert response["warnings"] == []
-    staged = Path(response["job_bundle"]) / "local_models" / "checkpoints" / "m.safetensors"
-    assert staged.is_file()
+    bundle = Path(response["job_bundle"])
+    inputs = yaml.safe_load((bundle / "asset_references.yaml").read_text())["assetReferences"][
+        "inputs"
+    ]
+    assert inputs["filenames"] == [str(comfy.tmp_path / "models" / "checkpoints" / "m.safetensors")]
 
 
 @pytest.mark.parametrize("excluded", ["m.safetensors", [1], {"m.safetensors": True}])
@@ -2050,6 +2094,7 @@ def test_jobs_warns_about_each_unattached_model_with_its_own_reason(comfy, monke
 
 
 def test_jobs_warns_when_a_planned_local_model_cant_be_staged(comfy, monkeypatch):
+    _use_legacy_model_template(comfy, monkeypatch)
     fake_cli(monkeypatch, comfy.tmp_path, "")
     _local_checkpoint(comfy)
     requests = fake_bridge(monkeypatch, comfy.tmp_path, {"submit": [result({"jobId": "job-1"})]})
@@ -2146,11 +2191,14 @@ def test_jobs_attach_and_exclude_models_by_folder_and_name(comfy, monkeypatch, e
     body = {**JOB, "workflow": workflow, "parameters": {}, "excludedModels": excluded}
     status, response = run(call(comfy, "/deadline/jobs", body))
     assert status == 202
-    staged = Path(response["job_bundle"]) / "local_models"
-    assert sorted(path.parent.name for path in staged.glob("*/shared.safetensors")) == attached
+    bundle = Path(response["job_bundle"])
+    inputs = yaml.safe_load((bundle / "asset_references.yaml").read_text())["assetReferences"][
+        "inputs"
+    ]
+    assert sorted(Path(path).parent.name for path in inputs["filenames"]) == attached
     assert bool(response["warnings"]) is not bool(attached)
     sent = bridge_requests(requests)[0]["request"]["parameters"]
-    assert ("ModelDirectory" in sent) is bool(attached)
+    assert ("ComfyModelRoot0" in sent) is bool(attached)
 
 
 def test_a_bundle_that_cant_all_be_deleted_is_marked_again(comfy, monkeypatch, caplog):
@@ -2171,6 +2219,7 @@ def test_a_bundle_that_cant_all_be_deleted_is_marked_again(comfy, monkeypatch, c
 
 def test_jobs_mark_the_bundle_before_staging_models(comfy, monkeypatch):
     """A bundle left by a crash while copying a model is still deleted later."""
+    _use_legacy_model_template(comfy, monkeypatch)
     fake_tools(monkeypatch, comfy.tmp_path)
     _local_checkpoint(comfy)
     marked = []
@@ -2218,9 +2267,12 @@ def test_jobs_dont_read_a_model_id_as_another_models_name(comfy, monkeypatch):
     }
     status, response = run(call(comfy, "/deadline/jobs", body))
     assert status == 202
-    staged = Path(response["job_bundle"]) / "local_models"
-    assert [path.relative_to(staged).as_posix() for path in staged.rglob("*.safetensors")] == [
-        "loras/checkpoints/x.safetensors"
+    bundle = Path(response["job_bundle"])
+    inputs = yaml.safe_load((bundle / "asset_references.yaml").read_text())["assetReferences"][
+        "inputs"
+    ]
+    assert inputs["filenames"] == [
+        str(comfy.tmp_path / "models" / "loras" / "checkpoints" / "x.safetensors")
     ]
 
 
