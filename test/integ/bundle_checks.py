@@ -20,6 +20,12 @@ import yaml
 from conftest import MOCK_MODEL_BYTES, MOCK_MODEL_NAME, QUEUE_PARAMETERS, TEST_NODE_PACK, ComfyUI
 from openjd.model import create_job, decode_job_template, preprocess_job_parameters
 
+from deadline.client.job_bundle.parameters import (
+    apply_job_parameters,
+    merge_queue_job_parameters,
+    read_job_bundle_parameters,
+)
+from deadline.client.job_bundle.submission import AssetReferences
 from deadline.comfyui_submitter import submit
 
 
@@ -80,6 +86,7 @@ def check_template(
             "type": "PATH",
             "objectType": "DIRECTORY",
             "dataFlow": "NONE",
+            "default": "",
             "userInterface": {"control": "HIDDEN"},
         }
     )
@@ -105,12 +112,24 @@ def check_parameters(
     submission: Submission, template: dict[str, Any], expected: dict[str, str]
 ) -> None:
     """
-    Creates the job from the template, with the fake queue's environment parameters, and the
-    submitted parameter values with openjd-model, as Deadline Cloud does, so that a value of the
-    wrong type, out of range, missing or in neither fails here as it would fail CreateJob. Then
-    checks the expected values.
+    Runs the Deadline library's bundle validation before applying submitted values, then checks
+    the resolved model roots and OpenJD job creation with the fake queue's parameters.
     """
     values = submission.parameters
+    # Match the SDK's order: hidden parameters must pass bundle validation before overrides.
+    parameters = merge_queue_job_parameters(
+        job_parameters=read_job_bundle_parameters(str(submission.bundle)),
+        queue_parameters=QUEUE_PARAMETERS,
+    )
+    apply_job_parameters(
+        [{"name": name, "value": value} for name, value in values.items()],
+        str(submission.bundle),
+        parameters,
+        AssetReferences(),
+    )
+    for parameter in parameters:
+        if parameter["name"].startswith("ComfyModelRoot"):
+            assert parameter["value"] == values[parameter["name"]]
     definitions = [*template["parameterDefinitions"], *QUEUE_PARAMETERS]
     job_template = decode_job_template(
         template={**template, "parameterDefinitions": definitions}, supported_extensions=["EXPR"]
