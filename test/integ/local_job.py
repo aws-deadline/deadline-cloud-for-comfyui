@@ -274,7 +274,10 @@ def run_captured_job(submission: Submission, comfy: ComfyUI, work: Path, tasks: 
     assert template_path.read_bytes() == template_bytes, "The captured template was modified."
     configs = list(sessions.rglob("extra_model_paths.yaml"))
     assert len(configs) == 1, f"Expected one worker model-path config, found {configs}."
-    config = json.loads(configs[0].read_text(encoding="utf-8"))
+    # The template leaves the file empty when it has no folders to list, as for a workflow of
+    # core nodes alone, with no models or custom nodes attached.
+    text = configs[0].read_text(encoding="utf-8")
+    config = json.loads(text) if text.strip() else {}
     if model_root is not None:
         assert config["attached_model_root_0"] == {"checkpoints": str(worker_model_root)}
     else:
