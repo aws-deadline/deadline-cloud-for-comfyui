@@ -1356,6 +1356,41 @@ def test_folders_load_a_folder_of_the_tasks_image_named_by_its_file_name(tmp_pat
     ]
 
 
+def test_long_image_names_add_their_numbers_to_file_names_as_a_local_run_does(
+    tmp_path, monkeypatch
+):
+    """File names can be at most 255 bytes, so a task whose items would add more than 100 bytes
+    adds their numbers instead, as a local run does. An image the job doesn't attach, which links
+    outside the input folder, keeps its number, so the images after it keep theirs."""
+    input_dir = tmp_path / "input"
+    folder = input_dir / "products"
+    folder.mkdir(parents=True)
+    long_name = "x" * 120 + ".png"
+    for name in ("shoe.png", long_name):
+        (folder / name).write_bytes(b"png")
+    (tmp_path / "out.png").write_bytes(b"png")
+    (folder / "out.png").symlink_to(tmp_path / "out.png")
+    listed = ["shoe.png", "out.png", long_name]
+    real_listdir = os.listdir
+    monkeypatch.setattr(
+        tasks.os, "listdir", lambda path: listed if Path(path) == folder else real_listdir(path)
+    )
+    workflow = {
+        "3": {"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        "9": save(["3", 0]),
+    }
+    local = tasks.name_local_outputs(workflow, input_dir)
+    assert local is not None
+    assert prefixes(local, "9") == ["fox_image-shoe", "fox_image-out", "fox_items-3"]
+    results = run_planned(tmp_path, workflow, input_dir)
+    assert [code for code, _, _ in results] == [0, 0], results
+    assert [ran["9"]["inputs"]["filename_prefix"] for _, _, ran in results] == [
+        "fox_image-shoe",
+        "fox_items-3",
+    ]
+    assert "Output files end in _items-3, for image." in results[1][1]
+
+
 def test_a_folder_image_missing_from_the_input_directory_fails_the_task(tmp_path):
     """Such as one the job didn't attach."""
     workflow, input_dir = _folder(tmp_path)

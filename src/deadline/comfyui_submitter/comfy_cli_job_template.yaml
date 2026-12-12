@@ -690,6 +690,8 @@ steps:
         )
         # The folders for Load Image (from Folder) that this script makes in it, one per task.
         TASK_FOLDER_PREFIX = ".deadline-task-"
+        # The most a task's items add to a file name, in UTF-8 bytes, as in the ComfyUI Submitter.
+        MAX_SUFFIX_BYTES = 100
         WORKFLOW_TIMEOUT = int(os.environ["COMFYUI_WORKFLOW_TIMEOUT"])
         SERVER = ["--where", "local", "--host", "127.0.0.1", "--port", PORT]
 
@@ -807,10 +809,12 @@ steps:
             fail("comfy run --print-prompt returned no workflow")
 
         # Put this task's values in the workflow. The ComfyUI Submitter marks each list it splits with
-        # _meta keys: its task parameter, the parameter's value for each of its items, and what file
-        # names show for each.
+        # _meta keys: its task parameter, the parameter's value for each of its items, what file
+        # names show for each, and each item's number when the job leaves some of them out.
         # What file names show for each list's value in this task, by task parameter.
         shown = {}
+        # The number, from 1, of each list's item in this task, by task parameter.
+        numbers = {}
         # Each list's item in this task. The first task has the first item of every list.
         indices = []
 
@@ -883,6 +887,8 @@ steps:
                 index = meta["deadline_values"].index(TASK_VALUES[name])
                 shown[name] = str(meta["deadline_names"][index])
                 indices.append(index)
+                listed = meta.get("deadline_numbers")
+                numbers[name] = index + 1 if listed is None else int(listed[index])
                 inputs = node["inputs"]
                 if node["class_type"] == "LoadImageDataSetFromFolder":
                     # Load just the task's image, from a folder that holds only it, so it's loaded
@@ -925,6 +931,11 @@ steps:
         # the ComfyUI Submitter names a local run's outputs.
         chosen_values = [(name, shown[name]) for name in TASK_VALUES]
         prefix_suffix = "".join(f"_{name}-{value}" for name, value in chosen_values)
+        # File names can be at most 255 bytes, so items that would add more, such as long or
+        # non-ASCII image names, add their numbers instead.
+        if len(prefix_suffix.encode("utf-8")) > MAX_SUFFIX_BYTES:
+            prefix_suffix = "_items-" + "-".join(str(numbers[name]) for name in TASK_VALUES)
+            print(f"Output files end in {prefix_suffix}, for " + ", ".join(TASK_VALUES) + ".", flush=True)
         # A prefix wired from another node gets them through ComfyUI's Concatenate Text node.
         can_concatenate = None
         for node_id, node in list(workflow.items()):

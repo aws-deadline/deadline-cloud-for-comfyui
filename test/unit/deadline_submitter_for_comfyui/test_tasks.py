@@ -308,7 +308,10 @@ def test_a_folder_with_an_image_that_links_outside_is_named_as_a_local_run_loads
         ),
     )
     alone = _folder_workflow()
-    assert job_tasks(tasks.plan_tasks(alone, input_dir)) == [{"image": "a"}, {"image": "c"}]
+    split = tasks.plan_tasks(alone, input_dir)
+    assert job_tasks(split) == [{"image": "a"}, {"image": "c"}]
+    # The task script numbers each item as a local run does, for file names over the limit.
+    assert split.workflow["5"]["_meta"][tasks.NUMBERS_META] == [1, 3]
     named = tasks.name_local_outputs(alone, input_dir)
     assert named is not None
     assert prefixes(named, "9") == ["ComfyUI_image-a", "ComfyUI_image-out", "ComfyUI_image-c"]
@@ -328,6 +331,40 @@ def test_a_folder_with_an_image_that_links_outside_is_named_as_a_local_run_loads
     assert job_tasks(plan) == [{}]
     assert tasks.ONE_TASK_WARNING in plan.warnings
     assert tasks.name_local_outputs(paired, input_dir) is None
+
+
+def test_file_name_suffixes_over_100_bytes_are_the_items_numbers():
+    """File names can be at most 255 bytes. The limit is in UTF-8 bytes, not characters."""
+    fits = "a" * 93
+    assert tasks.name_suffix([("image", fits, 4)]) == f"_image-{fits}"
+    assert tasks.name_suffix([("image", fits + "b", 4)]) == "_items-4"
+    assert tasks.name_suffix([("image", "é" * 46, 4)]) == "_image-" + "é" * 46
+    # 47 characters, which are 94 bytes.
+    assert tasks.name_suffix([("image", "é" * 47, 4)]) == "_items-4"
+    assert tasks.name_suffix([("image", "a" * 60, 2), ("text", "b" * 40, 12)]) == "_items-2-12"
+
+
+def test_long_image_names_add_their_numbers_to_file_names(tmp_path, monkeypatch):
+    """A long image name would make a file name too long, so its file names have its number,
+    locally and in a job that runs as one task. The other images keep their names."""
+    long_name = "x" * 120 + ".png"
+    _images(tmp_path / "products", "bag.png", long_name, "hat.png")
+    listed = ["bag.png", long_name, "hat.png"]
+    real_listdir = os.listdir
+    monkeypatch.setattr(
+        tasks.os,
+        "listdir",
+        lambda path: listed if Path(path).name == "products" else real_listdir(path),
+    )
+    expected = ["ComfyUI_image-bag", "ComfyUI_items-2", "ComfyUI_image-hat"]
+    named = tasks.name_local_outputs(_folder_workflow(), tmp_path)
+    assert named is not None
+    assert prefixes(named, "9") == expected
+    one_task = tasks.plan_tasks(_folder_workflow(), tmp_path, split=False)
+    assert prefixes(one_task.workflow, "9") == expected
+    # The task script numbers the items as they're listed.
+    plan = tasks.plan_tasks(_folder_workflow(), tmp_path)
+    assert tasks.NUMBERS_META not in plan.workflow["5"]["_meta"]
 
 
 @pytest.mark.parametrize(

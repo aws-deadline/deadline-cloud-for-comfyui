@@ -50,6 +50,9 @@ MAX_NAME = 32
 # The most items a local run names, as many as a job's tasks. More than this run with ComfyUI's
 # own names.
 MAX_LOCAL_ITEMS = MAX_TASKS
+# The most a task's items add to a file name, in UTF-8 bytes. File names can be at most 255 bytes,
+# so items that would add more, such as long or non-ASCII image names, add their numbers instead.
+MAX_SUFFIX_BYTES = 100
 
 # What the panel says when a job can't be submitted, or runs as one task. The docs page explains
 # the cases.
@@ -73,6 +76,8 @@ TASK_META = "deadline_task"
 VALUES_META = "deadline_values"
 NAMES_META = "deadline_names"
 FILES_META = "deadline_files"
+# Each item's number, from 1, when the job leaves some of a list's items out.
+NUMBERS_META = "deadline_numbers"
 # On a Save node that no list reaches: only the first task saves it, with ComfyUI's own names.
 ONCE_META = "deadline_once"
 # Marks the nodes the submitter adds, so a prompt it changed isn't named again.
@@ -563,18 +568,24 @@ def _parameters(analysis: _Analysis) -> tuple[list[TaskParameter], str | None]:
     return parameters, "(" + ", ".join(names) + ")"
 
 
-def name_suffix(names: Sequence[tuple[str, str]]) -> str:
+def name_suffix(names: Sequence[tuple[str, str, int]]) -> str:
     """
-    What a task's values add to each Save node's file name prefix, such as _text-1_image-cat. The
-    job template's task script makes the same.
+    What a task's values add to each Save node's file name prefix, such as _text-1_image-cat, from
+    each list's name, what file names show for its item, and the item's number. Over
+    MAX_SUFFIX_BYTES, it's the items' numbers, such as _items-1-12. The job template's task script
+    makes the same.
     """
-    return "".join(f"_{name}-{value}" for name, value in names)
+    suffix = "".join(f"_{name}-{value}" for name, value, _ in names)
+    if len(suffix.encode("utf-8")) <= MAX_SUFFIX_BYTES:
+        return suffix
+    return "_items-" + "-".join(str(number) for _, _, number in names)
 
 
-def run_names(analysis: _Analysis, *, job: bool = False) -> list[list[tuple[str, str]]]:
+def run_names(analysis: _Analysis, *, job: bool = False) -> list[list[tuple[str, str, int]]]:
     """
-    Each run's list names and values, in task parameter order: a local run's, or with job, the
-    job's, without the runs of the images it can't attach.
+    Each run's list names, what file names show for their items, and the items' numbers, from 1,
+    in task parameter order: a local run's, or with job, the job's, without the runs of the
+    images it can't attach.
     """
     sources = [analysis.analyzer.sources[node_id] for node_id in analysis.order]
     attached = {
@@ -583,7 +594,10 @@ def run_names(analysis: _Analysis, *, job: bool = False) -> list[list[tuple[str,
         if job and source.attached is not None
     }
     return [
-        [(source.name, source.names[items[source.node_id]]) for source in sources]
+        [
+            (source.name, source.names[items[source.node_id]], items[source.node_id] + 1)
+            for source in sources
+        ]
         for items in _runs(analysis)
         if all(items[node_id] in kept for node_id, kept in attached.items())
     ]
@@ -638,6 +652,8 @@ def _mark(analysis: _Analysis) -> None:
         )
         if source.files is not None:
             meta[FILES_META] = source.on_the_farm(source.files)
+        if source.attached is not None:
+            meta[NUMBERS_META] = [index + 1 for index in source.attached]
     for node_id in analysis.once:
         workflow[node_id].setdefault("_meta", {})[ONCE_META] = True
 

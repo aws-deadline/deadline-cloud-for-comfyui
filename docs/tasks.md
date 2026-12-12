@@ -137,6 +137,12 @@ KSampler's **seed** and prompts that reach its **positive** through CLIP Text En
 The `_00001_` counter is ComfyUI's own, counted for each prefix, so each item's first image ends in
 `_00001_`.
 
+A file name can be at most 255 bytes. When a task's items would add more than 100 bytes to it,
+such as a long image name, or one in a script whose letters take more than one byte each, the task
+adds the items' numbers instead, from 1, in the same order: the second image of a folder gives
+`ComfyUI_items-2_00001_.png`. A local **Run** names that run's files the same way, and the task's
+log says which lists the numbers are for, such as `Output files end in _items-2, for image.`
+
 A Save node that none of the lists reach, such as a Save Image for an image that every item
 shares, saves once, as it does in a local **Run**. The job's first task saves it, with ComfyUI's
 own name, such as `ComfyUI_00001_.png`, and the other tasks skip it.
