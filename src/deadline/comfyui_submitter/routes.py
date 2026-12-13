@@ -1738,7 +1738,8 @@ def _name_local_run(json_data: Any) -> Any:
     return json_data
 
 
-# ComfyUI 0.38.0 and later have the hook. Without it, a local run keeps ComfyUI's own names.
+# Every ComfyUI this extension supports has the hook. Without it, a local run keeps ComfyUI's own
+# names.
 _add_on_prompt_handler = getattr(PromptServer.instance, "add_on_prompt_handler", None)
 if callable(_add_on_prompt_handler):
     _add_on_prompt_handler(_name_local_run)
