@@ -3052,6 +3052,40 @@ def test_jobs_run_each_item_as_a_task(comfy, monkeypatch):
     assert sent["5"]["_meta"]["deadline_task"] == "seed"
 
 
+def test_jobs_give_tasks_only_to_the_folder_images_the_panel_attaches(comfy, monkeypatch):
+    """
+    The panel sends the input files it listed when it read the workflow, without those the
+    artist removed. An image added to the folder since isn't uploaded, so it gets no task, which
+    would fail on the worker, and the artist is told.
+    """
+    cats = comfy.tmp_path / "input" / "cats"
+    cats.mkdir(parents=True)
+    for name in ("a.png", "b.png", "c.png"):
+        (cats / name).write_bytes(b"png")
+    workflow: dict[str, Any] = copy.deepcopy(WORKFLOW)
+    workflow["2"] = {"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "cats"}}
+    workflow["9"]["inputs"]["images"] = ["2", 0]
+    fake_tools(monkeypatch, comfy.tmp_path)
+
+    def images_in_tasks(body: dict) -> list[str]:
+        space = _task_space(Path(body["job_bundle"]))
+        assert space is not None
+        [parameter] = space["taskParameterDefinitions"]
+        return sorted(parameter["range"])
+
+    attachments = {"filenames": [str(cats / "a.png"), str(cats / "c.png")], "directories": []}
+    status, body = run(post(comfy, {"workflow": workflow, "attachments": attachments}))
+    assert status == 202, body
+    assert images_in_tasks(body) == ["a", "c"]
+    [warning] = [warning for warning in body["warnings"] if "aren't attached" in warning]
+    assert warning.startswith("Images in the folder 'cats' aren't attached")
+    assert ": b.png." in warning
+    # Without the panel's list, the job attaches the folder's images as they are now.
+    status, body = run(post(comfy, {"workflow": workflow}))
+    assert status == 202, body
+    assert images_in_tasks(body) == ["a", "b", "c"]
+
+
 def _many_lists(count: int) -> dict:
     workflow = _list_workflow(**{str(100 + i): _create_list(2) for i in range(count)})
     workflow["3"]["inputs"].update({f"field{i}": [str(100 + i), 0] for i in range(count)})

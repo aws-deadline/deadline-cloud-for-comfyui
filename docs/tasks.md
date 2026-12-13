@@ -79,6 +79,11 @@ This upscales every image in a folder, with a task for each image.
 5. Submit the workflow. The submitter attaches the folder's images to the job, and the
    `RunWorkflow` step has a task for each image, such as `image=shoe`.
 
+The job attaches the images that were in the folder when the panel read the workflow. If you add
+images to the folder after that, click **Read the workflow again**, the arrows at the top of the
+**Deadline Cloud** panel, before you submit. Otherwise the job doesn't render them, and says so
+when you submit.
+
 The job only reads your input folder, even when it's on shared storage. Other input files that
 the workflow loads, such as a **Load Image** node's image, are attached and load as usual, in every
 task.
@@ -271,9 +276,9 @@ render exactly what a local **Run** does. That happens when:
 - the folder of a Load Image (from Folder) can't be attached: it isn't in ComfyUI's input
   directory, it's a link that leads outside it, it has no images the job can attach, or it has
   more than 10,000 files
-- a Load Image (from Folder) folder with images that link outside the input folder is matched one
-  to one with another list. Without those images, the job's tasks would pair the other images
-  with different items than a local **Run** does.
+- a Load Image (from Folder) folder with images that the job doesn't attach, such as images that
+  link outside the input folder, is matched one to one with another list. Without those images,
+  the job's tasks would pair the other images with different items than a local **Run** does.
 
 The panel then shows this warning under **Job name**, and the quick submit popover counts it:
 
@@ -314,6 +319,7 @@ When you submit:
 | `This job template can't split lists into tasks, so the job runs as one task. …` | A warning: the [custom job template](configuration.md#custom-job-templates) can't split lists. Base it on the extension's `comfy_cli_job_template.yaml`, or submit with the extension's template. |
 | `This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and 1,024 values in a list. …` | **Submit** stays off. The job has more than 10,000 tasks or 16 lists, or lists matched one to one make more than 1,024 tasks. See [Limits](#limits). |
 | `Entries in the folder 'products' that link outside ComfyUI's input folder aren't attached: shoe.png.` | Those images are links to files outside the input directory. A local **Run** still renders them, but the job runs only the folder's other images, or runs as one task when the folder is matched one to one with another list. To render them on the farm, copy the images into the folder. |
+| `Images in the folder 'products' aren't attached, so the job doesn't render them: shoe.png. …` | A warning after you submit. Those images weren't in the job's attachments: they were added to the folder after the panel read the workflow, or you removed them under **Attachments**. The job renders the folder's other images, or runs as one task when the folder is matched one to one with another list. To render them, click **Read the workflow again** at the top of the panel, check **Attachments**, and submit again. |
 
 In a task's log:
 

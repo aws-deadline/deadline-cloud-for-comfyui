@@ -73,6 +73,7 @@ from .submit import (
 from .tasks import (
     CREATE_LIST,
     SOURCE_NODES,
+    Attached,
     TaskPlan,
     add_task_parameters,
     name_local_outputs,
@@ -582,17 +583,29 @@ def _list_io(class_type: str) -> tuple[bool, tuple[bool, ...]]:
 
 
 def _prepare(
-    body: dict[str, Any], workflow: dict[str, Any], template: Path, config: dict[str, Any]
+    body: dict[str, Any],
+    workflow: dict[str, Any],
+    template: Path,
+    config: dict[str, Any],
+    attachments: LocalAssets | None = None,
 ) -> _Prepared:
     """
     Plans the task lists, finds what the workflow needs attached and fills in the parameters.
+    attachments is the panel's list of the input files the job attaches, when it's submitting.
     Raises SubmitError.
     """
     input_dir = Path(folder_paths.get_input_directory())
     job_template = read_job_template(template)
+    # A folder's images can change after the panel read the workflow, so the tasks are for the
+    # images that the job attaches.
+    attached = (
+        None if attachments is None else Attached.of(attachments.filenames, attachments.directories)
+    )
     # A template without the TASK_VALUES line in its task script, or whose step has task
     # parameters of its own, runs the workflow as one task.
-    tasks = plan_tasks(workflow, input_dir, _list_io, split=supports_tasks(job_template))
+    tasks = plan_tasks(
+        workflow, input_dir, _list_io, split=supports_tasks(job_template), attached=attached
+    )
     prepared = _Prepared(tasks=tasks, conda_channels=resolve_conda_channels(config))
     prepared.warnings.extend(tasks.warnings)
     prepared.values["OutputDir"] = folder_paths.get_output_directory()
@@ -1265,7 +1278,7 @@ async def _build_bundle(
     # Refused before anything is prepared, staged or copied for the job.
     check_parameter_values(definitions, parameters)
 
-    prepared = await asyncio.to_thread(_prepare, body, workflow, template, config)
+    prepared = await asyncio.to_thread(_prepare, body, workflow, template, config, assets)
     tasks = prepared.tasks
     defined = {parameter.get("name") for parameter in definitions if isinstance(parameter, dict)}
     bundle_dir, workflow_path = create_job_bundle(

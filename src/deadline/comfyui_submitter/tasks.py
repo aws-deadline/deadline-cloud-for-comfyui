@@ -73,6 +73,57 @@ TEMPLATE_WARNING = (
     "extension's job template to get a task for each item."
 )
 
+
+def unattached_warning(folder: str, images: Sequence[str]) -> str:
+    """For the images of a folder that a submission doesn't attach, such as ones added to the
+    folder after the panel read the workflow, or ones removed under Attachments."""
+    names = [_one_line(image) for image in images]
+    more = f", and {len(names) - 5} more" if len(names) > 5 else ""
+    return (
+        f"Images in the folder {_one_line(folder)!r} aren't attached, so the job doesn't render "
+        f"them: {', '.join(names[:5])}{more}. To attach images added since the panel read the "
+        "workflow, click Read the workflow again in the panel, then submit."
+    )
+
+
+def _one_line(text: str) -> str:
+    return re.sub(r"[\s\x00-\x1f\x7f-\x9f]+", " ", text).strip()
+
+
+def _path_key(path: str | os.PathLike[str]) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+@dataclass(frozen=True)
+class Attached:
+    """
+    The input files that a submission attaches: the panel's list from when it read the workflow,
+    with the artist's changes. A folder's images that aren't in it don't get tasks, since the
+    worker wouldn't have them.
+    """
+
+    files: frozenset[str]
+    # Folders whose files are all attached, each ending in a separator.
+    folders: tuple[str, ...] = ()
+
+    @classmethod
+    def of(
+        cls,
+        files: Iterable[str | os.PathLike[str]],
+        folders: Iterable[str | os.PathLike[str]] = (),
+    ) -> Attached:
+        return cls(
+            frozenset(_path_key(path) for path in files),
+            tuple(os.path.join(_path_key(folder), "") for folder in folders),
+        )
+
+    def __contains__(self, path: object) -> bool:
+        if not isinstance(path, (str, os.PathLike)):
+            return False
+        key = _path_key(path)
+        return key in self.files or any(key.startswith(folder) for folder in self.folders)
+
+
 # The _meta keys the submitter writes for the job template's task script, which
 # test_template_script.py keeps in step with it. A workflow's own deadline_* keys are dropped.
 TASK_META = "deadline_task"
@@ -302,10 +353,16 @@ class _Analyzer:
         input_dir: Path | None,
         list_io: ListIO | None,
         local: bool = False,
+        attached: Attached | None = None,
     ):
         self.workflow = workflow
         # Whether it's for naming a local run's outputs, rather than for submitting.
         self.local = local
+        # What the submission attaches, when it's for submitting with the panel's list.
+        self.attached = attached
+        # The images of each folder, relative to the input folder, that the submission doesn't
+        # attach.
+        self.unattached: dict[str, list[str]] = {}
         self.input_dir = Path(os.path.abspath(input_dir)) if input_dir else None
         self.list_io = list_io or _no_lists
         self.sources: dict[str, Source] = {}
@@ -356,10 +413,20 @@ class _Analyzer:
             if listing is None or listing.too_big:
                 raise _NotSplit
             # Images that lead outside the input folder aren't attached, which the panel warns
-            # of, so the job's tasks can't load them, although a local run does.
-            attached = {path.name for path in listing.files if path.parent == directory}
+            # of, so the job's tasks can't load them, although a local run does. Nor are images
+            # that the submission leaves out of the panel's list: ones added to the folder after
+            # the panel read the workflow, or removed under Attachments.
+            listed = {path.name: path for path in listing.files if path.parent == directory}
+            attached = {
+                name
+                for name, path in listed.items()
+                if self.attached is None or path in self.attached
+            }
             images = _folder_images(directory)
             kept = [index for index, image in enumerate(images) if image in attached]
+            left_out = [image for image in images if image in listed and image not in attached]
+            if left_out:
+                self.unattached[directory.relative_to(self.input_dir).as_posix()] = left_out
         if not kept:
             raise _NotSplit
         # Relative to the input directory, which the job maps, however the workflow names it.
@@ -534,12 +601,14 @@ def _analyze(
     list_io: ListIO | None,
     *,
     local: bool = False,
+    attached: Attached | None = None,
 ) -> _Analysis:
     """
     Works out whether the lists that reach the Save nodes split into tasks that match a local
-    run. With local, it's for naming a local run's outputs.
+    run. With local, it's for naming a local run's outputs. attached is what a submission
+    attaches.
     """
-    analyzer = _Analyzer(workflow, input_dir, list_io, local)
+    analyzer = _Analyzer(workflow, input_dir, list_io, local, attached)
     analysis = _Analysis(analyzer)
     saves = _saves(workflow)
     try:
@@ -717,18 +786,25 @@ def plan_tasks(
     list_io: ListIO | None = None,
     *,
     split: bool = True,
+    attached: Attached | None = None,
 ) -> TaskPlan:
     """
     Plans the tasks of a workflow: a task for each item of its lists, as the job template's task
     script runs them, or one task when they can't be split to match a local run, or split is False
-    because the job template can't. Raises SubmitError over the limits.
+    because the job template can't. A folder's images that aren't in attached, the input files a
+    submission attaches, don't get tasks. Raises SubmitError over the limits.
     """
     # The task script follows the submitter's _meta keys, so a shared workflow's own could make it
     # split a list, or load files, that the panel never showed.
     workflow = without_submitter_meta(api_workflow)
-    analysis = _analyze(workflow, Path(input_dir) if input_dir else None, list_io)
+    analysis = _analyze(
+        workflow, Path(input_dir) if input_dir else None, list_io, attached=attached
+    )
     analyzer = analysis.analyzer
     plan = TaskPlan(workflow)
+    plan.warnings.extend(
+        unattached_warning(folder, images) for folder, images in analyzer.unattached.items()
+    )
     if analysis.shape is None or not split:
         if analysis.whole:
             plan.warnings.append(ONE_TASK_WARNING)

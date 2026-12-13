@@ -364,6 +364,76 @@ def test_a_local_run_lists_a_folder_once_without_walking_it(tmp_path, monkeypatc
     assert sorted(prefixes(named, "9")) == ["ComfyUI_image-bag", "ComfyUI_image-hat"]
 
 
+def _listed_as(monkeypatch, folder: str, listed: list[str]) -> None:
+    """os.listdir lists the folder in that order, as a file system can."""
+    real_listdir = os.listdir
+    monkeypatch.setattr(
+        tasks.os,
+        "listdir",
+        lambda path: listed if Path(path).name == folder else real_listdir(path),
+    )
+
+
+def test_images_the_submission_doesnt_attach_dont_get_tasks(tmp_path, monkeypatch):
+    """
+    Such as one added to the folder after the panel read the workflow, which isn't in the
+    panel's list, or one the artist removed under Attachments. The worker wouldn't have it, so
+    its task would fail. The other images keep their numbers, as with images that link outside.
+    """
+    folder = tmp_path / "products"
+    _images(folder, "bag.png", "hat.png", "shoe.png", "notes.txt")
+    _listed_as(monkeypatch, "products", ["bag.png", "hat.png", "shoe.png", "notes.txt"])
+    attached = tasks.Attached.of([folder / "bag.png", folder / "shoe.png", folder / "notes.txt"])
+    plan = tasks.plan_tasks(_folder_workflow(), tmp_path, attached=attached)
+    assert _images_in_tasks(plan) == ["bag", "shoe"]
+    assert plan.workflow["5"]["_meta"][tasks.NUMBERS_META] == [1, 3]
+    assert plan.warnings == [tasks.unattached_warning("products", ["hat.png"])]
+    assert plan.warnings[0].startswith(
+        "Images in the folder 'products' aren't attached, so the job doesn't render them: hat.png."
+    )
+    # Every image of the panel's list, or of a folder attached whole, gets a task.
+    for every in (tasks.Attached.of(folder.iterdir()), tasks.Attached.of([], [folder])):
+        plan = tasks.plan_tasks(_folder_workflow(), tmp_path, attached=every)
+        assert _images_in_tasks(plan) == ["bag", "hat", "shoe"]
+        assert plan.warnings == []
+    # With none of them attached, such as a folder removed under Attachments, it runs as one
+    # task.
+    plan = tasks.plan_tasks(_folder_workflow(), tmp_path, attached=tasks.Attached.of([]))
+    assert plan.parameters == []
+    assert plan.warnings == [
+        tasks.unattached_warning("products", ["bag.png", "hat.png", "shoe.png"]),
+        tasks.ONE_TASK_WARNING,
+    ]
+
+
+def test_a_folder_with_images_it_doesnt_attach_matched_with_a_list_runs_as_one_task(tmp_path):
+    """Without the image, the tasks would pair the other images with other items than a local
+    run does."""
+    folder = tmp_path / "products"
+    _images(folder, "bag.png", "hat.png")
+    paired = workflow(
+        n5={"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        n7=create_list(1, 2),
+        n3=sampler(seed=["7", 0]),
+        n6={"class_type": "ImageBlend", "inputs": {"image": ["5", 0], "image2": ["3", 0]}},
+        n9=save(["6", 0]),
+    )
+    attached = tasks.Attached.of([folder / "bag.png"])
+    plan = tasks.plan_tasks(paired, tmp_path, attached=attached)
+    assert plan.parameters == []
+    assert plan.warnings == [
+        tasks.unattached_warning("products", ["hat.png"]),
+        tasks.ONE_TASK_WARNING,
+    ]
+
+
+def test_the_warning_for_images_it_doesnt_attach_names_at_most_5():
+    names = [f"{number}.png" for number in range(1, 8)]
+    warning = tasks.unattached_warning("a\nfolder", names)
+    assert "'a folder'" in warning
+    assert ": 1.png, 2.png, 3.png, 4.png, 5.png, and 2 more. " in warning
+
+
 def test_file_name_suffixes_over_100_bytes_are_the_items_numbers():
     """File names can be at most 255 bytes. The limit is in UTF-8 bytes, not characters."""
     fits = "a" * 93
