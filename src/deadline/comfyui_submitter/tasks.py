@@ -681,9 +681,12 @@ def plan_tasks(
             plan.warnings.append(ONE_TASK_WARNING)
         elif analysis.order:
             plan.warnings.append(TEMPLATE_WARNING)
-        if analysis.order and analysis.count <= MAX_LOCAL_ITEMS:
-            # The job template runs it as one task, so the workflow names each run's outputs as
-            # a local run names them.
+        # The job template runs it as one task, so the workflow names each run's outputs as a
+        # local run names them, unless a list is a folder's images: the worker's Load Image (from
+        # Folder) loads them in the order its own file system lists them, which needn't be this
+        # machine's, so its runs can't be named in advance.
+        folders = any(analyzer.sources[node_id].files is not None for node_id in analysis.order)
+        if analysis.order and not folders and analysis.count <= MAX_LOCAL_ITEMS:
             plan.workflow = _name_saves(analyzer.workflow, analysis, job=True) or plan.workflow
         return plan
     if len(analysis.order) > MAX_TASK_PARAMETERS or analysis.count > MAX_TASKS:

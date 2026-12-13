@@ -315,10 +315,6 @@ def test_a_folder_with_an_image_that_links_outside_is_named_as_a_local_run_loads
     named = tasks.name_local_outputs(alone, input_dir)
     assert named is not None
     assert prefixes(named, "9") == ["ComfyUI_image-a", "ComfyUI_image-out", "ComfyUI_image-c"]
-    # A job template that can't split runs the job's images in one task, named as their tasks
-    # would be.
-    one_task = tasks.plan_tasks(alone, input_dir, split=False)
-    assert prefixes(one_task.workflow, "9") == ["ComfyUI_image-a", "ComfyUI_image-c"]
 
     paired = workflow(
         n5={"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
@@ -333,6 +329,25 @@ def test_a_folder_with_an_image_that_links_outside_is_named_as_a_local_run_loads
     assert tasks.name_local_outputs(paired, input_dir) is None
 
 
+def test_a_folder_in_a_job_that_runs_as_one_task_keeps_comfyuis_names(tmp_path):
+    """The worker's Load Image (from Folder) loads the whole folder, in the order its own file
+    system lists it, which needn't be this machine's, so its runs can't be named in advance. A
+    Create List's can, since its items are in the workflow."""
+    _images(tmp_path / "products", "bag.png", "hat.png")
+    one_task = tasks.plan_tasks(_folder_workflow(), tmp_path, split=False)
+    assert tasks.TEMPLATE_WARNING in one_task.warnings
+    assert one_task.workflow["9"]["inputs"]["filename_prefix"] == "ComfyUI"
+    paired = workflow(
+        n5={"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        n7=create_list(1, 2),
+        n3=sampler(seed=["7", 0]),
+        n6={"class_type": "ImageBlend", "inputs": {"image": ["5", 0], "image2": ["3", 0]}},
+        n9=save(["6", 0]),
+    )
+    one_task = tasks.plan_tasks(paired, tmp_path, split=False)
+    assert one_task.workflow["9"]["inputs"]["filename_prefix"] == "ComfyUI"
+
+
 def test_file_name_suffixes_over_100_bytes_are_the_items_numbers():
     """File names can be at most 255 bytes. The limit is in UTF-8 bytes, not characters."""
     fits = "a" * 93
@@ -345,8 +360,8 @@ def test_file_name_suffixes_over_100_bytes_are_the_items_numbers():
 
 
 def test_long_image_names_add_their_numbers_to_file_names(tmp_path, monkeypatch):
-    """A long image name would make a file name too long, so its file names have its number,
-    locally and in a job that runs as one task. The other images keep their names."""
+    """A long image name would make a file name too long, so its file names have its number.
+    The other images keep their names."""
     long_name = "x" * 120 + ".png"
     _images(tmp_path / "products", "bag.png", long_name, "hat.png")
     listed = ["bag.png", long_name, "hat.png"]
@@ -360,8 +375,6 @@ def test_long_image_names_add_their_numbers_to_file_names(tmp_path, monkeypatch)
     named = tasks.name_local_outputs(_folder_workflow(), tmp_path)
     assert named is not None
     assert prefixes(named, "9") == expected
-    one_task = tasks.plan_tasks(_folder_workflow(), tmp_path, split=False)
-    assert prefixes(one_task.workflow, "9") == expected
     # The task script numbers the items as they're listed.
     plan = tasks.plan_tasks(_folder_workflow(), tmp_path)
     assert tasks.NUMBERS_META not in plan.workflow["5"]["_meta"]

@@ -226,8 +226,10 @@ runs the lists whole, in one task, with this warning:
 This job template can't split lists into tasks, so the job runs as one task. Use the extension's job template to get a task for each item.
 ```
 
-That task still names each output as a local **Run** does, such as `ComfyUI_text-1_00001_.png`.
-See [Troubleshooting](#troubleshooting).
+That task still names each output as a local **Run** does, such as `ComfyUI_text-1_00001_.png`,
+unless a list is a Load Image (from Folder): the worker loads the folder in the order its own file
+system lists it, which needn't be your machine's, so those outputs keep ComfyUI's own names. See
+[Troubleshooting](#troubleshooting).
 
 ## Troubleshooting
 
