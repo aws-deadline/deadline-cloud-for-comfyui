@@ -88,8 +88,8 @@ When a workflow has a list, such as the prompts wired into a **Create List** or 
 item runs as its own task, and tasks run in parallel on as many workers as the queue's fleets
 provide. Each task adds its item to the output file names, such as `ComfyUI_text-1_00001_.png`,
 and a local **Run** names its files the same way. If you already use these nodes, your jobs now
-have a task for each item, and your file names have the item in them. See
-[Run lists as tasks](docs/tasks.md).
+have a task for each item, and your file names have the item in them. There's nothing to set up:
+see [Run lists as tasks](docs/tasks.md) for step-by-step examples.
 
 ## Limitations
 

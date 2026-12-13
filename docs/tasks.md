@@ -10,6 +10,9 @@ If you already have workflows with these nodes, their jobs now have a task for e
 their output file names have the item in them, locally too. See
 [Output file names](#output-file-names).
 
+- [Before you start](#before-you-start)
+- [Render a list of prompts as tasks](#render-a-list-of-prompts-as-tasks)
+- [Render each image in a folder as a task](#render-each-image-in-a-folder-as-a-task)
 - [What tasks mean for a job](#what-tasks-mean-for-a-job)
 - [How lists combine](#how-lists-combine)
 - [Create List and Load Image (from Folder)](#create-list-and-load-image-from-folder)
@@ -19,6 +22,64 @@ their output file names have the item in them, locally too. See
 - [Limits](#limits)
 - [When the job runs as one task](#when-the-job-runs-as-one-task)
 - [Troubleshooting](#troubleshooting)
+
+## Before you start
+
+- Lists run as tasks with the extension's job template, which every submission uses unless your
+  studio set up a [custom job template](configuration.md#custom-job-templates). There's nothing
+  to turn on, in the panel or on the queue.
+- Create List and Load Image (from Folder) are core nodes of ComfyUI 0.45 and later, the versions
+  the extension supports. The workers need them too: the `comfy` conda package has them, and
+  [other workers](job-reference.md#workers) need ComfyUI 0.45 or later.
+- Each task renders the whole workflow, so a job with more items uses more worker time. See
+  [What tasks mean for a job](#what-tasks-mean-for-a-job).
+
+## Render a list of prompts as tasks
+
+This renders three prompts as three tasks, starting from a text-to-image workflow, such as
+ComfyUI's default workflow.
+
+1. Add a **Text (Multiline)** node for each prompt: double-click an empty part of the canvas,
+   search for `Text (Multiline)`, and type the prompt in it.
+2. Add a **Create List** node, and connect each Text node's output to it. Create List adds an
+   input each time you connect one, and lists the items in the order of its inputs.
+3. Connect Create List's **list** output to the **text** of the CLIP Text Encode that makes the
+   positive prompt.
+4. Set the KSampler's **control after generate** to **fixed**, so the job renders with the seed
+   that your local **Run** used. With **randomize**, ComfyUI picks a new seed after each **Run**.
+5. Click **Run**. ComfyUI renders the three prompts and saves `ComfyUI_text-1_00001_.png`,
+   `ComfyUI_text-2_00001_.png` and `ComfyUI_text-3_00001_.png`.
+6. Click **Submit to Deadline Cloud** next to **Run**, and click **Submit**, as for any job.
+7. In [Deadline Cloud monitor][monitor], open the job. Its `RunWorkflow` step has three tasks,
+   `text=1`, `text=2` and `text=3`, which run in parallel when the queue has the workers.
+8. When the job finishes, [download its outputs][download]. They have the same file names as the
+   local **Run**'s.
+
+To render one prompt with several seeds instead, connect **Int** nodes to a Create List, and the
+list to the KSampler's **seed**. The tasks are then `seed=1`, `seed=2` and so on, and the files
+`ComfyUI_seed-1_00001_.png` and so on.
+
+[monitor]: https://docs.aws.amazon.com/deadline-cloud/latest/userguide/working-with-deadline-monitor.html
+[download]: https://docs.aws.amazon.com/deadline-cloud/latest/userguide/download-finished-output.html
+
+## Render each image in a folder as a task
+
+This upscales every image in a folder, with a task for each image.
+
+1. Put the images in a folder in ComfyUI's input directory, such as `input/products`. Load Image
+   (from Folder) loads PNG, JPEG and WebP images. If ComfyUI is already open, reload the page so
+   the new folder appears in the node's list.
+2. Add a **Load Image (from Folder)** node, and choose `products` in its **folder**.
+3. Connect its output to an **Upscale Image By** node's **image**, and that node's output to a
+   **Save Image** node's **images**.
+4. Click **Run**. ComfyUI saves a file for each image, named after it, such as
+   `ComfyUI_image-shoe_00001_.png` for `shoe.png`.
+5. Submit the workflow. The submitter attaches the folder's images to the job, and the
+   `RunWorkflow` step has a task for each image, such as `image=shoe`.
+
+The job only reads your input folder, even when it's on shared storage. Other input files that
+the workflow loads, such as a **Load Image** node's image, are attached and load as usual, in every
+task.
 
 ## What tasks mean for a job
 
@@ -98,7 +159,9 @@ Click **Run** to render every item on this machine before you submit. It's one q
 saves an image for each item.
 
 A local **Run** names its files the same way the farm does, so you can compare a local render with
-the job's outputs by file name. When you click **Run**, the extension adds each run's items to
+the job's outputs by file name. The job renders the workflow as it is when you submit, so set
+**control after generate** to **fixed** on each seed you want to compare: with **randomize**,
+ComfyUI picks a new seed after each **Run**. When you click **Run**, the extension adds each run's items to
 every Save node's **filename_prefix**, as a task does. It changes only the queued run, not your
 workflow. Workflows that you made before get these names too: a folder's images get names such
 as `ComfyUI_image-shoe_00001_.png`, where they used to be numbered `ComfyUI_00001_.png`,
