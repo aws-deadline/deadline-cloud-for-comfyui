@@ -763,6 +763,28 @@ if (scenario === "popover") {
   state.account = null;
   result.partsWhileChecking = parts(popover());
 }
+if (scenario === "stale-warnings") {
+  // A workflow that can't be planned, such as one over Deadline Cloud's limits, keeps the last
+  // workflow's plan, whose warnings aren't this one's.
+  installDom();
+  const parts = () => {
+    const container = new NodeStub("div");
+    ui.__createView(container, ui.__popoverSections);
+    return container.children.at(-1).children.map(text);
+  };
+  api.handlers["/deadline/plan"] = async (body) => ({ ...planFor(body), warnings: ["An earlier warning."] });
+  await ui.loadPlan(true);
+  result.planned = parts();
+  // The route refuses it, as it does a workflow over the limits.
+  const fetchApi = api.fetchApi;
+  api.fetchApi = async (path, init) =>
+    path === "/deadline/plan"
+      ? { ok: false, status: 400, json: async () => ({ error: "This job is over Deadline Cloud's limits." }) }
+      : fetchApi.call(api, path, init);
+  await ui.loadPlan(true);
+  result.failed = parts();
+  api.fetchApi = fetchApi;
+}
 if (scenario === "toolbar-button") {
   // The toolbar button opens the popover when logged in, and the panel otherwise.
   installDom();

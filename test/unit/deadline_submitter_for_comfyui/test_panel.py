@@ -436,6 +436,12 @@ def test_the_popover_shows_one_submission_and_then_the_job_it_created(run_scenar
     assert result["partsWhileChecking"] == [CHECKING, BUTTONS]
 
 
+def test_a_workflow_that_cant_be_planned_doesnt_count_the_last_ones_warnings(run_scenario):
+    result = run_scenario("stale-warnings")
+    assert result["planned"] == ["This job has 1 warning. See Additional settings.", BUTTONS]
+    assert result["failed"] == ["This job is over Deadline Cloud's limits.", BUTTONS]
+
+
 def test_the_toolbar_button_opens_the_panel_unless_logged_in(run_scenario):
     """Logging in, or fixing the credentials, happens in the panel's Job submission settings."""
     result = run_scenario("toolbar-button")

@@ -1899,10 +1899,11 @@ function storageProfileField() {
   );
 }
 
-// The plan's warnings, and the panel's own about what it doesn't attach.
+// The plan's warnings, and the panel's own about what it doesn't attach. None while the workflow
+// can't be planned, such as over Deadline Cloud's limits: the plan is still the last workflow's.
 function planWarnings(): string[] {
   const plan = state.plan;
-  if (!plan) {
+  if (!plan || state.planError) {
     return [];
   }
   // With Attach Custom Nodes off, the workers provide the custom nodes.
