@@ -1381,14 +1381,15 @@ def test_long_image_names_add_their_numbers_to_file_names_as_a_local_run_does(
     }
     local = tasks.name_local_outputs(workflow, input_dir)
     assert local is not None
-    assert prefixes(local, "9") == ["fox_image-shoe", "fox_image-out", "fox_items-3"]
+    # Connected straight to Save Image's images, the list is named images.
+    assert prefixes(local, "9") == ["fox_images-shoe", "fox_images-out", "fox_items-3"]
     results = run_planned(tmp_path, workflow, input_dir)
     assert [code for code, _, _ in results] == [0, 0], results
     assert [ran["9"]["inputs"]["filename_prefix"] for _, _, ran in results] == [
-        "fox_image-shoe",
+        "fox_images-shoe",
         "fox_items-3",
     ]
-    assert "Output files end in _items-3, for image." in results[1][1]
+    assert "Output files end in _items-3, for images." in results[1][1]
 
 
 def test_a_folder_image_missing_from_the_input_directory_fails_the_task(tmp_path):
