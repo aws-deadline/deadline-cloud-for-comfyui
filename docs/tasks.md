@@ -45,6 +45,8 @@ ComfyUI's default workflow.
    input each time you connect one, and lists the items in the order of its inputs.
 3. Connect Create List's **list** output to the **text** of the CLIP Text Encode that makes the
    positive prompt.
+
+   <img src="images/tasks-create-list.png" alt="Three Text (Multiline) nodes, each with a prompt about a red fox, connected to the inputs of a Create List, whose list output is connected to the positive CLIP Text Encode, next to a KSampler with control after generate set to fixed.">
 4. Set the KSampler's **control after generate** to **fixed**, so the job renders with the seed
    that your local **Run** used. With **randomize**, ComfyUI picks a new seed after each **Run**.
 5. Click **Run**. ComfyUI renders the three prompts and saves `ComfyUI_text-1_00001_.png`,
@@ -251,6 +253,8 @@ Over a limit, the panel shows this under **Job name**, the quick submit popover 
 This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and 1,024 values in a list. Use fewer values or lists.
 ```
 
+<img src="images/tasks-over-the-limits.png" width="620" alt="The quick submit popover for a folder of 2,000 images matched with a Create List of 3 scale values, showing that the job is over Deadline Cloud's limits, with Submit turned off.">
+
 Use fewer items, or split the work into more than one job. A local **Run** still renders every
 item, and adds the items to the file names, up to 10,000 items.
 
@@ -276,6 +280,8 @@ The panel then shows this warning under **Job name**, and the quick submit popov
 ```text
 This job runs as one task, because its lists can't be split into tasks that match a local Run. To get a task for each item, connect the lists so they meet at one node.
 ```
+
+<img src="images/tasks-one-task-warning.png" width="438" alt="The Deadline Cloud panel with the job name ComfyUI - fox prompts and, under it, the warning that the job runs as one task.">
 
 In this one task, ComfyUI on the worker renders every item, as a local **Run** does. No items are
 added to file names, locally or on the farm, so the outputs have ComfyUI's own names, such as
