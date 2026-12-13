@@ -27,9 +27,12 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from .submit import (
+    MAX_FOLDER_FILES,
     SubmitError,
     input_path,
+    leads_inside,
     list_input_folders,
+    real_path,
     without_submitter_meta,
 )
 
@@ -293,8 +296,16 @@ def _image_names(files: list[str]) -> list[str]:
 class _Analyzer:
     """Works out how many runs each node of an API workflow makes, and from which lists."""
 
-    def __init__(self, workflow: dict[str, Any], input_dir: Path | None, list_io: ListIO | None):
+    def __init__(
+        self,
+        workflow: dict[str, Any],
+        input_dir: Path | None,
+        list_io: ListIO | None,
+        local: bool = False,
+    ):
         self.workflow = workflow
+        # Whether it's for naming a local run's outputs, rather than for submitting.
+        self.local = local
         self.input_dir = Path(os.path.abspath(input_dir)) if input_dir else None
         self.list_io = list_io or _no_lists
         self.sources: dict[str, Source] = {}
@@ -335,17 +346,20 @@ class _Analyzer:
         directory = input_path(self.input_dir, folder) if self.input_dir else None
         if directory is None or self.input_dir is None or not directory.is_dir():
             raise _NotSplit
-        if self._folders is None:
-            self._folders = list_input_folders(self.workflow, self.input_dir)
-        # list_input_folders leaves out a folder that leads outside the input folder.
-        listing = self._folders.get(directory)
-        if listing is None or listing.too_big:
-            raise _NotSplit
-        # Images that lead outside the input folder aren't attached, which the panel warns of, so
-        # the job's tasks can't load them, although a local run does.
-        attached = {path.name for path in listing.files if path.parent == directory}
-        images = _folder_images(directory)
-        kept = [index for index, image in enumerate(images) if image in attached]
+        if self.local:
+            images, kept = self._local_images(directory, self.input_dir)
+        else:
+            if self._folders is None:
+                self._folders = list_input_folders(self.workflow, self.input_dir)
+            # list_input_folders leaves out a folder that leads outside the input folder.
+            listing = self._folders.get(directory)
+            if listing is None or listing.too_big:
+                raise _NotSplit
+            # Images that lead outside the input folder aren't attached, which the panel warns
+            # of, so the job's tasks can't load them, although a local run does.
+            attached = {path.name for path in listing.files if path.parent == directory}
+            images = _folder_images(directory)
+            kept = [index for index, image in enumerate(images) if image in attached]
         if not kept:
             raise _NotSplit
         # Relative to the input directory, which the job maps, however the workflow names it.
@@ -363,6 +377,39 @@ class _Analyzer:
             files=files,
             attached=None if len(kept) == len(images) else kept,
         )
+
+    @staticmethod
+    def _local_images(directory: Path, input_dir: Path) -> tuple[list[str], list[int]]:
+        """
+        A local run's images, and the indices of those a job would attach, which don't link
+        outside the input folder, from one listing of the folder: ComfyUI names a local run's
+        outputs while it queues the run, so this skips the walk of the folder and its subfolders
+        that submitting makes, which can take a while on a big or network folder. Raises
+        _NotSplit for a folder a job wouldn't split.
+        """
+        root = real_path(input_dir)
+        if not leads_inside(directory, root):
+            raise _NotSplit
+        images = _folder_images(directory)
+        if len(images) > MAX_FOLDER_FILES:
+            raise _NotSplit
+        linked = set()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_symlink() or entry.is_junction():
+                            linked.add(entry.name)
+                    except OSError:
+                        continue
+        except OSError:
+            raise _NotSplit from None
+        kept = [
+            index
+            for index, image in enumerate(images)
+            if image not in linked or leads_inside(directory / image, root)
+        ]
+        return images, kept
 
     # Shapes
 
@@ -481,12 +528,18 @@ def _saves(workflow: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def _analyze(workflow: dict[str, Any], input_dir: Path | None, list_io: ListIO | None) -> _Analysis:
+def _analyze(
+    workflow: dict[str, Any],
+    input_dir: Path | None,
+    list_io: ListIO | None,
+    *,
+    local: bool = False,
+) -> _Analysis:
     """
     Works out whether the lists that reach the Save nodes split into tasks that match a local
-    run.
+    run. With local, it's for naming a local run's outputs.
     """
-    analyzer = _Analyzer(workflow, input_dir, list_io)
+    analyzer = _Analyzer(workflow, input_dir, list_io, local)
     analysis = _Analysis(analyzer)
     saves = _saves(workflow)
     try:
@@ -751,7 +804,7 @@ def name_local_outputs(
     the farm's. None when the prompt's lists don't split into tasks, which leaves its names as
     ComfyUI makes them. Raises SubmitError for invalid values.
     """
-    analysis = _analyze(prompt, Path(input_dir) if input_dir else None, list_io)
+    analysis = _analyze(prompt, Path(input_dir) if input_dir else None, list_io, local=True)
     if analysis.shape is None or analysis.count > MAX_LOCAL_ITEMS:
         return None
     return _name_saves(prompt, analysis, job=False)

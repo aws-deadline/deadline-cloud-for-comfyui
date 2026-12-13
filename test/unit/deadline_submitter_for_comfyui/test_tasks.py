@@ -348,6 +348,22 @@ def test_a_folder_in_a_job_that_runs_as_one_task_keeps_comfyuis_names(tmp_path):
     assert one_task.workflow["9"]["inputs"]["filename_prefix"] == "ComfyUI"
 
 
+def test_a_local_run_lists_a_folder_once_without_walking_it(tmp_path, monkeypatch):
+    """ComfyUI names a local run's outputs while it queues the run, so the walk of the folder and
+    its subfolders that finds what a job attaches, which can take a while on a big or network
+    folder, is only for submitting."""
+    _images(tmp_path / "products", "bag.png", "hat.png")
+    (tmp_path / "products" / "more").mkdir()
+
+    def walked(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("A local run walked the folder")
+
+    monkeypatch.setattr(tasks, "list_input_folders", walked)
+    named = tasks.name_local_outputs(_folder_workflow(), tmp_path)
+    assert named is not None
+    assert sorted(prefixes(named, "9")) == ["ComfyUI_image-bag", "ComfyUI_image-hat"]
+
+
 def test_file_name_suffixes_over_100_bytes_are_the_items_numbers():
     """File names can be at most 255 bytes. The limit is in UTF-8 bytes, not characters."""
     fits = "a" * 93
