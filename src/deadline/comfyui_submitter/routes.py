@@ -1131,12 +1131,14 @@ async def call_deadline_cloud(request: web.Request) -> web.Response:
     body = await _read_body(request)
     if isinstance(body, web.Response):
         return body
-    if command == "set-defaults":
-        try:
-            # Only the checked IDs reach the CLI config, which the IDs also name sections of.
-            body = _default_ids(body)
-        except SubmitError as e:
-            return _error(400, str(e))
+    try:
+        region = _farm_region(body)
+        if command == "set-defaults":
+            # Only the checked IDs and region reach the CLI config, which the IDs also name
+            # sections of.
+            body = {**_default_ids(body), **({"region": region} if region else {})}
+    except SubmitError as e:
+        return _error(400, str(e))
     try:
         result = await _run_bridge(
             command, body, LOGIN_TIMEOUT if command == "login" else BRIDGE_TIMEOUT
@@ -1170,6 +1172,24 @@ def _default_ids(body: dict[str, Any]) -> dict[str, str]:
             raise SubmitError(f"{key} must be a Deadline Cloud {kind} ID, or empty to clear it.")
         ids[key] = value
     return ids
+
+
+# An AWS region name, such as us-west-2: a host name label, as botocore checks it.
+_REGION = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def _farm_region(body: dict[str, Any]) -> str | None:
+    """
+    The AWS region the library listed the chosen farm in, or None if the panel didn't send one.
+    The library calls the farm there, and a default's is saved in the CLI config. Raises
+    SubmitError.
+    """
+    region = body.get("region")
+    if region is None:
+        return None
+    if not isinstance(region, str) or not _REGION.fullmatch(region):
+        raise SubmitError("region must be an AWS region name, such as us-west-2.")
+    return region
 
 
 def _model_ids(value: Any) -> set[str]:
@@ -1419,6 +1439,7 @@ async def submit_job(request: web.Request) -> web.Response:
         config = load_config()
         settings = _string_map(body.get("settings"), "settings")
         check_job_settings(settings)
+        region = _farm_region(body)
     except SubmitError as e:
         return _error(400, str(e))
     # The installer's dependencies submit without the Deadline Cloud CLI.
@@ -1445,6 +1466,8 @@ async def submit_job(request: web.Request) -> web.Response:
     storage_profile = body.get("storageProfileId")
     if isinstance(storage_profile, str):
         submission["storageProfileId"] = storage_profile
+    if region:
+        submission["region"] = region
     try:
         process = await _bridge_process("submit", cli)
     except SubmitError as e:

@@ -709,6 +709,28 @@ if (scenario === "target-not-listed") {
   await ui.__loadFarms();
   result.canSubmitWithoutFarms = Boolean(ui.canSubmit());
 }
+if (scenario === "farm-region") {
+  // The library lists farms in every region. Each request for a farm's queues, defaults and jobs
+  // names the region it listed that farm in, and none for a farm it didn't give a region for.
+  api.handlers["/deadline/cloud/farms"] = async () => ({
+    farms: [
+      { farmId: "farm-1", displayName: "Farm", region: "eu-west-1" },
+      { farmId: "farm-2", displayName: "Other farm" },
+    ],
+  });
+  const before = api.calls.length;
+  await ui.loadAccount(true);
+  await submitAgain();
+  await ui.selectFarm("farm-2");
+  await ui.selectQueue("queue-1");
+  await submitAgain();
+  await ui.selectFarm("farm-1");
+  const paths = ["/deadline/cloud/queues", "/deadline/cloud/queue", "/deadline/cloud/set-defaults", "/deadline/jobs"];
+  result.requests = api.calls
+    .slice(before)
+    .filter(({ path }) => paths.includes(path))
+    .map(({ path, body }) => [path, body.farmId, body.region ?? null]);
+}
 if (scenario === "parse-bool") {
   // The panel reads a BOOL parameter as OpenJD and the submitter do.
   result.values = [
