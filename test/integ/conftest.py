@@ -55,6 +55,8 @@ STARTUP_TIMEOUT_SECONDS = 300
 # none of the others from the test run, so it uses the repository's job template.
 FARM_ID = "farm-0123456789abcdef0123456789abcdef"
 QUEUE_ID = "queue-0123456789abcdef0123456789abcdef"
+# The region the library lists the fake farm in, which the panel sends with the farm.
+FARM_REGION = "us-west-2"
 # The fake queue's environment parameters, as the library lists a Conda queue environment's.
 QUEUE_PARAMETERS = [
     {
@@ -215,7 +217,10 @@ elif command == "queue":
         get_queue_parameter_definitions=lambda **kwargs: config["queueParameters"],
         list_storage_profiles_for_queue=lambda **kwargs: {"storageProfiles": []},
     )
-    settings = types.SimpleNamespace(read_config=dict)
+    # The bridge sets the request's farm and its region in the config it calls the library with.
+    settings = types.SimpleNamespace(
+        read_config=dict, set_setting=lambda name, value, config: config.update({name: value})
+    )
     sys.modules["deadline.client"] = types.SimpleNamespace(api=library)
     sys.modules["deadline.client.api"] = library
     sys.modules["deadline.client.config"] = types.SimpleNamespace(config_file=settings)
@@ -247,7 +252,9 @@ def _fake_tools(directory: Path, submitted: Path) -> dict[str, str]:
             "farmId": FARM_ID,
             "queueId": QUEUE_ID,
         },
-        "farms": {"farms": [{"farmId": FARM_ID, "displayName": "Test Farm"}]},
+        "farms": {
+            "farms": [{"farmId": FARM_ID, "displayName": "Test Farm", "region": FARM_REGION}]
+        },
         "queues": {"queues": [{"queueId": QUEUE_ID, "displayName": "Test Queue"}]},
         "set-defaults": {},
     }
