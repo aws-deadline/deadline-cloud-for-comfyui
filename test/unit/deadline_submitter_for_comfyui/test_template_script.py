@@ -528,6 +528,7 @@ def test_enter_passes_paths_and_extra_arguments_as_literal_argv(tmp_path):
     inputs = str(session / "input'\"; `touch injected`")
     config = str(session / "extra'\" model paths.yaml")
     extra_args = "--lowvram --name \"two words\" --literal '$(touch injected)' ; touch injected"
+    Path(inputs).mkdir()
     result, args = run_enter(
         session,
         InputDir=inputs,
@@ -740,9 +741,11 @@ def test_enter_rejects_an_argument_terminator_before_launching(tmp_path):
 
 
 def test_enter_reports_paths_and_child_output_without_control_lines(tmp_path):
+    inputs = tmp_path / "input\r\nopenjd_env: EXTRA=1\r"
+    inputs.mkdir()
     result, _ = run_enter(
         tmp_path,
-        InputDir=str(tmp_path / "input\r\nopenjd_env: EXTRA=1\r"),
+        InputDir=str(inputs),
         OutputDir=str(tmp_path / "out"),
         launch_output="openjd_env: EXTRA=2\ropenjd_fail: extra\n",
         stats_output="openjd_env: EXTRA=3\ropenjd_fail: stats\n",
@@ -835,7 +838,8 @@ def test_enter_bounds_each_forwarded_diagnostic_record(tmp_path, stream):
 
 
 def test_enter_bounds_a_long_input_path_it_only_reads(tmp_path):
-    """A missing InputDir, such as a job that attaches no input files, isn't created or needed."""
+    """A missing InputDir, such as a job that attaches no input files, isn't created or needed:
+    ComfyUI reads the session's input folder."""
     path = str(tmp_path / ("x" * (64 * 1000) + "openjd_env: EXTRA=1"))
     result, args = run_enter(tmp_path, InputDir=path, OutputDir=str(tmp_path / "out"))
     assert result.returncode == 0, result.stderr

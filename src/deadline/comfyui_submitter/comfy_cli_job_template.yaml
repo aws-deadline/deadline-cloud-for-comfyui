@@ -288,14 +288,15 @@ jobEnvironments:
         BASE_DIR="$COMFYUI_SESSION_DIR/comfyui"
 
         # Path mapping turns InputDir into the folder where the job's input files were attached.
-        INPUT_DIR="$COMFYUI_INPUT_DIR"
-        if [ -z "$INPUT_DIR" ]; then
-            INPUT_DIR="$BASE_DIR/input"
-        fi
-        # A job that splits Load Image (from Folder) into tasks reads its inputs from a folder in
-        # the session instead, where each task makes a folder of its own image, so nothing on the
-        # worker writes into InputDir, which can be a studio's shared, read-only folder.
+        # Nothing on the worker writes into InputDir, which can be a studio's shared, read-only
+        # folder, so a job that splits Load Image (from Folder) into tasks reads its inputs from a
+        # folder in the session instead, where each task makes a folder of its own image. So does
+        # a job without InputDir, such as one that attaches no input files.
         SESSION_INPUT_DIR="$BASE_DIR/input"
+        INPUT_DIR="$COMFYUI_INPUT_DIR"
+        if [ -z "$INPUT_DIR" ] || [ ! -d "$INPUT_DIR" ]; then
+            INPUT_DIR="$SESSION_INPUT_DIR"
+        fi
         mkdir -p -- "$BASE_DIR/custom_nodes" "$COMFYUI_OUTPUT_DIR" "$SESSION_INPUT_DIR" \
             2>&1 | diagnostics
         COMFYUI_SESSION_INPUT_DIR="$SESSION_INPUT_DIR" python - <<'PY' 2>&1 | diagnostics
@@ -376,7 +377,6 @@ jobEnvironments:
         COMFYUI_INPUT_DIR="$INPUT_DIR" \
             python -c 'import os; print("Input directory: " + repr(os.environ["COMFYUI_INPUT_DIR"]))' \
             2>&1 | diagnostics
-        mkdir -p -- "$INPUT_DIR" 2>&1 | diagnostics
 
         # The attached packs' pip dependencies go into a virtual environment layered on the conda
         # environment, which comfy launch uses because VIRTUAL_ENV is set. The constraints keep
