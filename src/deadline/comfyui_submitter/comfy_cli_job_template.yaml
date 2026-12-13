@@ -287,37 +287,96 @@ jobEnvironments:
         # in the session. ComfyUI 0.38.0 fails to start on one without custom_nodes/.
         BASE_DIR="$COMFYUI_SESSION_DIR/comfyui"
 
-        # ComfyUI reads its inputs from a folder in the session, so nothing on the worker writes
-        # into InputDir, which can be a studio's own shared folder, such as the folder that each
-        # task of Load Image (from Folder) loads its image from. Path mapping turns InputDir into
-        # the folder where the job's input files were attached. The session's folder mirrors it:
-        # a folder for each of its folders and a link to each of its files.
-        INPUT_DIR="$BASE_DIR/input"
-        mkdir -p -- "$BASE_DIR/custom_nodes" "$COMFYUI_OUTPUT_DIR" "$INPUT_DIR" \
+        # Path mapping turns InputDir into the folder where the job's input files were attached.
+        INPUT_DIR="$COMFYUI_INPUT_DIR"
+        if [ -z "$INPUT_DIR" ]; then
+            INPUT_DIR="$BASE_DIR/input"
+        fi
+        # A job that splits Load Image (from Folder) into tasks reads its inputs from a folder in
+        # the session instead, where each task makes a folder of its own image, so nothing on the
+        # worker writes into InputDir, which can be a studio's shared, read-only folder.
+        SESSION_INPUT_DIR="$BASE_DIR/input"
+        mkdir -p -- "$BASE_DIR/custom_nodes" "$COMFYUI_OUTPUT_DIR" "$SESSION_INPUT_DIR" \
             2>&1 | diagnostics
-        COMFYUI_SESSION_INPUT_DIR="$INPUT_DIR" python - <<'PY' 2>&1 | diagnostics
+        COMFYUI_SESSION_INPUT_DIR="$SESSION_INPUT_DIR" python - <<'PY' 2>&1 | diagnostics
+        import json
         import os
+        import re
+        import shutil
 
         source = os.environ["COMFYUI_INPUT_DIR"]
         target = os.environ["COMFYUI_SESSION_INPUT_DIR"]
-        print("Input directory: " + repr(source or target))
-        if source and os.path.isdir(source):
-            seen = set()
-            # Following links, as ComfyUI reads through them, but each folder once.
-            for root, folders, files in os.walk(source, followlinks=True):
-                real = os.path.realpath(root)
-                if real in seen:
-                    folders[:] = []
+        try:
+            with open(os.environ["COMFYUI_WORKFLOW_FILE"], encoding="utf-8") as f:
+                workflow = json.load(f)
+        except (OSError, ValueError):
+            workflow = {}
+        nodes = [node for node in workflow.values() if isinstance(node, dict)] if isinstance(workflow, dict) else []
+        # The ComfyUI Submitter marks each Load Image (from Folder) it splits with its images.
+        split = [node for node in nodes if "deadline_files" in (node.get("_meta") or {})]
+
+
+        def place(name):
+            """
+            Puts the file, or the files of the folder, that a node input names in InputDir into
+            the session's folder: a hard link, which ComfyUI sees as the file itself, or else a
+            copy, such as when InputDir is on another drive. ComfyUI follows a symbolic link and
+            refuses a file outside its input directory.
+            """
+            if name.endswith(" [input]"):
+                name = name[: -len(" [input]")]
+            parts = re.split(r"[\\/]", name)
+            if "\n" in name or not all(parts) or "." in parts or ".." in parts or re.match(r"[A-Za-z]:", name):
+                return
+            path = os.path.join(source, *parts)
+            try:
+                if os.path.isfile(path):
+                    files = [path]
+                elif os.path.isdir(path):
+                    files = [
+                        os.path.join(folder, file)
+                        for folder, _, names in os.walk(path)
+                        for file in names
+                    ]
+                else:
+                    return
+            except (OSError, ValueError):
+                return
+            for file in files:
+                real = os.path.realpath(file)
+                try:
+                    # A link that leads outside InputDir, which the job doesn't attach.
+                    if os.path.commonpath([root, real]) != root:
+                        continue
+                except ValueError:
                     continue
-                seen.add(real)
-                relative = os.path.relpath(root, source)
-                destination = target if relative == "." else os.path.join(target, relative)
-                os.makedirs(destination, exist_ok=True)
-                for name in files:
-                    link = os.path.join(destination, name)
-                    if not os.path.lexists(link):
-                        os.symlink(os.path.join(os.path.abspath(root), name), link)
+                copy = os.path.join(target, os.path.relpath(file, source))
+                if os.path.lexists(copy):
+                    continue
+                os.makedirs(os.path.dirname(copy), exist_ok=True)
+                try:
+                    os.link(real, copy)
+                except OSError:
+                    shutil.copy2(real, copy)
+
+
+        if split and source and os.path.isdir(source):
+            root = os.path.realpath(source)
+            # Only the files the workflow names, not all of InputDir, which can be a studio's
+            # whole folder. Each task makes the folder of its own image.
+            for node in nodes:
+                for key, value in (node.get("inputs") or {}).items():
+                    if isinstance(value, str) and not (node in split and key == "folder"):
+                        place(value)
+            open(os.path.join(os.environ["COMFYUI_SESSION_DIR"], "split-folders"), "w").close()
         PY
+        if [ -e "$COMFYUI_SESSION_DIR/split-folders" ]; then
+            INPUT_DIR="$SESSION_INPUT_DIR"
+        fi
+        COMFYUI_INPUT_DIR="$INPUT_DIR" \
+            python -c 'import os; print("Input directory: " + repr(os.environ["COMFYUI_INPUT_DIR"]))' \
+            2>&1 | diagnostics
+        mkdir -p -- "$INPUT_DIR" 2>&1 | diagnostics
 
         # The attached packs' pip dependencies go into a virtual environment layered on the conda
         # environment, which comfy launch uses because VIRTUAL_ENV is set. The constraints keep
@@ -682,8 +741,9 @@ steps:
         # them runs whole.
         TASK_VALUES = {}
         OUTPUT_DIR = os.environ["COMFYUI_OUTPUT_DIR"]
-        # ComfyUI's input directory: the session's folder that the ComfyUIServer environment made,
-        # which mirrors InputDir. The task writes only there, never into InputDir.
+        # ComfyUI's input directory when the job splits Load Image (from Folder): the session's
+        # folder that the ComfyUIServer environment made, with the files of InputDir that the
+        # workflow names. The task writes only there, never into InputDir.
         # COMFYUI_SESSION_INPUT_DIR can name another, for testing.
         INPUT_DIR = os.environ.get("COMFYUI_SESSION_INPUT_DIR") or os.path.join(
             os.environ.get("COMFYUI_SESSION_DIR", "."), "comfyui", "input"
@@ -857,7 +917,8 @@ steps:
             # trailing or doubled separator: "/x", "x/" or "//x".
             if not all(parts) or ".." in parts or re.match(r"[A-Za-z]:", image):
                 fail(MISMATCH)
-            # The session's mirror of InputDir has it, and InputDir too, which is only read.
+            # The session's folder has it when another node names it too, and InputDir has it, which
+            # is only read.
             sources = [os.path.join(INPUT_DIR, *parts)]
             if os.environ.get("COMFYUI_INPUT_DIR"):
                 sources.append(os.path.join(os.environ["COMFYUI_INPUT_DIR"], *parts))
@@ -870,8 +931,10 @@ steps:
                 fail(f"Couldn't make a folder for the task's image in the session: {e}")
             task_folders.append(folder)
             target = os.path.join(folder, os.path.basename(source))
+            # A hard link, or else a copy: ComfyUI follows a symbolic link, and refuses a file
+            # outside its input directory.
             try:
-                os.symlink(os.path.realpath(source), target)
+                os.link(os.path.realpath(source), target)
             except OSError:
                 shutil.copy2(source, target)
             return os.path.relpath(folder, INPUT_DIR).replace(os.sep, "/")

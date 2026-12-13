@@ -5,6 +5,12 @@ task for each item a local Run runs, with the same output file names. See task_c
 
 The folder case writes its own images into ComfyUI's input folder: solid-color PNGs, and a JPEG
 with an EXIF rotation, whose worker output must have the local Run's pixels.
+
+The folder case and the Create List case each load an image with core Load Image too, saved once,
+since no list reaches it. ComfyUI's Load Image refuses a file that resolves outside its input
+folder, so it checks that the worker's ComfyUI reads the job's input files from where it finds
+them: the attached files when the job doesn't split a folder, and the session's folder, which each
+task of a split folder adds a folder to, when it does.
 """
 
 from __future__ import annotations
@@ -44,18 +50,41 @@ def prompts() -> tuple[dict[str, Node], list[Link]]:
     return create_list("prompts", [Node("PrimitiveString", {"value": text}) for text in PROMPTS])
 
 
+BACKGROUND = "background.png"
+BACKGROUND_COLOR = (30, 60, 160)
+
+
+def background(case: Case) -> Case:
+    """The case with core Load Image's image of BACKGROUND saved by a Save Image that no list
+    reaches, which saves once, with ComfyUI's own name, after the case's other images. Its
+    prefix is the case's, since the cases share ComfyUI's output folder."""
+    prefix = f"Background-{case.id}"
+    case.nodes = {
+        **case.nodes,
+        "background": Node("LoadImage", {"image": BACKGROUND}),
+        "save_background": Node("SaveImage", {"filename_prefix": prefix}),
+    }
+    case.links = [*case.links, ("background", 0, "save_background", "images")]
+    case.images = [*case.images, (png(prefix), BACKGROUND_COLOR)]
+    case.inputs = sorted([*case.inputs, BACKGROUND])
+    return case
+
+
 def one_list() -> Case:
     """A Create List of seeds: a task for each item, named after the field the list connects to
-    and numbered in the list's order."""
+    and numbered in the list's order. Core Load Image loads its image from the attached input
+    files, since the job doesn't split a folder."""
     nodes, links = seeds()
-    return Case(
-        "create-list",
-        *sampler_graph("Seeds", nodes, [*links, ("seeds", 0, "sampler", "seed")]),
-        tasks=[{"seed": str(item)} for item in range(1, len(SEEDS) + 1)],
-        images=[
-            (png("Seeds", f"seed-{item}"), value_color(seed, CFG, TEXT))
-            for item, seed in enumerate(SEEDS, start=1)
-        ],
+    return background(
+        Case(
+            "create-list",
+            *sampler_graph("Seeds", nodes, [*links, ("seeds", 0, "sampler", "seed")]),
+            tasks=[{"seed": str(item)} for item in range(1, len(SEEDS) + 1)],
+            images=[
+                (png("Seeds", f"seed-{item}"), value_color(seed, CFG, TEXT))
+                for item, seed in enumerate(SEEDS, start=1)
+            ],
+        )
     )
 
 
@@ -97,6 +126,8 @@ def matched_lists() -> Case:
 def test_create_list_items_run_as_tasks_named_like_a_local_run(
     page: Page, comfy: ComfyUI, tmp_path: Path, case: Case
 ) -> None:
+    if BACKGROUND in case.inputs:
+        write_solid_png(comfy.base_directory / "input" / BACKGROUND, BACKGROUND_COLOR)
     check_tasks_on_the_farm(page, comfy, tmp_path / "worker", case)
 
 
@@ -114,7 +145,9 @@ def test_folder_images_run_one_task_per_image_as_a_local_run_loads_them(
     """Load Image (from Folder) runs one task per image, in the order ComfyUI loads them, each
     file named after its image. A JPEG whose EXIF orientation says to turn it, as a phone's
     portrait photo does, comes out as the local Run loaded it: Load Image (from Folder) doesn't
-    apply the rotation, where core Load Image would."""
+    apply the rotation, where core Load Image would. Core Load Image loads its image from the
+    session's folder, which has a hard link to it, or a copy."""
+    write_solid_png(comfy.base_directory / "input" / BACKGROUND, BACKGROUND_COLOR)
     folder = comfy.base_directory / "input" / "products"
     for name, color in PRODUCTS.items():
         write_solid_png(folder / name, color)
@@ -123,18 +156,20 @@ def test_folder_images_run_one_task_per_image_as_a_local_run_loads_them(
     # ComfyUI loads a folder's images in the order the file system lists them, which needn't
     # be by name.
     order = [name for name in os.listdir(folder) if name in colors]
-    case = Case(
-        "folder",
-        # As in the approved mock: Upscale Image By's image field, which names the list, here at
-        # the same size, so each image's pixels are saved as they are.
-        {
-            "folder": Node("LoadImageDataSetFromFolder", {"folder": "products"}),
-            "scale": Node("ImageScaleBy", {"upscale_method": "nearest-exact", "scale_by": 1.0}),
-            "save": Node("SaveImage", {"filename_prefix": "Folder"}),
-        },
-        [("folder", 0, "scale", "image"), ("scale", 0, "save", "images")],
-        tasks=[{"image": Path(name).stem} for name in order],
-        images=[(png("Folder", f"image-{Path(name).stem}"), colors[name]) for name in order],
-        inputs=[f"products/{name}" for name in sorted(colors)],
+    case = background(
+        Case(
+            "folder",
+            # As in the approved mock: Upscale Image By's image field, which names the list, here at
+            # the same size, so each image's pixels are saved as they are.
+            {
+                "folder": Node("LoadImageDataSetFromFolder", {"folder": "products"}),
+                "scale": Node("ImageScaleBy", {"upscale_method": "nearest-exact", "scale_by": 1.0}),
+                "save": Node("SaveImage", {"filename_prefix": "Folder"}),
+            },
+            [("folder", 0, "scale", "image"), ("scale", 0, "save", "images")],
+            tasks=[{"image": Path(name).stem} for name in order],
+            images=[(png("Folder", f"image-{Path(name).stem}"), colors[name]) for name in order],
+            inputs=[f"products/{name}" for name in sorted(colors)],
+        )
     )
     check_tasks_on_the_farm(page, comfy, tmp_path / "worker", case)

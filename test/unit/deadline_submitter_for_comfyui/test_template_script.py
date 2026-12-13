@@ -100,7 +100,8 @@ def run_task(
     """
     for name in ("bin", output_dir_name, "run"):
         (tmp_path / name).mkdir(exist_ok=True)
-    # The session's input folder, which the server environment makes, mirroring InputDir.
+    # The session's input folder, which the server environment makes for a job that splits a
+    # Load Image (from Folder).
     (tmp_path / "comfyui" / "input").mkdir(parents=True, exist_ok=True)
     workflow_file = tmp_path / "workflow_api.json"
     workflow_file.write_text(json.dumps(workflow))
@@ -130,7 +131,7 @@ def run_task(
             emit({{"type": "envelope", "ok": False, "error": {{"message": {command_error!r}}}}})
         else:
             json.dump(workflow, open({str(ran)!r}, "w", encoding="utf-8"), ensure_ascii=False)
-            # ComfyUI's input folder on the worker: the session's, which mirrors InputDir.
+            # ComfyUI's input folder on the worker when the job splits a folder: the session's.
             inputs = os.environ.get("COMFYUI_SESSION_INPUT_DIR") or os.path.join(
                 os.environ["COMFYUI_SESSION_DIR"], "comfyui", "input"
             )
@@ -535,10 +536,7 @@ def test_enter_passes_paths_and_extra_arguments_as_literal_argv(tmp_path):
         ComfyUIArgs=extra_args,
     )
     assert result.returncode == 0, result.stderr
-    # ComfyUI reads its inputs from the session's folder, which mirrors InputDir, so the worker
-    # never writes into InputDir, and doesn't create it.
-    assert args[args.index("--input-directory") + 1] == str(session / "comfyui" / "input")
-    assert not Path(inputs).exists()
+    assert args[args.index("--input-directory") + 1] == inputs
     assert args[args.index("--output-directory") + 1] == output
     assert f"--extra-model-paths-config={config}" in args
     start = args.index("--") + 1
@@ -556,32 +554,75 @@ def test_enter_passes_paths_and_extra_arguments_as_literal_argv(tmp_path):
     assert Path(output).is_dir()
 
 
-def test_the_server_reads_a_session_mirror_of_the_input_directory(tmp_path):
-    """
-    ComfyUI's input directory is a folder in the session: a folder for each of InputDir's folders
-    and a link to each of its files, so nothing on the worker writes into InputDir, which can be a
-    studio's shared, read-only folder.
-    """
+def _shared_inputs(tmp_path: Path) -> Path:
+    """An input folder with an image that Load Image names, another that nothing names, and a
+    folder of images for Load Image (from Folder)."""
     inputs = tmp_path / "shared input"
     (inputs / "products").mkdir(parents=True)
     (inputs / "fox.png").write_bytes(b"fox")
-    (inputs / "products" / "shoe.png").write_bytes(b"shoe")
+    (inputs / "unused.png").write_bytes(b"unused")
+    for name in ("shoe.png", "hat.png"):
+        (inputs / "products" / name).write_bytes(name.encode())
+    return inputs
+
+
+def _run_enter_read_only(session: Path, inputs: Path, workflow: dict) -> list[str]:
+    """Runs the Enter script with InputDir read-only, and checks that it's unchanged."""
+    workflow_file = session.parent / "workflow_api.json"
+    workflow_file.write_text(json.dumps(workflow))
     before = sorted(str(path.relative_to(inputs)) for path in inputs.rglob("*"))
     inputs.chmod(stat.S_IRUSR | stat.S_IXUSR)
     (inputs / "products").chmod(stat.S_IRUSR | stat.S_IXUSR)
-    session = tmp_path / "session"
-    session.mkdir()
     try:
-        result, launch = run_enter(session, InputDir=str(inputs))
+        result, launch = run_enter(session, InputDir=str(inputs), WorkflowFile=str(workflow_file))
     finally:
         (inputs / "products").chmod(stat.S_IRWXU)
         inputs.chmod(stat.S_IRWXU)
-    mirror = session / "comfyui" / "input"
-    assert launch[launch.index("--input-directory") + 1] == str(mirror), result.stdout
-    assert (mirror / "products").is_dir() and not (mirror / "products").is_symlink()
-    assert (mirror / "fox.png").is_symlink()
-    assert (mirror / "products" / "shoe.png").read_bytes() == b"shoe"
+    assert result.returncode == 0, result.stdout + result.stderr
     assert sorted(str(path.relative_to(inputs)) for path in inputs.rglob("*")) == before
+    return launch
+
+
+LOAD_FOX = {"class_type": "LoadImage", "inputs": {"image": "fox.png"}}
+
+
+def test_a_job_that_doesnt_split_a_folder_reads_the_input_directory(tmp_path):
+    """As ComfyUI does locally, with nothing made in the session's input folder."""
+    inputs = _shared_inputs(tmp_path)
+    session = tmp_path / "session"
+    session.mkdir()
+    launch = _run_enter_read_only(session, inputs, {"2": LOAD_FOX, "9": save(["2", 0])})
+    assert launch[launch.index("--input-directory") + 1] == str(inputs)
+    assert not list((session / "comfyui" / "input").iterdir())
+
+
+def test_a_job_that_splits_a_folder_reads_the_files_its_workflow_names_from_the_session(tmp_path):
+    """
+    Each task makes a folder of its own image in ComfyUI's input folder, so ComfyUI reads its
+    inputs from a folder in the session, and nothing on the worker writes into InputDir, which
+    can be a studio's shared, read-only folder. It holds a hard link to each file that the
+    workflow names, which ComfyUI sees as the file itself, where it refuses a symbolic link that
+    leads outside its input folder. A file nothing names isn't there, and nor are the folder's
+    images, since each task makes the folder of its own.
+    """
+    inputs = _shared_inputs(tmp_path)
+    workflow = {
+        "2": LOAD_FOX,
+        "3": {"class_type": "LoadImageDataSetFromFolder", "inputs": {"folder": "products"}},
+        "4": {"class_type": "ImageBlend", "inputs": {"image": ["3", 0], "image2": ["2", 0]}},
+        "9": save(["4", 0]),
+    }
+    plan = tasks.plan_tasks(workflow, inputs)
+    assert plan.parameters, plan.warnings
+    session = tmp_path / "session"
+    session.mkdir()
+    launch = _run_enter_read_only(session, inputs, plan.workflow)
+    folder = session / "comfyui" / "input"
+    assert launch[launch.index("--input-directory") + 1] == str(folder)
+    assert sorted(path.name for path in folder.iterdir()) == ["fox.png"]
+    fox = folder / "fox.png"
+    assert not fox.is_symlink()
+    assert fox.samefile(inputs / "fox.png")
 
 
 def test_enter_rejects_unclosed_argument_quotes_before_launching(tmp_path):

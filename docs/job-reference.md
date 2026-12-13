@@ -36,9 +36,11 @@ your studio's own version instead, see [Custom job templates](configuration.md#c
 
 - Its job environment, `ComfyUIServer`, starts ComfyUI in the background with `comfy launch`, once
   for each session, with the attached models, custom nodes and input files. It installs the
-  attached custom node packs' requirements first. ComfyUI reads the input files through a folder
-  in the session that links to them, so the job never writes into the input folder, even when
-  it's on shared storage.
+  attached custom node packs' requirements first. ComfyUI reads the input files from the
+  **Input Directory**. A job that splits a [Load Image (from Folder)](tasks.md) into tasks reads
+  them from a folder in the session instead, with a hard link to, or a copy of, each input file
+  the workflow names, so the job never writes into the input folder, even when it's on shared
+  storage.
 - Its step, `RunWorkflow`, runs the workflow with `comfy run`, in one task, or in a task for each
   item of its [lists](#workflows-with-lists). Each task checks that the workflow saved at least
   one file in the **Output Directory**.
