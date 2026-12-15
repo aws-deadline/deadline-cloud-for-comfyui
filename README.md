@@ -88,17 +88,21 @@ To run a workflow with different seeds, cfg values, prompts or other values, add
 connect it to the field to vary, such as KSampler's **seed**. Locally, **Run** renders every value.
 On Deadline Cloud, each value runs as its own task, and tasks run in parallel on as many workers as
 the queue's fleets provide. Workers don't need the nodes. The items of a **Create List** and the
-images in a **Load Image (from Folder)** folder run as tasks the same way. Each task adds its
-values to the output file names, such as `ComfyUI_seed-1_00001_.png`, and a local **Run** names its
-files the same way. If you already use Create List or Load Image (from Folder), your jobs now have
-a task for each item, and your file names have the item in them. There's nothing to set up: see
+images in a **Load Image (from Folder)** folder run as tasks the same way. To render every
+combination of two or more lists, such as every seed with every cfg value, connect them through
+**Combine Values**. Each task adds its values to the output file names, such as
+`ComfyUI_seed-1_00001_.png`, and a local **Run** names its files the same way. If you already use
+Create List or Load Image (from Folder), your jobs now have a task for each item, and your file
+names have the item in them. There's nothing to set up: see
 [Run lists as tasks](docs/tasks.md) for step-by-step examples.
 
 ## Limitations
 
 - Windows workers can't run the job yet. See [Workers](docs/job-reference.md#workers).
 - Lists that can't be split into tasks, such as lists in branches that never meet, run in one
-  task. See [When the job runs as one task](docs/tasks.md#when-the-job-runs-as-one-task).
+  task. A workflow whose lists can't be split can't be submitted with a **Combine Values** that a
+  Save node uses. See
+  [When the job runs as one task](docs/tasks.md#when-the-job-runs-as-one-task).
 - A value node's own fields, such as **start** or **values**, can't come from another node. See
   [Workers don't need the nodes](docs/tasks.md#workers-dont-need-the-nodes).
 - The panel can't log out or switch the AWS profile it uses. Use `deadline config gui` from the
