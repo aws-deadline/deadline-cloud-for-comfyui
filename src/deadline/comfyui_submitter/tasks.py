@@ -87,9 +87,9 @@ CONNECTED_FIELD = (
     "a field it uses is connected to another node, so Deadline Cloud can't make a task for each "
     "value. Type the values on the node."
 )
-# A Combine Values in a workflow whose lists can't be split, which core nodes can't make the
-# combinations of: lists in branches that never meet, or a list used both directly and through
-# Combine Values.
+# A Combine Values that a Save node uses, in a workflow whose lists can't be split, such as lists
+# in branches that never meet, or a list used both directly and through Combine Values. The job
+# would run as one task, and core nodes can't make its combinations.
 CANT_SPLIT = (
     "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they meet "
     "at one node, or through Combine Values."
@@ -756,6 +756,20 @@ def _saves(workflow: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _saved(workflow: Mapping[str, Any]) -> set[str]:
+    """The Save nodes, and the nodes whose outputs reach them, through any number of nodes."""
+    saved: set[str] = set()
+    waiting = _saves(workflow)
+    while waiting:
+        node_id = waiting.pop()
+        if node_id in saved or not isinstance(workflow.get(node_id), dict):
+            continue
+        saved.add(node_id)
+        inputs = workflow[node_id].get("inputs") or {}
+        waiting.extend(str(value[0]) for value in inputs.values() if _is_link(value))
+    return saved
+
+
 def _analyze(
     workflow: dict[str, Any],
     input_dir: Path | None,
@@ -939,8 +953,9 @@ def _replace_value_nodes(
     """
     Replaces the value nodes that aren't in kept with core Create List nodes that hold the same
     values, so workers don't need the Deadline Cloud nodes, and removes the value nodes and
-    Combine Values that nothing uses. Raises SubmitError with refusal for a Combine Values that
-    isn't kept, whose combinations core nodes can't make.
+    Combine Values that nothing uses. A Combine Values that isn't kept and that no Save node
+    uses, such as one before a Preview Image, is replaced with its inputs. Raises SubmitError with
+    refusal for one that a Save node uses, whose combinations core nodes can't make.
     """
     workflow = analyzer.workflow
     kept = set(kept)
@@ -962,9 +977,13 @@ def _replace_value_nodes(
     while unused := [node_id for node_id in replaced if node_id in workflow and not used(node_id)]:
         for node_id in unused:
             del workflow[node_id]
+    saved = _saved(workflow)
     for node_id in [node_id for node_id in replaced if node_id in workflow]:
         node = workflow[node_id]
         if node["class_type"] == COMBINE_VALUES:
+            # One that no Save node uses changes nothing the job saves, as a list there doesn't.
+            if node_id not in saved and _connect_inputs(node_id, workflow):
+                continue
             raise SubmitError(refusal)
         try:
             source = analyzer.sources.get(node_id) or analyzer.value_source(node_id, node)
@@ -972,6 +991,27 @@ def _replace_value_nodes(
             raise SubmitError(f"{_title(node)} #{node_id}: {CONNECTED_FIELD}") from None
         # The Create List takes the node's ID, so what it connects to stays connected.
         _create_lists(source.items or [], node_id, _title(node), workflow)
+
+
+def _connect_inputs(node_id: str, workflow: dict[str, Any]) -> bool:
+    """
+    Connects what uses a Combine Values' outputs to its inputs, as workers do with one that a job
+    splits, and removes it. Returns False, and leaves it, when an output that's used has no input.
+    """
+    inputs = workflow[node_id].get("inputs") or {}
+    links = [
+        (node["inputs"], key, COMBINE_NAMES[value[1]] if 0 <= value[1] < len(COMBINE_NAMES) else "")
+        for node in workflow.values()
+        if isinstance(node.get("inputs"), dict)
+        for key, value in node["inputs"].items()
+        if _is_link(value) and str(value[0]) == node_id
+    ]
+    if any(name not in inputs for _, _, name in links):
+        return False
+    for consumer_inputs, key, name in links:
+        consumer_inputs[key] = inputs[name]
+    del workflow[node_id]
+    return True
 
 
 def _mark(analysis: _Analysis) -> None:

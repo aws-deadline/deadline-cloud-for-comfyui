@@ -939,6 +939,68 @@ def test_combine_values_in_a_workflow_that_cant_split_is_refused(nodes):
     )
 
 
+PREVIEW = {"class_type": "PreviewImage", "inputs": {"images": ["4", 0]}}
+SAVED_SEEDS = {"n5": int_list("1, 2"), "n3": sampler(seed=["5", 0]), "n9": save(["3", 0])}
+
+
+@pytest.mark.parametrize(
+    "nodes, linked, lists",
+    [
+        # A branch beside the one that saves, with lists of its own.
+        ({**SAVED_SEEDS, "n7": combine(a=["6", 0], b=["8", 0])}, ["6", "8"], {"6", "8"}),
+        # With a list that the job splits.
+        ({**SAVED_SEEDS, "n7": combine(a=["5", 0], b=["8", 0])}, ["5", "8"], {"8"}),
+        # Through another Combine Values.
+        (
+            {
+                **SAVED_SEEDS,
+                "n11": combine(a=["6", 0], b=["8", 0]),
+                "n7": combine(a=["11", 0], b=["11", 1]),
+            },
+            ["6", "8"],
+            {"6", "8"},
+        ),
+        # A workflow that only previews.
+        ({"n7": combine(a=["6", 0], b=["8", 0])}, ["6", "8"], {"6", "8"}),
+    ],
+    ids=["beside", "split list", "nested", "only previews"],
+)
+@pytest.mark.parametrize("split", [True, False])
+def test_combine_values_that_no_save_node_uses_is_replaced_with_its_inputs(
+    nodes, linked, lists, split
+):
+    """
+    Like a list before a Preview Image, it doesn't change what the job saves, so it doesn't stop
+    a submission. Its branch gets its inputs, so workers don't need it.
+    """
+    plan = tasks.plan_tasks(
+        workflow(
+            n6=int_list("7, 8, 9"),
+            n8=float_list("5, 6.5"),
+            **copy.deepcopy(nodes),
+            n4=sampler(seed=["7", 0], cfg=["7", 1]),
+            n10=copy.deepcopy(PREVIEW),
+        ),
+        split=split,
+    )
+    assert "DeadlineCombineValues" not in class_types(plan)
+    assert [plan.workflow["4"]["inputs"][key] for key in ("seed", "cfg")] == [
+        [node_id, 0] for node_id in linked
+    ]
+    values = {"6": [7, 8, 9], "8": [5.0, 6.5]}
+    assert {node_id: create_list_values(plan.workflow, node_id) for node_id in lists} == {
+        node_id: values[node_id] for node_id in lists
+    }
+    saves_seeds = "n5" in nodes
+    if split:
+        assert job_tasks(plan) == ([{"seed": "1"}, {"seed": "2"}] if saves_seeds else [{}])
+        assert plan.warnings == []
+    else:
+        assert job_tasks(plan) == [{}]
+        assert plan.warnings == ([tasks.TEMPLATE_WARNING] if saves_seeds else [])
+        assert not class_types(plan) & set(tasks.DEADLINE_NODES)
+
+
 def test_a_value_node_whose_values_arent_known_until_it_runs_is_refused():
     """A widget wired from another node: neither the tasks nor one task without the node can
     hold its values."""
