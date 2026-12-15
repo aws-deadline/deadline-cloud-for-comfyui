@@ -9,8 +9,8 @@ export const LIST = "List";
 // 64-bit numbers.
 export const MIN_INT = -(2n ** 63n);
 export const MAX_INT = 2n ** 64n - 1n;
-// The most values one node makes.
-export const MAX_VALUES = 100_000;
+// The most values or combinations one node makes, as values.py's MAX_VALUES.
+export const MAX_VALUES = 10_000;
 // Combine Values' inputs and outputs, a to p.
 export const COMBINE_NAMES = "abcdefghijklmnop".split("");
 // A preview shows every value up to this many, and otherwise the first few and the last.

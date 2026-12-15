@@ -121,7 +121,7 @@ result.pastedList = { ...height(pasted), shown: pasted.widgets.filter((w) => !w.
 const floats = new FakeNode("DeadlineFloatValues", [], ["FLOAT"], ["mode", "start", "end", "step", "values"]);
 const set = (node, name, value) => (node.widgets.find((w) => w.name === name).value = value);
 set(floats, "start", 0);
-set(floats, "end", 999.99);
+set(floats, "end", 99.99);
 set(floats, "step", 0.01);
 set(floats, "values", "");
 extension.nodeCreated(floats);
@@ -154,13 +154,13 @@ result.colors.withTheme = line();
 set(repeated, "values", "1, 2");
 result.colors.valid = line();
 // Combine Values of lists that make more combinations than the node makes says so in the same red.
-const thousand = () => {
+const hundred = () => {
   const node = new FakeNode("DeadlineIntValues", [], ["INT"], ["mode", "start", "end", "step", "values"]);
-  set(node, "end", 1000);
+  set(node, "end", 101);
   extension.nodeCreated(node);
   return node;
 };
-const sources = [thousand(), thousand()];
+const sources = [hundred(), hundred()];
 const grid = new FakeNode("DeadlineCombineValues", NAMES, NAMES, []);
 extension.nodeCreated(grid);
 add(grid);
@@ -171,7 +171,7 @@ const combined = () => {
   return painted.drawn;
 };
 result.colors.tooManyCombinations = combined();
-set(sources[1], "end", 100);
+set(sources[1], "end", 99);
 result.colors.combinations = combined();
 delete globalThis.LiteGraph;
 delete globalThis.document;

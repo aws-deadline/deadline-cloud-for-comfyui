@@ -88,7 +88,7 @@ def test_a_pasted_value_node_in_list_mode_shows_its_list(measured):
 def test_the_preview_follows_the_widgets(measured):
     """It's kept between draws, and worked out again when a widget changes."""
     preview = measured["preview"]
-    assert preview["firstText"].startswith("100,000 values: 0.0, 0.01, 0.02, …, 999.99")
+    assert preview["firstText"].startswith("10,000 values: 0.0, 0.01, 0.02, …, 99.99")
     assert preview["againText"] == preview["firstText"]
     assert preview["changedText"].startswith("101 values: 0.0, 0.01")
 
@@ -100,9 +100,9 @@ def test_whats_wrong_with_a_nodes_values_is_drawn_in_comfyuis_error_red(measured
     assert colors["withTheme"] == ["'1' is repeated", "#ff4444"]
     assert colors["withoutTheme"] == ["'1' is repeated", "#E00"]
     assert colors["valid"] == ["2 values: 1, 2", "#999"]
-    # Combine Values makes at most 100,000 combinations, and says so.
-    assert colors["tooManyCombinations"] == ["More than 100,000 combinations", "#ff4444"]
-    assert colors["combinations"] == ["1,000 × 100 = 100,000 combinations", "#999"]
+    # Combine Values makes at most 10,000 combinations, and says so.
+    assert colors["tooManyCombinations"] == ["More than 10,000 combinations", "#ff4444"]
+    assert colors["combinations"] == ["101 × 99 = 9,999 combinations", "#999"]
 
 
 def test_every_combine_values_slot_has_the_marker_of_a(measured):

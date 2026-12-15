@@ -1297,9 +1297,9 @@ def test_a_local_run_names_files_with_the_value_nodes_values():
 
 
 def test_a_local_run_doesnt_work_out_values_it_wont_name(monkeypatch):
-    """ComfyUI names a local run's outputs while it queues the run, and a run of more than
-    10,000 values keeps ComfyUI's names, so a longer list isn't read, nor are more values named.
-    Submitting reads them all."""
+    """ComfyUI names a local run's outputs while it queues the run, so a list longer than the
+    10,000 values a node makes isn't read there, and a longer range isn't made: the run keeps
+    ComfyUI's names, and the node says what's wrong when it runs. Submitting refuses both."""
     longer = int_list(", ".join(str(number) for number in range(10_001)))
 
     def unread(*args: Any) -> None:
@@ -1310,13 +1310,15 @@ def test_a_local_run_doesnt_work_out_values_it_wont_name(monkeypatch):
         assert tasks.name_local_outputs(_seeds(longer)) is None
     with monkeypatch.context() as patched:
         patched.setattr(tasks, "format_value", unread)
-        assert tasks.name_local_outputs(_seeds(int_values(1, 10_001))) is None
+        with pytest.raises(SubmitError):
+            tasks.name_local_outputs(_seeds(int_values(1, 10_001)))
     named = tasks.name_local_outputs(_seeds(int_values(1, 10_000)))
     assert named is not None
     assert len(prefixes(named, "9")) == 10_000
-    with pytest.raises(SubmitError) as raised:
-        tasks.plan_tasks(_seeds(longer))
-    assert str(raised.value) == tasks.OVER_THE_LIMITS
+    for workflow_ in (_seeds(longer), _seeds(int_values(1, 10_001))):
+        with pytest.raises(SubmitError) as raised:
+            tasks.plan_tasks(workflow_)
+        assert str(raised.value) == "Int Values #5: More than 10,000 values."
 
 
 def test_combinations_are_counted_before_any_is_made(monkeypatch):

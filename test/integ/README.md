@@ -237,8 +237,8 @@ tests cover the rest of the planning, naming, the one-task cases and the limits.
     range.
   - `indirect`: Text Values through a text encoder, meeting an Int Values range at the sampler, so
     they're matched one to one, the shorter list repeating its last value, with the panel's warning.
-- `test_a_job_over_the_limits_isnt_submitted`: 10,001 seeds, over the 10,000 tasks a job runs; quick
-  submit and the panel say so, with Submit off, and nothing is submitted.
+- `test_a_job_over_the_limits_isnt_submitted`: 1,025 cfg values, over the 1,024 values a job lists;
+  quick submit and the panel say so, with Submit off, and nothing is submitted.
 - `test_value_nodes_show_what_they_make`: the category and display names, that each outputs a
   ComfyUI list, each node's preview line as it's edited, including a repeated value, and the mode
   widgets it shows.

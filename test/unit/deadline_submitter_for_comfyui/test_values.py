@@ -118,17 +118,17 @@ def test_combinations_change_the_first_list_slowest():
 
 
 def test_value_nodes_have_a_limit_on_their_values():
-    """A local Run can make more values than a job's 10,000 tasks, but not without bound."""
+    """A node makes at most as many values, or combinations, as a job has tasks, locally too."""
     limit = values.MAX_VALUES
     assert len(values.int_values("Range", 1, limit, 1, "")) == limit
-    with pytest.raises(ValueError, match="^More than 100,000 values$"):
+    with pytest.raises(ValueError, match="^More than 10,000 values$"):
         values.int_values("Range", 1, limit + 1, 1, "")
     with pytest.raises(ValueError):
         values.int_values("Range", 0, 2**64 - 1, 1, "")
     with pytest.raises(ValueError):
         values.float_values("Range", 0.0, 1e15, 1e-9, "")
-    with pytest.raises(ValueError, match="^More than 100,000 combinations$"):
-        values.combinations([list(range(1000)), list(range(1000))])
+    with pytest.raises(ValueError, match="^More than 10,000 combinations$"):
+        values.combinations([list(range(101)), list(range(100))])
 
 
 # Each node says what's wrong in a few words that fit on it.

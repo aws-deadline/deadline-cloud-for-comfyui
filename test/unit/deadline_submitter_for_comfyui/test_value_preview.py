@@ -117,7 +117,7 @@ INT, FLOAT, TEXT = "DeadlineIntValues", "DeadlineFloatValues", "DeadlineTextValu
         (INT, ["List", 0, 0, 1, ""], "Type at least one value"),
         (FLOAT, ["List", 0, 0, 1, "five"], "'five' isn't a valid value"),
         (INT, ["List", 0, 0, 1, "1, 2, 1"], "'1' is repeated"),
-        (INT, ["Range", 1, 100_001, 1, ""], "More than 100,000 values"),
+        (INT, ["Range", 1, 10_001, 1, ""], "More than 10,000 values"),
         (TEXT, ["\n\n"], "Type at least one value"),
     ],
 )
@@ -129,10 +129,10 @@ def test_previews_say_what_the_node_makes(call, class_type, widgets, shown):
     "counts, shown",
     [
         ([4, 3], "4 × 3 = 12 combinations"),
-        ([1000, 20], "1,000 × 20 = 20,000 combinations"),
+        ([100, 20], "100 × 20 = 2,000 combinations"),
         # As many as the node makes, and more, which it refuses as values.py does.
-        ([1000, 100], "1,000 × 100 = 100,000 combinations"),
-        ([1000, 101], "More than 100,000 combinations"),
+        ([100, 100], "100 × 100 = 10,000 combinations"),
+        ([101, 100], "More than 10,000 combinations"),
         ([4, None], "4 × ? combinations"),
         ([4], "4 combinations"),
         ([], "Connect two or more lists"),

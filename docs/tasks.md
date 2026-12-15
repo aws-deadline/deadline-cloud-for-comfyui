@@ -221,8 +221,8 @@ another Combine Values. It shows `?` for any other input, such as a folder's ima
 isn't known until the workflow runs, as in `4 × ? combinations`, and `?` for a value node whose
 values aren't valid. With one list connected, it shows `4 combinations`.
 
-Combine Values makes at most 100,000 combinations. Over that, its line shows
-`More than 100,000 combinations` in red, and a local **Run** stops at the node. See
+Combine Values makes at most 10,000 combinations, as many tasks as a job can have. Over that, its
+line shows `More than 10,000 combinations` in red, and a local **Run** stops at the node. See
 [Limits](#limits).
 
 ## Render a list of prompts as tasks
@@ -391,8 +391,8 @@ these names too: a folder's images get names such as `ComfyUI_image-shoe_00001_.
 used to be numbered `ComfyUI_00001_.png`, `ComfyUI_00002_.png` and so on.
 
 A workflow whose lists [can't be split into tasks](#when-the-job-runs-as-one-task) keeps ComfyUI's
-own names, locally and on the farm, and so does a local **Run** of more than 10,000 values or
-combinations.
+own names, locally and on the farm, and so does a local **Run** of more than 10,000 items, such as
+a folder of more than 10,000 images.
 
 The extension names the outputs of every run queued to this ComfyUI whose lists split into tasks,
 including runs that other tools queue through ComfyUI's API.
@@ -525,17 +525,14 @@ This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and
 <img src="images/tasks-over-the-limits.png" width="620" alt="The quick submit popover for a folder of 2,000 images matched with a Create List of 3 scale values, showing that the job is over Deadline Cloud's limits, with Submit turned off.">
 
 Use fewer values, or split the work into more than one job. A local **Run** still renders every
-value or combination, and adds the values to the file names, up to 10,000 values or combinations.
+value or combination, and adds the values to the file names, up to 10,000 runs.
 
-A value node makes at most 100,000 values, locally too. Over that, its line shows
-`More than 100,000 values`, and the workflow can't run or be submitted.
+A value node makes at most 10,000 values, and Combine Values at most 10,000 combinations, as many
+tasks as a job can have, locally too. Over that, the node's line shows `More than 10,000 values`
+or `More than 10,000 combinations` in red, a local **Run** stops at the node, and **Submit** stays
+off.
 
-Combine Values makes at most 100,000 combinations, locally too. Over that, its line shows
-`More than 100,000 combinations` in red, and a local **Run** stops at the node. A job with that
-many combinations is over the limit of 10,000 tasks too, so the panel says so, and **Submit**
-stays off.
-
-<img src="images/combine-too-many.png" width="728" alt="Two Int Values nodes, of 1,000 and 101 values, connected to a Combine Values node whose line says More than 100,000 combinations in red.">
+<img src="images/combine-too-many.png" width="728" alt="Two Int Values nodes, of 101 and 100 values, connected to a Combine Values node whose line says More than 10,000 combinations in red.">
 
 The value nodes vary whole numbers, decimal numbers and text. They don't vary a dropdown, such as
 KSampler's **sampler_name** or Load Checkpoint's **ckpt_name**.
@@ -621,9 +618,9 @@ its ID in the workflow, as in `Int Values #8: '42' is repeated.`, and **Submit**
 | `Type at least one value` | **values** is empty, or has only commas or blank lines. Type the values, or remove the node. |
 | `'1.5' isn't a valid value` | Int Values: an item isn't a whole number, or is outside -9223372036854775808 to 18446744073709551615. Float Values: an item isn't a number. Use Float Values for decimal numbers, or fix the item. |
 | `'42' is repeated` | A value is in the list twice, such as `42, 7, 42`, or `5, 5.0` in Float Values. Remove one. |
-| `More than 100,000 values` | The node makes more values than it can. Use a shorter range, a bigger **step**, or fewer values. |
+| `More than 10,000 values` | The node makes more values than it can. Use a shorter range, a bigger **step**, or fewer values. |
 | `Check the node's settings` | A field has a value the node doesn't take, such as a **step** of 0, from a workflow edited by hand or made through ComfyUI's API. Set the node's fields again in ComfyUI. |
-| `More than 100,000 combinations` | Combine Values: its lists make more combinations than it makes, such as 1,000 seeds with 101 cfg values. When you submit, the panel says instead that the job is over Deadline Cloud's limits. Use fewer values or lists. See [Limits](#limits). |
+| `More than 10,000 combinations` | Combine Values: its lists make more combinations than it makes, such as 101 seeds with 100 cfg values. When you submit, the panel says instead that the job is over Deadline Cloud's limits. Use fewer values or lists. See [Limits](#limits). |
 
 When you submit:
 

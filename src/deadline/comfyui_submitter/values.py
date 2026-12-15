@@ -37,8 +37,9 @@ MIN_INT = -(2**63)
 MAX_INT = 2**64 - 1
 # The numbers Float Values' widgets take. A list can hold any finite number.
 FLOAT_LIMIT = 1e15
-# The most values one node makes. MAX_TASKS in tasks.py is lower, but a local run can make more.
-MAX_VALUES = 100_000
+# The most values or combinations one node makes, locally too: the most tasks a job has,
+# MAX_TASKS in tasks.py.
+MAX_VALUES = 10_000
 # Combine Values' inputs and outputs, a to p.
 COMBINE_NAMES = tuple("abcdefghijklmnop")
 

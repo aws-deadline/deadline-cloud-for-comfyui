@@ -152,12 +152,12 @@ OVER_THE_LIMITS = (
 
 
 def test_a_job_over_the_limits_isnt_submitted(page: Page, comfy: ComfyUI) -> None:
-    """10,001 seeds would be 10,001 tasks, over the 10,000 a job runs: quick submit and the panel
+    """1,025 cfg values, over the 1,024 a job lists: quick submit and the panel
     say so, with Submit off, and nothing is submitted."""
     build_graph(
         page,
         *sampler_graph(
-            "TooMany", {"seeds": int_range(1, 10_001)}, [("seeds", 0, "sampler", "seed")]
+            "TooMany", {"cfgs": float_range(0.0, 10.24, 0.01)}, [("cfgs", 0, "sampler", "cfg")]
         ),
     )
     refuse_to_submit(page, comfy, "Values over the limits", OVER_THE_LIMITS)
