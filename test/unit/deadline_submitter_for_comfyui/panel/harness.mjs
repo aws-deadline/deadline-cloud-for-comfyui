@@ -23,7 +23,6 @@ function planFor(body) {
     name: "fox",
     parameters: [],
     values: {},
-    sources: [],
     attachments: { filenames: [`/input/${image}`], directories: [] },
   };
 }
@@ -786,6 +785,28 @@ if (scenario === "popover") {
   state.account = null;
   result.partsWhileChecking = parts(popover());
 }
+if (scenario === "stale-warnings") {
+  // A workflow that can't be planned, such as one over Deadline Cloud's limits, keeps the last
+  // workflow's plan, whose warnings aren't this one's.
+  installDom();
+  const parts = () => {
+    const container = new NodeStub("div");
+    ui.__createView(container, ui.__popoverSections);
+    return container.children.at(-1).children.map(text);
+  };
+  api.handlers["/deadline/plan"] = async (body) => ({ ...planFor(body), warnings: ["An earlier warning."] });
+  await ui.loadPlan(true);
+  result.planned = parts();
+  // The route refuses it, as it does a workflow over the limits.
+  const fetchApi = api.fetchApi;
+  api.fetchApi = async (path, init) =>
+    path === "/deadline/plan"
+      ? { ok: false, status: 400, json: async () => ({ error: "This job is over Deadline Cloud's limits." }) }
+      : fetchApi.call(api, path, init);
+  await ui.loadPlan(true);
+  result.failed = parts();
+  api.fetchApi = fetchApi;
+}
 if (scenario === "toolbar-button") {
   // The toolbar button opens the popover when logged in, and the panel otherwise.
   installDom();
@@ -826,17 +847,6 @@ if (scenario === "toolbar-button") {
   };
   await ui.loadAccount(true);
   result.afterFailedCheck = shown();
-}
-if (scenario === "list-parameters") {
-  // The job runs as one task, so the lists' parameters aren't sent, and nor is splitTasks.
-  state.plan.sources = [{ parameter: "List1Items" }];
-  state.plan.parameters = [
-    { name: "List1Items", type: "STRING", default: "1-3" },
-    { name: "Seed", type: "INT", default: 5 },
-  ];
-  const sent = await submitAgain();
-  result.parameters = sent.parameters;
-  result.splitTasks = "splitTasks" in sent;
 }
 // A template's parameters: a path the submitter fills in, a path the artist can set, a number, a
 // list of choices, a checkbox, text, and one the panel hides, as ours hides Attach Custom Nodes.

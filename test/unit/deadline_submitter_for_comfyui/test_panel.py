@@ -452,6 +452,12 @@ def test_the_popover_shows_one_submission_and_then_the_job_it_created(run_scenar
     assert result["partsWhileChecking"] == [CHECKING, BUTTONS]
 
 
+def test_a_workflow_that_cant_be_planned_doesnt_count_the_last_ones_warnings(run_scenario):
+    result = run_scenario("stale-warnings")
+    assert result["planned"] == ["This job has 1 warning. See Additional settings.", BUTTONS]
+    assert result["failed"] == ["This job is over Deadline Cloud's limits.", BUTTONS]
+
+
 def test_the_toolbar_button_opens_the_panel_unless_logged_in(run_scenario):
     """Logging in, or fixing the credentials, happens in the panel's Job submission settings."""
     result = run_scenario("toolbar-button")
@@ -710,11 +716,6 @@ def test_the_host_requirements_form_is_sent_only_once_edited(run_scenario):
     gpu_memory = {"attributes": [], "amounts": [{"name": "amount.worker.gpu.memory", "min": 16384}]}
     assert result["edited"] == {"resetHidden": False, "sent": gpu_memory}
     assert result["reset"] == {"checked": 0, "values": [], "resetHidden": True, "sent": None}
-
-
-def test_list_parameters_are_not_sent(run_scenario):
-    """The job runs as one task, so it has no task parameters for the lists' ranges."""
-    assert run_scenario("list-parameters") == {"parameters": {"Seed": 5}, "splitTasks": False}
 
 
 def test_values_a_field_cant_submit_keep_submit_off_and_say_why(run_scenario):

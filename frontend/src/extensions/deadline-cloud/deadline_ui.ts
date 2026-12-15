@@ -116,9 +116,6 @@ interface Plan {
   localNodes?: LocalNode[];
   warnings?: string[];
   nodeWarnings?: string[];
-  // The lists in the workflow, such as Create List nodes, by the job parameter that would hold the
-  // range of their items to run as tasks.
-  sources?: { parameter: string }[];
 }
 
 // A confirmation prompt the server relayed. Its answer names promptId, so it can't answer another.
@@ -1221,10 +1218,6 @@ function bundleRequest() {
       parameters[parameter.name] = trimmedPath(parameter, queueParameterValue(parameter));
     }
   }
-  // The lists' ranges. The job runs as one task, so it has no task parameters to send them to.
-  for (const source of plan?.sources ?? []) {
-    delete parameters[source.parameter];
-  }
   const settings: Record<string, ParameterValue> = { name: jobName().trim() };
   // Only the settings the panel has. localStorage can still hold a removed one, such as Require all
   // input paths exist, which the server now always sets.
@@ -1916,10 +1909,11 @@ function storageProfileField() {
   );
 }
 
-// The plan's warnings, and the panel's own about what it doesn't attach.
+// The plan's warnings, and the panel's own about what it doesn't attach. None while the workflow
+// can't be planned, such as over Deadline Cloud's limits: the plan is still the last workflow's.
 function planWarnings(): string[] {
   const plan = state.plan;
-  if (!plan) {
+  if (!plan || state.planError) {
     return [];
   }
   // With Attach Custom Nodes off, the workers provide the custom nodes.
@@ -2207,13 +2201,10 @@ function browseButton(parameter: Parameter, onChange: (value: ParameterValue) =>
   return h("button", { className: "dl-button", "aria-label": label, onClick: browse }, "Browse…");
 }
 
-// The job template's parameters the panel shows. The submitter fills in some, and the lists' aren't
-// sent.
+// The job template's parameters the panel shows. The submitter fills in some.
 function shownParameters(): Parameter[] {
-  const lists = new Set((state.plan?.sources ?? []).map((source) => source.parameter));
   return (state.plan?.parameters ?? []).filter(
-    ({ name, userInterface }) =>
-      !AUTOMATIC_PARAMETERS.has(name) && !lists.has(name) && userInterface?.control !== "HIDDEN"
+    ({ name, userInterface }) => !AUTOMATIC_PARAMETERS.has(name) && userInterface?.control !== "HIDDEN"
   );
 }
 
