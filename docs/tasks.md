@@ -50,6 +50,8 @@ task for each item, and their output file names have the item in them, locally t
 
 1. Double-click an empty part of the canvas, and type `values`. The three nodes are in the
    **Deadline Cloud** category.
+
+   <img src="images/values-node-search.png" width="896" alt="ComfyUI's node search for values, listing Int Values, Text Values and Float Values first, each in the Deadline Cloud category with its description.">
 2. Choose the node you want. ComfyUI adds it where you double-clicked.
 3. Connect its output to the field you want to vary, such as KSampler's **seed**. Drag the output
    onto the field itself: ComfyUI turns the field into an input.
@@ -71,6 +73,8 @@ ComfyUI's default workflow.
    of 1, so its line shows `4 values: 1, 2, 3, 4`.
 2. Connect its **INT** output to the KSampler's **seed**. The KSampler's **seed** and
    **control after generate** fields are grayed out, since the seeds now come from Int Values.
+
+   <img src="images/values-int-values.png" width="698" alt="An Int Values node in Range mode, from start 1 to end 4 in steps of 1, with the line 4 values: 1, 2, 3, 4, connected to the seed input of a KSampler.">
 3. Click **Run**. ComfyUI renders the 4 seeds and saves `ComfyUI_seed-1_00001_.png` to
    `ComfyUI_seed-4_00001_.png`.
 4. Click **Submit to Deadline Cloud** next to **Run**, and click **Submit**, as for any job.
@@ -149,6 +153,8 @@ ComfyUI's default workflow.
    The line under the box shows `3 values: lines 1–3`.
 2. Connect its **STRING** output to the **text** of the CLIP Text Encode that makes the positive
    prompt.
+
+   <img src="images/values-text-values.png" width="1218" alt="A Text Values node with three prompts about a red sports car, one on each line, and the line 3 values: lines 1–3, connected to the text input of the positive CLIP Text Encode, next to a KSampler with control after generate set to fixed.">
 3. Set the KSampler's **control after generate** to **fixed**, so the job renders with the seed
    that your local **Run** used.
 4. Click **Run**. ComfyUI renders the three prompts and saves `ComfyUI_text-1_00001_.png`,
@@ -480,6 +486,8 @@ A value node whose values aren't valid shows one of these messages in red on its
 **Run** stops at the node with the same message. When you submit, the panel and the popover show
 the message after the node's title and its ID in the workflow, as in
 `Int Values #8: '42' is repeated.`, and **Submit** stays off.
+
+<img src="images/values-error.png" width="765" alt="An Int Values node in List mode with the values 42, 7, 42 and the red line '42' is repeated, next to the quick submit popover, which says Int Values #8: '42' is repeated. with Submit turned off.">
 
 | Message | Causes and what to do |
 |---|---|
