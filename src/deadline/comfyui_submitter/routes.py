@@ -1738,15 +1738,8 @@ def _name_local_run(json_data: Any) -> Any:
     return json_data
 
 
-# Every ComfyUI this extension supports has the hook. Without it, a local run keeps ComfyUI's own
-# names.
-_add_on_prompt_handler = getattr(PromptServer.instance, "add_on_prompt_handler", None)
-if callable(_add_on_prompt_handler):
-    _add_on_prompt_handler(_name_local_run)
-else:
-    logger.warning(
-        "Deadline Cloud Submitter: this ComfyUI can't name a local run's outputs like a job's."
-    )
+# ComfyUI has had this hook since #765 (August 2023), before its first release.
+PromptServer.instance.add_on_prompt_handler(_name_local_run)
 
 
 # Deletes old bundles in the background, so ComfyUI's start doesn't wait on slow storage.
