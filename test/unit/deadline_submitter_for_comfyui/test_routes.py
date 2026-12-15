@@ -855,6 +855,31 @@ def test_set_defaults_saves_only_checked_ids_and_empty_resets(comfy, monkeypatch
     assert request["request"] == {**DEFAULTS, "storageProfileId": ""}
 
 
+@pytest.mark.parametrize("command", ["queues", "queue", "set-defaults"])
+def test_cloud_sends_the_farms_region(comfy, monkeypatch, command):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {command: [result({})]})
+    body = {**DEFAULTS, "region": "eu-west-1"}
+    status, _ = run(call(comfy, f"/deadline/cloud/{command}", body))
+    assert status == 200
+    [request] = bridge_requests(requests)
+    assert request["request"] == body
+
+
+@pytest.mark.parametrize("command", ["queues", "queue", "set-defaults"])
+@pytest.mark.parametrize(
+    "region", ["eu-west-1\nfarm_id = farm-1", "eu-west-1]\n[other", "eu-west-1.example.com", "", 7]
+)
+def test_cloud_refuses_a_malformed_region(comfy, monkeypatch, command, region):
+    """The bridge saves a default's region in the CLI config, and the library calls AWS there."""
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {command: [result({})]})
+    status, body = run(call(comfy, f"/deadline/cloud/{command}", {**DEFAULTS, "region": region}))
+    assert status == 400
+    assert body["error"] == "region must be an AWS region name, such as us-west-2."
+    assert not requests.exists()
+
+
 def test_dependencies_for_another_python_fall_back_to_the_cli(comfy, monkeypatch):
     """ComfyUI's Python can't load compiled modules built for other versions, so the CLI's runs."""
     write_dependencies(comfy, monkeypatch, python_versions=["2.7"])
@@ -955,6 +980,8 @@ def test_jobs_submits_with_the_library(comfy, monkeypatch):
         "queue-1",
         "sp-1",
     )
+    # The panel didn't name the farm's region, so the library uses the one its config has.
+    assert "region" not in sent
     assert sent["parameters"] == {
         "OutputDir": str(comfy.tmp_path / "output"),
         "InputDir": str(comfy.tmp_path / "input"),
@@ -992,6 +1019,17 @@ def test_jobs_submits_with_the_library(comfy, monkeypatch):
     )
     assert events[2] == ("deadline.submitted", {**submission, **submitted, "status": "SUBMITTED"})
     assert comfy.routes._submissions == {}
+
+
+def test_jobs_submits_to_the_farms_region(comfy, monkeypatch):
+    requests = fake_tools(monkeypatch, comfy.tmp_path)
+    status, _ = run(call(comfy, "/deadline/jobs", {**JOB, "region": "eu-west-1"}))
+    assert status == 202
+    [request] = bridge_requests(requests)
+    assert request["request"]["region"] == "eu-west-1"
+    status, body = run(call(comfy, "/deadline/jobs", {**JOB, "region": "eu-west-1]\n[other"}))
+    assert (status, body["error"]) == (400, "region must be an AWS region name, such as us-west-2.")
+    assert len(bridge_requests(requests)) == 1
 
 
 def test_jobs_reports_a_declined_confirmation(comfy, monkeypatch):

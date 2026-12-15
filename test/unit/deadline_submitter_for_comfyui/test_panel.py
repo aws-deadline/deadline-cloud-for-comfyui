@@ -274,6 +274,22 @@ def test_a_farm_or_queue_the_panel_doesnt_list_isnt_submitted_to(run_scenario):
     }
 
 
+def test_requests_for_a_farm_name_the_region_it_was_listed_in(run_scenario):
+    """So its queues and jobs aren't looked for in the profile's region."""
+    assert run_scenario("farm-region")["requests"] == [
+        ["/deadline/cloud/queues", "farm-1", "eu-west-1"],
+        ["/deadline/cloud/queue", "farm-1", "eu-west-1"],
+        ["/deadline/jobs", "farm-1", "eu-west-1"],
+        ["/deadline/cloud/queues", "farm-2", None],
+        ["/deadline/cloud/set-defaults", "farm-2", None],
+        ["/deadline/cloud/queue", "farm-2", None],
+        ["/deadline/cloud/set-defaults", "farm-2", None],
+        ["/deadline/jobs", "farm-2", None],
+        ["/deadline/cloud/queues", "farm-1", "eu-west-1"],
+        ["/deadline/cloud/set-defaults", "farm-1", "eu-west-1"],
+    ]
+
+
 def test_switching_queues_forgets_the_previous_queues_details(run_scenario):
     """Nothing from queue 1, its parameters or its storage profile, is shown or sent to queue 2."""
     result = run_scenario("switch-queue")
