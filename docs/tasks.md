@@ -54,7 +54,7 @@ task for each item, and their output file names have the item in them, locally t
 1. Double-click an empty part of the canvas, and type `values`. The four nodes are in the
    **Deadline Cloud** category.
 
-   <img src="images/values-node-search.png" width="896" alt="ComfyUI's node search for values, listing Int Values, Text Values and Float Values first, each in the Deadline Cloud category with its description.">
+   <img src="images/values-node-search.png" width="896" alt="ComfyUI's node search for values, listing Int Values, Text Values, Float Values and Combine Values first, each in the Deadline Cloud category with its description.">
 2. Choose the node you want. ComfyUI adds it where you double-clicked.
 3. Connect its output to the field you want to vary, such as KSampler's **seed**. Drag the output
    onto the field itself: ComfyUI turns the field into an input.
@@ -189,6 +189,8 @@ workflow, such as ComfyUI's default workflow.
    `4 × 3 = 12 combinations`.
 4. Connect Combine Values' **a** output to the KSampler's **seed**, and its **b** output to
    **cfg**.
+
+   <img src="images/combine-values.png" width="1178" alt="An Int Values node of seeds 1 to 4 and a Float Values node of cfg values 5.0, 6.5 and 8.0, connected to the a and b inputs of a Combine Values node, with an empty input c and the line 4 × 3 = 12 combinations. Its a and b outputs are connected to the seed and cfg inputs of a KSampler.">
 5. Click **Run**. ComfyUI renders every combination and saves 12 images, from
    `ComfyUI_seed-1_cfg-5.0_00001_.png` to `ComfyUI_seed-4_cfg-8.0_00001_.png`.
 6. Submit the workflow. Its `RunWorkflow` step has 12 tasks, from `seed=1, cfg=5.0` to
@@ -321,6 +323,8 @@ warning under **Job name**, and the quick submit popover shows it in full:
 ```text
 Your lists are matched one to one (first with first, second with second), not in every combination. To run every combination, connect them through a Combine Values custom node.
 ```
+
+<img src="images/combine-pairing-warning.png" width="620" alt="The quick submit popover for an Int Values of seeds and a Float Values of cfg values connected straight to a KSampler, showing the warning that the lists are matched one to one, with Submit on.">
 
 The warning doesn't stop you submitting. Matching one to one suits lists that belong together,
 such as each prompt with the seed you chose for it, so submit as it is if that's what you want. To
@@ -530,6 +534,8 @@ Combine Values makes at most 100,000 combinations, locally too. Over that, its l
 `More than 100,000 combinations` in red, and a local **Run** stops at the node. A job with that
 many combinations is over the limit of 10,000 tasks too, so the panel says so, and **Submit**
 stays off.
+
+<img src="images/combine-too-many.png" width="728" alt="Two Int Values nodes, of 1,000 and 101 values, connected to a Combine Values node whose line says More than 100,000 combinations in red.">
 
 The value nodes vary whole numbers, decimal numbers and text. They don't vary a dropdown, such as
 KSampler's **sampler_name** or Load Checkpoint's **ckpt_name**.
