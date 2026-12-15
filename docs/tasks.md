@@ -394,8 +394,8 @@ that the field doesn't take, such as a seed of -5, renders or fails the same way
 
 To replace a value node, the submitter needs its values before the workflow runs. So type the
 fields that a value node's mode uses, such as **start**, **end** and **step**, or **values**, on
-the node itself. When one is connected to another node, the panel says
-`Deadline Cloud can't split this workflow's lists into tasks. …` and **Submit** stays off. See
+the node itself. When one is connected to another node, the panel names the node, as in
+`Int Values #5: a field it uses is connected to another node, …`, and **Submit** stays off. See
 [Troubleshooting](#troubleshooting).
 
 ## Limits
@@ -504,7 +504,7 @@ When you submit:
 | `This job runs as one task, because its lists can't be split into tasks that match a local Run. …` | A warning: see [When the job runs as one task](#when-the-job-runs-as-one-task) for the causes. Connect the lists so they meet at one node. |
 | `This job template can't split lists into tasks, so the job runs as one task. …` | A warning: the [custom job template](configuration.md#custom-job-templates) can't split lists. Base it on the extension's `comfy_cli_job_template.yaml`, or submit with the extension's template. |
 | `This job is over Deadline Cloud's limits: at most 10,000 tasks and 16 lists, and 1,024 values in a list. …` | **Submit** stays off. The job has more than 10,000 tasks or 16 lists, a Float Values or Int Values list has more than 1,024 values that aren't an even range, or lists matched one to one make more than 1,024 tasks. See [Limits](#limits). |
-| `Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they meet at one node.` | **Submit** stays off. A field of a value node that its mode uses, such as **start** or **values**, is connected to another node, so the node's values aren't known until the workflow runs, and the job can't [replace the node](#workers-dont-need-the-nodes) for the workers. Type the values in the value node's own fields instead. |
+| `Int Values #5: a field it uses is connected to another node, so Deadline Cloud can't make a task for each value. Type the values on the node.` | **Submit** stays off. A field of the named value node that its mode uses, such as **start** or **values**, is connected to another node, so the node's values aren't known until the workflow runs, and the job can't [replace the node](#workers-dont-need-the-nodes) for the workers. Type the values in the value node's own fields instead. |
 | `Entries in the folder 'products' that link outside ComfyUI's input folder aren't attached: shoe.png.` | Those images are links to files outside the input directory. A local **Run** still renders them, but the job runs only the folder's other images, or runs as one task when the folder is matched one to one with another list. To render them on the farm, copy the images into the folder. |
 | `Images in the folder 'products' aren't attached, so the job doesn't render them: shoe.png. …` | A warning after you submit. Those images weren't in the job's attachments: they were added to the folder after the panel read the workflow, or you removed them under **Attachments**. The job renders the folder's other images, or runs as one task when the folder is matched one to one with another list. To render them, click **Read the workflow again** at the top of the panel, check **Attachments**, and submit again. |
 

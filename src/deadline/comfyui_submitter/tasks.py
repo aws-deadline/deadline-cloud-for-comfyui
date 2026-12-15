@@ -78,9 +78,12 @@ OVER_THE_LIMITS = (
     f"{MAX_TASK_PARAMETERS} lists, and {MAX_RANGE_LIST:,} values in a list. Use fewer values or "
     "lists."
 )
-CANT_SPLIT = (
-    "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they meet "
-    "at one node."
+# A value node with a field connected to another node: its values aren't known until the
+# workflow runs, so it can't be split or replaced. The submitter adds the node's name, as in
+# "Int Values #12: a field it uses ...".
+CONNECTED_FIELD = (
+    "a field it uses is connected to another node, so Deadline Cloud can't make a task for each "
+    "value. Type the values on the node."
 )
 ONE_TASK_WARNING = (
     "This job runs as one task, because its lists can't be split into tasks that match a local "
@@ -874,7 +877,7 @@ def _replace_value_nodes(analyzer: _Analyzer, kept: Iterable[str]) -> None:
         try:
             source = analyzer.sources.get(node_id) or analyzer.value_source(node_id, node)
         except _NotSplit:
-            raise SubmitError(CANT_SPLIT) from None
+            raise SubmitError(f"{_title(node)} #{node_id}: {CONNECTED_FIELD}") from None
         # The Create List takes the node's ID, so what it connects to stays connected.
         _create_lists(source.items or [], node_id, _title(node), workflow)
 

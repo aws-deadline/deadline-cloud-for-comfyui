@@ -720,8 +720,8 @@ def test_a_value_node_whose_values_arent_known_until_it_runs_is_refused():
             )
         )
     assert str(raised.value) == (
-        "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they "
-        "meet at one node."
+        "Int Values #5: a field it uses is connected to another node, so Deadline Cloud can't make "
+        "a task for each value. Type the values on the node."
     )
 
 
