@@ -94,6 +94,13 @@ CANT_SPLIT = (
     "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they meet "
     "at one node, or through Combine Values."
 )
+# A Combine Values output that a node uses, whose input isn't connected, so it has no values and
+# a worker can't connect what uses it. The submitter adds the node's name, as in
+# "Combine Values #7: output c is used ...".
+UNCONNECTED_OUTPUT = (
+    "output {name} is used, but input {name} isn't connected. Connect a list to {name}, or "
+    "disconnect output {name}."
+)
 ONE_TASK_WARNING = (
     "This job runs as one task, because its lists can't be split into tasks that match a local "
     "Run. To get a task for each value, connect the lists so they meet at one node, or through "
@@ -493,9 +500,8 @@ class _Analyzer:
             used = ("mode", "start", "end", "step")
         if any(_is_link(inputs.get(name)) for name in used):
             raise _NotSplit
-        # ComfyUI names a local run's outputs while it queues the run, and a run of more than
-        # MAX_LOCAL_ITEMS keeps ComfyUI's names, so a longer list isn't read, and more values
-        # aren't named.
+        # ComfyUI names a local run's outputs while it queues the run, so a list longer than a
+        # node makes isn't read there. The node says what's wrong when it runs.
         if self.local and used == ("mode", "values") and _list_length(inputs) > MAX_LOCAL_ITEMS:
             raise _NotSplit
         try:
@@ -507,8 +513,6 @@ class _Analyzer:
                 items = text_values(inputs.get("values"))
         except ValueError as e:
             raise SubmitError(f"{_title(node)} #{node_id}: {e}.") from None
-        if self.local and len(items) > MAX_LOCAL_ITEMS:
-            raise _NotSplit
         if class_type == TEXT_VALUES:
             # Text values are named by their line: the prompts would make long names.
             numbers = [str(number) for number in range(1, len(items) + 1)]
@@ -954,7 +958,8 @@ def _replace_value_nodes(
     Replaces the value nodes that aren't in kept with core Create List nodes that hold the same
     values, so workers don't need the Deadline Cloud nodes, and removes the value nodes and
     Combine Values that nothing uses. A Combine Values that isn't kept and that no Save node
-    uses, such as one before a Preview Image, is replaced with its inputs. Raises SubmitError with
+    uses, such as one before a Preview Image, or that has no lists, is replaced with its inputs.
+    Raises SubmitError with
     refusal for one that a Save node uses, whose combinations core nodes can't make, and with
     CONNECTED_FIELD for a value node whose values aren't known until it runs.
     """
@@ -982,8 +987,10 @@ def _replace_value_nodes(
     for node_id in [node_id for node_id in replaced if node_id in workflow]:
         node = workflow[node_id]
         if node["class_type"] == COMBINE_VALUES:
-            # One that no Save node uses changes nothing the job saves, as a list there doesn't.
-            if node_id not in saved and _connect_inputs(node_id, workflow):
+            # One that no Save node uses changes nothing the job saves, as a list there doesn't,
+            # and one of things that aren't lists passes them on as they are.
+            no_lists = isinstance(analyzer.shapes.get(node_id), Const)
+            if (node_id not in saved or no_lists) and _connect_inputs(node_id, workflow):
                 continue
             raise SubmitError(refusal)
         try:
@@ -992,6 +999,25 @@ def _replace_value_nodes(
             raise SubmitError(f"{_title(node)} #{node_id}: {CONNECTED_FIELD}") from None
         # The Create List takes the node's ID, so what it connects to stays connected.
         _create_lists(source.items or [], node_id, _title(node), workflow)
+
+
+def _check_combine_outputs(workflow: Mapping[str, Any]) -> None:
+    """
+    Raises SubmitError for a Combine Values output that a node uses, whose input isn't connected.
+    It has no values, so whether the job splits it or removes it, what uses it gets nothing.
+    """
+    for node in workflow.values():
+        for value in (node.get("inputs") or {}).values() if isinstance(node, dict) else ():
+            if not _is_link(value):
+                continue
+            node_id, output = str(value[0]), value[1]
+            combine = workflow.get(node_id)
+            if not isinstance(combine, dict) or combine.get("class_type") != COMBINE_VALUES:
+                continue
+            name = COMBINE_NAMES[output] if 0 <= output < len(COMBINE_NAMES) else str(output)
+            if name not in (combine.get("inputs") or {}):
+                message = UNCONNECTED_OUTPUT.format(name=name)
+                raise SubmitError(f"{_title(combine)} #{node_id}: {message}")
 
 
 def _connect_inputs(node_id: str, workflow: dict[str, Any]) -> bool:
@@ -1079,6 +1105,7 @@ def plan_tasks(
     # The task script follows the submitter's _meta keys, so a shared workflow's own could make it
     # split a list, or load files, that the panel never showed.
     workflow = without_submitter_meta(api_workflow)
+    _check_combine_outputs(workflow)
     analysis = _analyze(
         workflow, Path(input_dir) if input_dir else None, list_io, attached=attached
     )

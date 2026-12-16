@@ -1886,6 +1886,12 @@ def _without_marks(plan: tasks.TaskPlan) -> dict:
     return plan.workflow
 
 
+def _using_output_c(plan: tasks.TaskPlan) -> dict:
+    """A Combine Values whose output c is used, though its input c isn't connected."""
+    plan.workflow["3"]["inputs"]["steps"] = ["7", 2]
+    return plan.workflow
+
+
 def _with_file(plan: tasks.TaskPlan, image: Any) -> dict:
     """A folder task whose image isn't a path in the input directory, which Load Image would
     read from elsewhere on the worker."""
@@ -1905,11 +1911,9 @@ def _with_file(plan: tasks.TaskPlan, image: Any) -> dict:
         (lambda tmp_path: tasks.plan_tasks(PAIRED).workflow, {"seed": "1"}),
         # A value for a list the workflow doesn't have, which would otherwise run whole.
         (lambda tmp_path: _without_marks(_seeds_plan()), {"seed": "2"}),
-        # Combine Values' output whose input isn't connected.
+        # Combine Values' output whose input isn't connected, which the submitter refuses.
         (
-            lambda tmp_path: tasks.plan_tasks(
-                {**COMBINED, "3": sampler(seed=["7", 0], cfg=["7", 1], steps=["7", 2])}
-            ).workflow,
+            lambda tmp_path: _using_output_c(tasks.plan_tasks(COMBINED)),
             {"seed": "1", "cfg": "5.0"},
         ),
         *[

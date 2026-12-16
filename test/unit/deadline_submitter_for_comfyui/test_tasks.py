@@ -352,6 +352,34 @@ def test_combine_values_of_things_that_arent_lists_runs_once():
         if prompt is apart:
             assert plan.workflow["10"]["_meta"][tasks.ONCE_META] is True
             assert named["10"]["inputs"]["filename_prefix"] == "Still"
+        # A job template that can't split runs it with its inputs in its place.
+        plan = tasks.plan_tasks(prompt, split=False)
+        assert "7" not in plan.workflow
+        uses = plan.workflow["3" if prompt is meets else "4"]["inputs"]
+        assert (uses["cfg"], uses["steps"]) == (["6", 0], ["8", 0])
+
+
+@pytest.mark.parametrize("split", [True, False])
+@pytest.mark.parametrize("saved", [True, False], ids=["saved", "only-previewed"])
+def test_a_combine_values_output_used_without_its_input_is_refused(split, saved):
+    """It has no values, so what uses it would get nothing, and every task would fail."""
+    prompt = workflow(
+        n5=int_values(1, 3),
+        n6=float_list("5, 6.5"),
+        n7=combine(a=["5", 0], b=["6", 0]),
+        n3=sampler(seed=["7", 0], cfg=["7", 1], steps=["7", 2]),
+        n9=(
+            save(["3", 0])
+            if saved
+            else {"class_type": "PreviewImage", "inputs": {"images": ["3", 0]}}
+        ),
+    )
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(prompt, split=split)
+    assert str(raised.value) == (
+        "Combine Values #7: output c is used, but input c isn't connected. Connect a list to c, "
+        "or disconnect output c."
+    )
 
 
 def test_lists_into_fields_with_the_same_name_get_unique_names():

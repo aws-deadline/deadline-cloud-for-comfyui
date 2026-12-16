@@ -598,6 +598,9 @@ submitted with such a template, and **Submit** stays off:
 This job template can't split lists into tasks. Use the extension's job template to get a task for each value.
 ```
 
+A Combine Values of single values, with no lists, passes them on as they are, so the job runs with
+its inputs in its place.
+
 See [Troubleshooting](#troubleshooting).
 
 ## Troubleshooting
@@ -633,6 +636,7 @@ When you submit:
 | `Deadline Cloud can't split this workflow's lists into tasks. …` | **Submit** stays off. A Combine Values that a Save node uses is in a workflow whose lists can't be split into tasks, such as lists in branches that never meet, or a list that reaches a node both directly and through Combine Values. Core nodes can't make its combinations in one task. See [When the job runs as one task](#when-the-job-runs-as-one-task). |
 | `This job template can't split lists into tasks. Use the extension's job template to get a task for each value.` | **Submit** stays off. The [custom job template](configuration.md#custom-job-templates) can't split lists, and a Combine Values that a Save node uses needs one that can. Submit with the extension's template, or base yours on its `comfy_cli_job_template.yaml`. |
 | `Int Values #5: a field it uses is connected to another node, so Deadline Cloud can't make a task for each value. Type the values on the node.` | **Submit** stays off. A field of the named value node that its mode uses, such as **start** or **values**, is connected to another node, so the node's values aren't known until the workflow runs, and the job can't [replace the node](#workers-dont-need-the-nodes) for the workers. Type the values in the value node's own fields instead. |
+| `Combine Values #7: output c is used, but input c isn't connected. Connect a list to c, or disconnect output c.` | **Submit** stays off. A node uses one of the named Combine Values' outputs, but nothing is connected to the input of the same letter, so that output has no values, and every task would fail. Connect a list to that input, or connect what uses the output to another output. |
 | `Entries in the folder 'products' that link outside ComfyUI's input folder aren't attached: shoe.png.` | Those images are links to files outside the input directory. A local **Run** still renders them, but the job runs only the folder's other images, or runs as one task when the folder is matched one to one with another list. To render them on the farm, copy the images into the folder. |
 | `Images in the folder 'products' aren't attached, so the job doesn't render them: shoe.png. …` | A warning after you submit. Those images weren't in the job's attachments: they were added to the folder after the panel read the workflow, or you removed them under **Attachments**. The job renders the folder's other images, or runs as one task when the folder is matched one to one with another list. To render them, click **Read the workflow again** at the top of the panel, check **Attachments**, and submit again. |
 
