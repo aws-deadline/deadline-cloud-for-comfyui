@@ -151,6 +151,8 @@ INT_CASES = [
     ["Range", 1, 9, 3, ""],
     ["Range", 1, 4, 0, ""],
     ["Range", 1, 100_001, 1, ""],
+    # The prompt's JSON writes 1e21 with an exponent, which the node reads as a float.
+    ["Range", 1e21, 1e21, 1, ""],
     ["List", 0, 0, 1, "42, 1234, 9001"],
     ["List", 0, 0, 1, " 1 ,2,   3 "],
     ["List", 0, 0, 1, "0, 18446744073709551615"],
@@ -218,3 +220,15 @@ def test_floats_are_shown_as_file_names_and_monitor_show_them(call, number):
     """The preview shows each float as the task's file names and Deadline Cloud monitor do."""
     [result] = call(("formatFloat", [number]))
     assert result == {"value": values.format_float(number)}
+
+
+def test_a_range_past_2_53_previews_the_numbers_the_prompt_sends(call):
+    """
+    A number widget holds a float, so past 2**53 it holds the nearest one, and the prompt's JSON
+    writes that float's shortest digits, which the node reads: 2**63 is sent as
+    9223372036854776000.
+    """
+    [result] = call(("intValues", ["Range", 2**63, 2**63, 1, ""]))
+    sent = 9223372036854776000
+    expected = values.int_values("Range", sent, sent, 1, "")
+    assert result == {"value": [str(number) for number in expected]}

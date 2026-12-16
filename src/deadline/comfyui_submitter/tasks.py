@@ -80,12 +80,13 @@ OVER_THE_LIMITS = (
     f"{MAX_TASK_PARAMETERS} lists, and {MAX_RANGE_LIST:,} values in a list. Use fewer values or "
     "lists."
 )
-# A value node with a field connected to another node: its values aren't known until the
-# workflow runs, so it can't be split or replaced. The submitter adds the node's name, as in
-# "Int Values #12: a field it uses ...".
+# A value node with a field its mode uses connected to another node, so its values aren't known
+# until the workflow runs, or a field it doesn't use connected to a list, which ComfyUI runs it
+# for each item of. It can't be split or replaced. The submitter adds the node's name, as in
+# "Int Values #12: a field is connected ...".
 CONNECTED_FIELD = (
-    "a field it uses is connected to another node, so Deadline Cloud can't make a task for each "
-    "value. Type the values on the node."
+    "a field is connected to another node, so Deadline Cloud can't make a task for each value. "
+    "Disconnect it, and type the values on the node."
 )
 # A Combine Values that a Save node uses, in a workflow whose lists can't be split, such as lists
 # in branches that never meet, or a list used both directly and through Combine Values. The job
@@ -206,6 +207,9 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # Says whether a node type takes its inputs as whole lists, and which of its outputs are lists,
 # as ComfyUI's INPUT_IS_LIST and OUTPUT_IS_LIST say.
 ListIO = Callable[[str], tuple[bool, Sequence[bool]]]
+# Says whether ComfyUI runs a node type as an output, as its OUTPUT_NODE says. It runs those and
+# the nodes before them, and no others.
+IsOutput = Callable[[str], bool]
 
 
 def _no_lists(class_type: str) -> tuple[bool, Sequence[bool]]:
@@ -380,6 +384,20 @@ def _leaves(shape: Shape) -> list[str]:
     return [source for part in shape.parts for source in _leaves(part)]
 
 
+def _distinct(shape: Shape) -> Shape:
+    """
+    shape, when no list is in it twice. Raises _NotSplit otherwise: a task finds its items by
+    their values, and every list's values are different, so no two tasks have the same values,
+    unless a list is used twice, such as directly and through Combine Values. Raised as soon as a
+    node uses one twice, so a chain of Combine Values that each take two outputs of the one before
+    can't double the shape with each node.
+    """
+    leaves = _leaves(shape)
+    if len(set(leaves)) != len(leaves):
+        raise _NotSplit
+    return shape
+
+
 def _zip(shapes: Iterable[Shape]) -> Shape | None:
     """Lists meeting at a node. Nested pairings flatten, and the same one counts once."""
     parts: list[Shape] = []
@@ -391,7 +409,7 @@ def _zip(shapes: Iterable[Shape]) -> Shape | None:
     parts = [part for part in parts if not isinstance(part, Const)] or parts
     if not parts:
         return None
-    return parts[0] if len(parts) == 1 else Zip(tuple(parts))
+    return parts[0] if len(parts) == 1 else _distinct(Zip(tuple(parts)))
 
 
 def _only_combined(shape: Shape) -> bool:
@@ -488,7 +506,8 @@ class _Analyzer:
         """
         A value node's list. Raises SubmitError when its values are invalid, and _NotSplit when
         a widget it uses is wired from another node, so its values aren't known until it runs, or
-        for a local run, when the node makes more values than a local run names.
+        one it doesn't use is wired from a list, or for a local run, when the node makes more
+        values than a local run names.
         """
         inputs = node.get("inputs") or {}
         class_type = node["class_type"]
@@ -500,6 +519,17 @@ class _Analyzer:
             used = ("mode", "start", "end", "step")
         if any(_is_link(inputs.get(name)) for name in used):
             raise _NotSplit
+        # ComfyUI runs a node once for each item of a list wired to any of its widgets, even one
+        # its mode hides, such as values in Range mode, so it would make its values that many
+        # times.
+        for name in _NUMBER_INPUTS if class_type != TEXT_VALUES else ():
+            value = inputs.get(name)
+            if (
+                name not in used
+                and _is_link(value)
+                and self.output_shape(str(value[0]), value[1]) is not None
+            ):
+                raise _NotSplit
         # ComfyUI names a local run's outputs while it queues the run, so a list longer than a
         # node makes isn't read there. The node says what's wrong when it runs.
         if self.local and used == ("mode", "values") and _list_length(inputs) > MAX_LOCAL_ITEMS:
@@ -638,31 +668,43 @@ class _Analyzer:
         without recursion, so a long chain of nodes doesn't reach Python's recursion limit.
         """
         stack = [(node_id, False)]
-        while stack:
-            current, inputs_done = stack.pop()
-            if current in self.shapes:
-                continue
-            if inputs_done:
-                self.visiting.discard(current)
-                self.shapes[current] = self._node_shape(current, self.workflow[current])
-                continue
-            # A node whose inputs are still being worked out is one this node comes before: a
-            # loop.
-            if current in self.visiting:
-                raise _NotSplit
-            self.visiting.add(current)
-            stack.append((current, True))
-            for value in (self.workflow[current].get("inputs") or {}).values():
-                if _is_link(value):
-                    upstream = str(value[0])
-                    if (
-                        isinstance(self.workflow.get(upstream), dict)
-                        and upstream not in self.shapes
-                    ):
-                        if upstream in self.visiting:
-                            raise _NotSplit
-                        stack.append((upstream, False))
+        try:
+            while stack:
+                current, inputs_done = stack.pop()
+                if current in self.shapes:
+                    continue
+                if inputs_done:
+                    self.visiting.discard(current)
+                    self.shapes[current] = self._node_shape(current, self.workflow[current])
+                    continue
+                # A node whose inputs are still being worked out is one this node comes before: a
+                # loop.
+                if current in self.visiting:
+                    raise _NotSplit
+                self.visiting.add(current)
+                stack.append((current, True))
+                for value in (self.workflow[current].get("inputs") or {}).values():
+                    if _is_link(value):
+                        upstream = str(value[0])
+                        if (
+                            isinstance(self.workflow.get(upstream), dict)
+                            and upstream not in self.shapes
+                        ):
+                            if upstream in self.visiting:
+                                raise _NotSplit
+                            stack.append((upstream, False))
+        except Exception:
+            # So another node's runs can be worked out after, from the nodes this one finished.
+            self.visiting.clear()
+            raise
         return self.shapes[node_id]
+
+    def shape_or_none(self, node_id: str) -> Shape | None:
+        """The runs a node makes, or None when it isn't a list or its lists can't be split."""
+        try:
+            return self.node_shape(node_id)
+        except _NotSplit:
+            return None
 
     def _node_shape(self, node_id: str, node: dict[str, Any]) -> Shape | None:
         class_type = str(node.get("class_type"))
@@ -690,7 +732,7 @@ class _Analyzer:
             # Of things that aren't lists, it makes one item.
             if all(isinstance(part, Const) for part in parts):
                 return Const()
-            return parts[0] if len(parts) == 1 else Product(tuple(parts))
+            return parts[0] if len(parts) == 1 else _distinct(Product(tuple(parts)))
         shapes = [
             shape
             for value in inputs.values()
@@ -760,18 +802,53 @@ def _saves(workflow: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def _saved(workflow: Mapping[str, Any]) -> set[str]:
-    """The Save nodes, and the nodes whose outputs reach them, through any number of nodes."""
-    saved: set[str] = set()
-    waiting = _saves(workflow)
+def _and_before(workflow: Mapping[str, Any], node_ids: Iterable[str]) -> set[str]:
+    """The nodes, and the nodes whose outputs reach them, through any number of nodes."""
+    reached: set[str] = set()
+    waiting = list(node_ids)
     while waiting:
         node_id = waiting.pop()
-        if node_id in saved or not isinstance(workflow.get(node_id), dict):
+        if node_id in reached or not isinstance(workflow.get(node_id), dict):
             continue
-        saved.add(node_id)
+        reached.add(node_id)
         inputs = workflow[node_id].get("inputs") or {}
         waiting.extend(str(value[0]) for value in inputs.values() if _is_link(value))
-    return saved
+    return reached
+
+
+def _saved(workflow: Mapping[str, Any]) -> set[str]:
+    """The Save nodes, and the nodes whose outputs reach them, through any number of nodes."""
+    return _and_before(workflow, _saves(workflow))
+
+
+def _remove_unrun_nodes(workflow: dict[str, Any], is_output: IsOutput) -> None:
+    """
+    Removes the value nodes and Combine Values that no output node uses, which ComfyUI doesn't
+    run, locally or on a worker, and the nodes after them, which it doesn't run either. So they
+    don't stop a submission, and workers don't need them.
+    """
+    nodes = {str(node_id): node for node_id, node in workflow.items() if isinstance(node, dict)}
+    class_types = {str(node.get("class_type")) for node in nodes.values()} - set(DEADLINE_NODES)
+    # The extension's nodes aren't outputs, even in a ComfyUI that couldn't load them.
+    outputs = {class_type for class_type in class_types if is_output(class_type)}
+    run = _and_before(
+        workflow,
+        [node_id for node_id, node in nodes.items() if str(node.get("class_type")) in outputs],
+    )
+    after: dict[str, list[str]] = {}
+    for node_id, node in nodes.items():
+        for value in (node.get("inputs") or {}).values():
+            if _is_link(value):
+                after.setdefault(str(value[0]), []).append(node_id)
+    waiting = [
+        node_id
+        for node_id, node in nodes.items()
+        if node.get("class_type") in DEADLINE_NODES and node_id not in run
+    ]
+    while waiting:
+        node_id = waiting.pop()
+        if workflow.pop(node_id, None) is not None:
+            waiting.extend(after.get(node_id, []))
 
 
 def _analyze(
@@ -808,12 +885,8 @@ def _analyze(
         # never meet.
         if any(analyzer.size(save_shape) != count for save_shape in listed):
             raise _NotSplit
+        # No list is in it twice, which _distinct checks.
         order = _leaves(shape)
-        # A task finds its items by their values, and every list's values are different, so no
-        # two tasks have the same values, unless a list is used twice, such as directly and
-        # through Combine Values.
-        if len(set(order)) != len(order):
-            raise _NotSplit
         # The job leaves out the runs of the images it can't attach. That keeps every other run as
         # a local run makes it only for a list on its own, or lists that meet only through Combine
         # Values: lists matched one to one would pair differently after a missing image.
@@ -984,13 +1057,20 @@ def _replace_value_nodes(
         for node_id in unused:
             del workflow[node_id]
     saved = _saved(workflow)
+    # Worked out before any node is replaced, for each Combine Values: the analysis stops at the
+    # first Save node whose lists can't be split, so it needn't have reached them all.
+    no_lists = {
+        node_id
+        for node_id in replaced
+        if workflow.get(node_id, {}).get("class_type") == COMBINE_VALUES
+        and isinstance(analyzer.shape_or_none(node_id), Const)
+    }
     for node_id in [node_id for node_id in replaced if node_id in workflow]:
         node = workflow[node_id]
         if node["class_type"] == COMBINE_VALUES:
             # One that no Save node uses changes nothing the job saves, as a list there doesn't,
             # and one of things that aren't lists passes them on as they are.
-            no_lists = isinstance(analyzer.shapes.get(node_id), Const)
-            if (node_id not in saved or no_lists) and _connect_inputs(node_id, workflow):
+            if (node_id not in saved or node_id in no_lists) and _connect_inputs(node_id, workflow):
                 continue
             raise SubmitError(refusal)
         try:
@@ -1094,17 +1174,21 @@ def plan_tasks(
     *,
     split: bool = True,
     attached: Attached | None = None,
+    is_output: IsOutput | None = None,
 ) -> TaskPlan:
     """
     Plans the tasks of a workflow: a task for each item of its lists, or each combination, as the
     job template's task script runs them, or one task when they can't be split to match a local
     run, or split is False because the job template can't. A folder's images that aren't in
-    attached, the input files a submission attaches, don't get tasks. Raises SubmitError over the
+    attached, the input files a submission attaches, don't get tasks. With is_output, the value
+    nodes and Combine Values that ComfyUI doesn't run are left out. Raises SubmitError over the
     limits.
     """
     # The task script follows the submitter's _meta keys, so a shared workflow's own could make it
     # split a list, or load files, that the panel never showed.
     workflow = without_submitter_meta(api_workflow)
+    if is_output is not None:
+        _remove_unrun_nodes(workflow, is_output)
     _check_combine_outputs(workflow)
     analysis = _analyze(
         workflow, Path(input_dir) if input_dir else None, list_io, attached=attached

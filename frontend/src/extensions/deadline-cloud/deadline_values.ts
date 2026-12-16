@@ -74,20 +74,27 @@ function describe(node: GraphNode): ValuePreview {
   return preview;
 }
 
-// The node an input comes from, through the old Reroute nodes, which don't run.
-function inputNode(node: GraphNode, slot: number): GraphNode | null {
+// The node and output an input comes from, through the old Reroute nodes, which don't run.
+function inputSource(node: GraphNode, slot: number): { node: GraphNode; slot: number } | null {
   if (!node.graph) {
     return null;
   }
+  let link = node.getInputLink(slot);
   let upstream = node.getInputNode(slot);
   for (let hops = 0; upstream?.type === "Reroute" && hops < 64; hops++) {
+    link = upstream.getInputLink(0);
     upstream = upstream.getInputNode(0);
   }
-  return upstream;
+  return upstream && link ? { node: upstream, slot: link.origin_slot } : null;
 }
 
+// The count of each Combine Values a preview reaches, by how far back it is. A chain of Combine
+// Values that each take two or more outputs of the one before reaches the first ones in twice as
+// many ways for each node, so each is counted once for each preview.
+type Counted = Map<GraphNode, Map<number, number | null>>;
+
 // How many values a node's list has, when it's a value node, a Combine Values or a Create List.
-function listCount(node: GraphNode | null, depth = 0): number | null {
+function listCount(node: GraphNode | null, depth = 0, counted: Counted = new Map()): number | null {
   const classType = classOf(node);
   if (!node || !classType || depth > 32) {
     return null;
@@ -96,10 +103,17 @@ function listCount(node: GraphNode | null, depth = 0): number | null {
     return describe(node).count;
   }
   if (classType === COMBINE_VALUES) {
-    const counts = combineCounts(node, depth + 1);
-    return counts.length && counts.every((count) => count !== null)
-      ? counts.reduce<number>((product, count) => product * count!, 1)
-      : null;
+    const known = counted.get(node);
+    if (known?.has(depth)) {
+      return known.get(depth)!;
+    }
+    const counts = combineCounts(node, depth + 1, counted);
+    const count =
+      counts.length && counts.every((count) => count !== null)
+        ? counts.reduce<number>((product, count) => product * count!, 1)
+        : null;
+    counted.set(node, (known ?? new Map()).set(depth, count));
+    return count;
   }
   if (classType === "CreateList") {
     return node.inputs.filter((input) => /^(inputs\.)?input\d+$/.test(input.name) && input.link != null).length || null;
@@ -108,8 +122,10 @@ function listCount(node: GraphNode | null, depth = 0): number | null {
 }
 
 // The value count of each connected input of a Combine Values node.
-function combineCounts(node: GraphNode, depth = 0): (number | null)[] {
-  return node.inputs.flatMap((input, slot) => (input.link == null ? [] : [listCount(inputNode(node, slot), depth)]));
+function combineCounts(node: GraphNode, depth = 0, counted: Counted = new Map()): (number | null)[] {
+  return node.inputs.flatMap((input, slot) =>
+    input.link == null ? [] : [listCount(inputSource(node, slot)?.node ?? null, depth, counted)],
+  );
 }
 
 // A node's preview line, and whether it says what's wrong with the node's values.
@@ -136,6 +152,37 @@ function errorColor(colors: CanvasColors): string {
   return themed || colors.NODE_ERROR_COLOUR || "#E00";
 }
 
+// No node is wide enough to show more characters of a preview line than this.
+const MAX_DRAWN = 500;
+
+// text, or as much of its start as fits in room, at least a character, with an ellipsis. A line
+// that says what's wrong quotes the value, which can be a whole list typed without commas, so
+// only its first MAX_DRAWN characters are measured, a few times, rather than once for each
+// character it's cut by.
+function fitText(ctx: CanvasRenderingContext2D, text: string, room: number): string {
+  const chars: string[] = [];
+  for (const char of text) {
+    if (chars.length > MAX_DRAWN) {
+      break;
+    }
+    chars.push(char);
+  }
+  if (chars.length <= MAX_DRAWN && ctx.measureText(text).width <= room) {
+    return text;
+  }
+  const cut = (count: number) => `${chars.slice(0, count).join("")}…`;
+  let [fits, tooLong] = [1, Math.min(chars.length, MAX_DRAWN) + 1];
+  while (tooLong - fits > 1) {
+    const middle = Math.floor((fits + tooLong) / 2);
+    if (ctx.measureText(cut(middle)).width <= room) {
+      fits = middle;
+    } else {
+      tooLong = middle;
+    }
+  }
+  return cut(fits);
+}
+
 // The preview line, drawn like a widget's secondary text, or in red when it says what's wrong. It
 // follows the widgets each time it's drawn, so it's always current, and it isn't saved in the
 // workflow or sent in the prompt.
@@ -152,7 +199,6 @@ function addPreview(node: GraphNode) {
     draw(ctx, drawn, width, y, height) {
       const colors = (globalThis as { LiteGraph?: CanvasColors }).LiteGraph ?? {};
       const line = previewLine(drawn);
-      let text = line.text;
       const margin = 15;
       ctx.save();
       ctx.font = `${colors.NODE_SUBTEXT_SIZE ?? 12}px Inter, Arial, sans-serif`;
@@ -160,14 +206,7 @@ function addPreview(node: GraphNode) {
       ctx.fillStyle = line.error ? errorColor(colors) : (colors.WIDGET_SECONDARY_TEXT_COLOR ?? "#999");
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      const room = Math.max(0, width - margin * 2);
-      if (ctx.measureText(text).width > room) {
-        while (text.length > 1 && ctx.measureText(`${text}…`).width > room) {
-          text = text.slice(0, -1);
-        }
-        text += "…";
-      }
-      ctx.fillText(text, margin, y + (height || PREVIEW_HEIGHT) / 2);
+      ctx.fillText(fitText(ctx, line.text, Math.max(0, width - margin * 2)), margin, y + (height || PREVIEW_HEIGHT) / 2);
       ctx.restore();
     },
     computeSize(width?: number): [number, number] {
@@ -275,8 +314,8 @@ function connectedType(node: GraphNode, slot: number): SlotType {
   if (!link) {
     return ANY;
   }
-  const upstream = inputNode(node, slot);
-  const type = upstream?.outputs?.[link.origin_slot]?.type ?? link.type;
+  const upstream = inputSource(node, slot);
+  const type = (upstream ? upstream.node.outputs?.[upstream.slot]?.type : undefined) ?? link.type;
   return type === undefined || type === "" ? ANY : type;
 }
 

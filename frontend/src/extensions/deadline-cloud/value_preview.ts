@@ -86,10 +86,15 @@ export function intValues(mode: unknown, start: unknown, end: unknown, step: unk
     checkCount(numbers.length);
   } else if (mode === RANGE) {
     const parts = [start, end, step];
-    if (parts.some((value) => typeof value !== "number" || !Number.isInteger(value)) || (step as number) < 1) {
+    // From 1e21 up, the prompt's JSON writes a number with an exponent, which values.py reads as
+    // a float.
+    const whole = (value: unknown) => typeof value === "number" && Number.isInteger(value) && Math.abs(value) < 1e21;
+    if (!parts.every(whole) || (step as number) < 1) {
       throw new Error(BAD_SETTINGS);
     }
-    const [first, last, size] = parts.map((value) => BigInt(value as number));
+    // As the prompt's JSON writes them, which values.py reads: a number over 2**53 is the nearest
+    // float, and JSON writes its shortest digits, so 2**63 is 9223372036854776000.
+    const [first, last, size] = parts.map((value) => BigInt(String(value)));
     const count = abs(last - first) / size + 1n;
     checkCount(count);
     const direction = last >= first ? 1n : -1n;

@@ -1044,9 +1044,136 @@ def test_a_value_node_whose_values_arent_known_until_it_runs_is_refused():
             )
         )
     assert str(raised.value) == (
-        "Int Values #5: a field it uses is connected to another node, so Deadline Cloud can't make "
-        "a task for each value. Type the values on the node."
+        "Int Values #5: a field is connected to another node, so Deadline Cloud can't make a task "
+        "for each value. Disconnect it, and type the values on the node."
     )
+
+
+@pytest.mark.parametrize("source", ["text", "create-list"])
+def test_a_list_in_a_field_a_value_nodes_mode_hides_is_refused(source):
+    """
+    ComfyUI runs a node once for each item of a list wired to any of its widgets, even one its
+    mode hides, such as values in Range mode, so a local run makes its values once for each item.
+    """
+    node = int_values()
+    node["inputs"]["values"] = ["6", 0]
+    listed = text_values("a", "b", "c") if source == "text" else items(3)
+    prompt = workflow(n6=listed, n5=node, n3=sampler(seed=["5", 0]), n9=save(["3", 0]))
+    assert tasks.name_local_outputs(copy.deepcopy(prompt)) is None
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(prompt)
+    assert str(raised.value) == f"Int Values #5: {tasks.CONNECTED_FIELD}"
+
+
+def test_a_value_in_a_field_a_value_nodes_mode_hides_changes_nothing():
+    """ComfyUI runs the node once for a field that isn't a list, which its mode doesn't use."""
+    node = int_values()
+    node["inputs"]["values"] = ["6", 0]
+    plan = tasks.plan_tasks(
+        workflow(
+            n6={"class_type": "PrimitiveString", "inputs": {"value": "7"}},
+            n5=node,
+            n3=sampler(seed=["5", 0]),
+            n9=save(["3", 0]),
+        )
+    )
+    assert job_tasks(plan) == [{"seed": str(seed)} for seed in range(1, 5)]
+
+
+def _reusing_chain(kind: str, length: int) -> dict[str, dict]:
+    """
+    Nodes 10 to 10 + length, each using the one before more than once: through two or all 16
+    Combine Values inputs, or through a node that also takes a Combine Values of it.
+    """
+    nodes: dict[str, dict] = {
+        "n5": int_values(1, 2),
+        "n6": {"class_type": "PrimitiveInt", "inputs": {"value": 3}},
+    }
+    nodes["n10"] = combine(a=["5", 0])
+    for number in range(11, 11 + length):
+        before = [str(number - 1), 0]
+        if kind == "paired":
+            nodes[f"n{number}_c"] = combine(a=before, b=["6", 0])
+            nodes[f"n{number}"] = sampler(seed=before, cfg=[f"{number}_c", 0])
+        else:
+            count = 2 if kind == "two inputs" else 16
+            nodes[f"n{number}"] = combine(**{name: before for name in tasks.COMBINE_NAMES[:count]})
+    return nodes
+
+
+@pytest.mark.parametrize("kind", ["two inputs", "sixteen inputs", "paired"])
+def test_a_chain_of_nodes_that_reuse_a_list_is_refused_at_once(kind):
+    """
+    Its first list is in every run more than once, which can't be split. That's found as soon as a
+    node uses a list twice: each node of the chain would otherwise double the lists to count, or
+    more, so ComfyUI would wait on queueing a run, and the panel on its plan.
+    """
+    length = 40
+    prompt = workflow(**_reusing_chain(kind, length), n3=sampler(seed=[str(10 + length), 0]))
+    prompt["9"] = save(["3", 0])
+    assert tasks.name_local_outputs(copy.deepcopy(prompt)) is None
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(prompt)
+    assert str(raised.value) == tasks.CANT_SPLIT
+
+
+@pytest.mark.parametrize("batch_first", [True, False])
+def test_a_combine_values_of_single_values_passes_them_on_whatever_the_save_nodes_order(
+    batch_first,
+):
+    """
+    A node that takes a whole list makes the job run as one task, and a Combine Values of single
+    values that another Save node uses passes them on, whichever Save node comes first.
+    """
+    batch = {
+        "n6": items(3),
+        "n7": {"class_type": "ImageListToBatch", "inputs": {"images": ["6", 0]}},
+        "n8": save(["7", 0]),
+    }
+    single = {
+        "n11": {"class_type": "PrimitiveInt", "inputs": {"value": 4}},
+        "n12": combine(a=["11", 0]),
+        "n13": sampler(seed=["12", 0]),
+        "n14": save(["13", 0]),
+    }
+    nodes = {**batch, **single} if batch_first else {**single, **batch}
+
+    def list_io(class_type: str) -> tuple[bool, tuple[bool, ...]]:
+        return class_type == "ImageListToBatch", ()
+
+    plan = tasks.plan_tasks(workflow(**nodes), list_io=list_io)
+    assert job_tasks(plan) == [{}]
+    assert tasks.ONE_TASK_WARNING in plan.warnings
+    assert "DeadlineCombineValues" not in class_types(plan)
+    assert plan.workflow["13"]["inputs"]["seed"] == ["11", 0]
+
+
+def test_value_nodes_that_no_output_node_uses_are_left_out():
+    """
+    ComfyUI runs only its output nodes and the nodes before them. A value node whose field is
+    connected, and a Combine Values output whose input isn't, in a branch that reaches none, don't
+    stop a submission: the job leaves them out, with the nodes after them.
+    """
+    wired = int_values()
+    wired["inputs"]["end"] = ["20", 0]
+    prompt = workflow(
+        n5=int_values(),
+        n3=sampler(seed=["5", 0]),
+        n9=save(["3", 0]),
+        n20={"class_type": "PrimitiveInt", "inputs": {"value": 4}},
+        n21=wired,
+        n22=combine(a=["21", 0]),
+        n23=sampler(seed=["22", 0], cfg=["22", 1]),
+        n24={"class_type": "VAEDecode", "inputs": {"samples": ["23", 0]}},
+    )
+    outputs = {"SaveImage", "PreviewImage"}
+    plan = tasks.plan_tasks(copy.deepcopy(prompt), is_output=outputs.__contains__)
+    assert job_tasks(plan) == [{"seed": str(seed)} for seed in range(1, 5)]
+    assert not {"21", "22", "23", "24"} & plan.workflow.keys()
+    assert {"1", "3", "9", "20"} <= plan.workflow.keys()
+    # Without ComfyUI's output nodes, any node might be one.
+    with pytest.raises(SubmitError, match="Combine Values #22: output b is used"):
+        tasks.plan_tasks(prompt)
 
 
 def _whole_lists(class_type: str):

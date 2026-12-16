@@ -115,3 +115,31 @@ def test_every_combine_values_slot_has_the_marker_of_a(measured):
     grown = {"inputs": ["a:7", "b:7", "c:7"], "outputs": ["a:6", "b:6", "c:6"]}
     assert measured["shapesGrown"] == grown
     assert measured["shapesRestored"] == grown
+
+
+def test_a_chain_of_combine_values_previews_at_once(measured):
+    """
+    Each Combine Values of a chain of 30 takes a and b from the one before, so it reaches the
+    first ones in about a billion ways. The preview counts each node once, so drawing it doesn't
+    freeze the tab.
+    """
+    assert measured["chain"]["text"] == "More than 10,000 combinations"
+    assert measured["chain"]["ms"] < 2000
+
+
+def test_a_long_line_is_cut_to_fit_with_a_few_measures(measured):
+    """
+    Seeds typed with spaces instead of commas make one value, which the line quotes in full. It's
+    cut to the node's width by halving, not a character at a time, which would measure it once for
+    each of its 30,000 characters.
+    """
+    line = measured["longLine"]
+    # The fake canvas measures a character as 1 wide, and the node has 70 for the line.
+    assert line["text"].startswith("'1000000 1000001 ")
+    assert line["text"].endswith("…") and len(line["text"]) == 70
+    assert line["measures"] <= 12
+
+
+def test_an_output_through_a_reroute_is_typed_like_the_output_it_comes_from(measured):
+    """An old Reroute node connects to output b of another Combine Values, a FLOAT."""
+    assert measured["rerouted"] == ["a:FLOAT", "b:*"]

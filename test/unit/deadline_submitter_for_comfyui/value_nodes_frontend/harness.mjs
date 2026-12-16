@@ -201,4 +201,60 @@ restored.onConfigure?.({});
 add(restored);
 extension.loadedGraphNode(restored);
 result.shapesRestored = markers(restored);
+// A chain of Combine Values that each take a and b from the one before, which reaches the first
+// ones in twice as many ways for each node.
+const VALUE_WIDGETS = ["mode", "start", "end", "step", "values"];
+let before = new FakeNode("DeadlineIntValues", [], ["INT"], VALUE_WIDGETS);
+set(before, "end", 2);
+extension.nodeCreated(before);
+for (let step = 0; step < 30; step++) {
+  const node = new FakeNode("DeadlineCombineValues", NAMES, NAMES, []);
+  extension.nodeCreated(node);
+  add(node);
+  const upstream = before;
+  node.inputs = ["a", "b", "c"].map((name, slot) => ({ name, type: "*", link: slot < 2 ? 100 + slot : null }));
+  node.getInputNode = (slot) => (slot < 2 ? upstream : null);
+  before = node;
+}
+const started = performance.now();
+before.widgets.find((w) => w.name === "preview").draw(painted, before, 1000, 0, 20);
+result.chain = { text: painted.drawn[0], ms: performance.now() - started };
+// Seeds typed with spaces instead of commas are one value, which the line quotes.
+const typed = new FakeNode("DeadlineIntValues", [], ["INT"], VALUE_WIDGETS);
+set(typed, "mode", "List");
+set(typed, "values", Array.from({ length: 4000 }, (_, index) => 1000000 + index).join(" "));
+extension.nodeCreated(typed);
+let measures = 0;
+const counting = {
+  save() {},
+  restore() {},
+  measureText: (t) => {
+    measures++;
+    return { width: t.length };
+  },
+  fillText(t) {
+    this.drawn = t;
+  },
+};
+typed.widgets.find((w) => w.name === "preview").draw(counting, typed, 100, 0, 20);
+result.longLine = { text: counting.drawn, measures };
+// A Combine Values input from output b of another, through an old Reroute node.
+const typedSource = new FakeNode("DeadlineCombineValues", ["a", "b"], ["a", "b"], []);
+typedSource.outputs = [
+  { name: "a", type: "INT", links: [1] },
+  { name: "b", type: "FLOAT", links: [2] },
+];
+const reroute = new FakeNode("Reroute", [""], [""], []);
+reroute.inputs[0].link = 2;
+reroute.getInputNode = () => typedSource;
+reroute.getInputLink = () => ({ origin_id: typedSource.id, origin_slot: 1, type: "FLOAT" });
+const rerouted = new FakeNode("DeadlineCombineValues", NAMES, NAMES, []);
+extension.nodeCreated(rerouted);
+add(rerouted);
+rerouted.inputs[0].link = 40;
+rerouted.getInputNode = (slot) => (slot === 0 ? reroute : null);
+rerouted.getInputLink = (slot) => (slot === 0 ? { origin_id: reroute.id, origin_slot: 0, type: "*" } : null);
+rerouted.onConnectionsChange?.(1, 0, true);
+await settle();
+result.rerouted = slots(rerouted).outputs;
 console.log(JSON.stringify(result));

@@ -3554,3 +3554,49 @@ def test_plans_read_which_nodes_take_whole_lists_from_comfyui(comfy, monkeypatch
     status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow}))
     assert status == 200, plan
     assert ONE_TASK in plan["warnings"]
+
+
+@pytest.mark.parametrize("ends_in", ["nothing", "an unknown node"])
+def test_plans_leave_out_value_nodes_that_comfyui_doesnt_run(comfy, monkeypatch, ends_in):
+    """
+    ComfyUI runs only the nodes whose OUTPUT_NODE is True, and the nodes before them. A value node
+    whose field is connected, in a branch that reaches none, doesn't stop a submission, and the
+    job leaves it out, with the nodes after it. A node type this ComfyUI doesn't have may be an
+    output on the workers.
+    """
+    monkeypatch.setitem(
+        sys.modules,
+        "nodes",
+        types.SimpleNamespace(
+            NODE_CLASS_MAPPINGS={
+                "SaveImage": type("Save", (), {"OUTPUT_NODE": True}),
+                "KSampler": type("Sampler", (), {"OUTPUT_NODE": False}),
+                "PrimitiveInt": type("Primitive", (), {}),
+            },
+            LOADED_MODULE_DIRS={},
+        ),
+    )
+    wired = _int_values()
+    wired["inputs"]["end"] = ["20", 0]
+    workflow = _values_workflow(
+        **{
+            "20": {"class_type": "PrimitiveInt", "inputs": {"value": 4}},
+            "21": wired,
+            "22": {"class_type": "KSampler", "inputs": {"seed": ["21", 0]}},
+        }
+    )
+    if ends_in == "an unknown node":
+        workflow["23"] = {"class_type": "UploadSomewhere", "inputs": {"latent": ["22", 0]}}
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, body = run(post(comfy, {"workflow": workflow}))
+    if ends_in == "an unknown node":
+        assert status == 400, body
+        assert body["error"].startswith("Int Values #21: a field is connected to another node")
+        return
+    assert status == 202, body
+    assert _task_space(Path(body["job_bundle"])) == {
+        "taskParameterDefinitions": [{"name": "seed", "type": "INT", "range": [1, 2, 3, 4]}]
+    }
+    sent = json.loads(Path(body["workflow_file"]).read_text())
+    assert not {"21", "22"} & sent.keys()
+    assert {"3", "9", "20"} <= sent.keys()

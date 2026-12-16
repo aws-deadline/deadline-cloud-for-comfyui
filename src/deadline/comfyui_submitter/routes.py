@@ -586,6 +586,33 @@ def _list_io(class_type: str) -> tuple[bool, tuple[bool, ...]]:
         return False, ()
 
 
+# The node types whose OUTPUT_NODE couldn't be read, which are logged once.
+_unreadable_outputs: set[str] = set()
+
+
+def _is_output_node(class_type: str) -> bool:
+    """
+    Whether ComfyUI runs a node type as an output, as its OUTPUT_NODE says, and so runs the nodes
+    before it. A type this ComfyUI doesn't have, or whose OUTPUT_NODE can't be read, counts as one,
+    as it may be one on the workers.
+    """
+    try:
+        import nodes
+    except ImportError:
+        return True
+    try:
+        node_class = nodes.NODE_CLASS_MAPPINGS.get(class_type)
+        return node_class is None or getattr(node_class, "OUTPUT_NODE", False) is True
+    except Exception:
+        if class_type not in _unreadable_outputs:
+            _unreadable_outputs.add(class_type)
+            logger.exception(
+                "Deadline Cloud Submitter: couldn't read whether %s is an output node",
+                _log_value(class_type),
+            )
+        return True
+
+
 def _prepare(
     body: dict[str, Any],
     workflow: dict[str, Any],
@@ -608,7 +635,12 @@ def _prepare(
     # A template without the TASK_VALUES line in its task script, or whose step has task
     # parameters of its own, runs the workflow as one task.
     tasks = plan_tasks(
-        workflow, input_dir, _list_io, split=supports_tasks(job_template), attached=attached
+        workflow,
+        input_dir,
+        _list_io,
+        split=supports_tasks(job_template),
+        attached=attached,
+        is_output=_is_output_node,
     )
     prepared = _Prepared(tasks=tasks, conda_channels=resolve_conda_channels(config))
     prepared.warnings.extend(tasks.warnings)
