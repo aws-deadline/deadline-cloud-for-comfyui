@@ -1016,7 +1016,8 @@ steps:
                 del workflow[node_id]
         except (AttributeError, IndexError, KeyError, TypeError, ValueError):
             fail(MISMATCH)
-        # The ComfyUI Submitter replaces the value nodes it doesn't split with core Create List nodes.
+        # The ComfyUI Submitter takes out the value nodes and Combine Values it doesn't split, so one
+        # that's left, which this worker doesn't have, is from a workflow submitted another way.
         if any(
             node.get("class_type") in (*VALUE_NODES, "DeadlineCombineValues")
             and not has_node(node["class_type"])

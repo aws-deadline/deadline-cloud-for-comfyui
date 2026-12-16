@@ -216,7 +216,8 @@ def _installed_node_packs(workflow: dict[str, Any]) -> _InstalledNodes:
         import nodes
     except ImportError:
         return installed
-    # The extension's own value nodes aren't attached: the task script replaces them.
+    # The extension's own value nodes aren't attached: the submitter or the task script takes them
+    # out of the workflow.
     for class_type in {node["class_type"] for node in workflow.values()} - set(DEADLINE_NODES):
         name = _custom_node_pack_name(nodes.NODE_CLASS_MAPPINGS.get(class_type))
         if name is None:

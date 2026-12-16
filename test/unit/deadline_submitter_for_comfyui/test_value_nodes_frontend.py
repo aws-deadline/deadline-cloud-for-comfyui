@@ -2,8 +2,8 @@
 """
 Compiles the frontend and runs the value nodes' extension, deadline_values.js, in Node against nodes
 that lay themselves out like LiteGraph's, to check that each node is only as tall as the slots and
-widgets it shows. It needs the build tools that `npm ci` in frontend/ installs, and is skipped
-without them.
+widgets it shows, and its preview line and slot markers. It needs the build tools that `npm ci` in
+frontend/ installs, and is skipped without them.
 """
 
 import json
@@ -70,7 +70,7 @@ def test_value_nodes_are_only_as_tall_as_what_they_show(measured):
     assert created["inputs"] == ["a"] and created["outputs"] == ["a:*"]
     assert created["height"] == created["content"]
     assert measured["combineAdded"]["height"] == measured["combineAdded"]["content"]
-    # A workflow saved with a node taller than its slots, as an earlier build left it.
+    # A workflow saved with a node taller than its slots.
     loaded = measured["combineLoadedTall"]
     assert loaded["height"] == loaded["content"] < 400
 

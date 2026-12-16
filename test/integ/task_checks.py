@@ -120,9 +120,9 @@ def check_panel(panel: Locator, case: Case) -> None:
 
 
 def quick_submit(page: Page, comfy: ComfyUI, case: Case) -> Submission:
-    """Submits from the quick submit popover, after checking the side panel. The side panel and
-    the popover show the pairing warning in full first, and Submit stays on. The popover's
-    confirmation names the job and the job ID it created."""
+    """Submits from the quick submit popover, after checking the side panel. When lists meet
+    outside Combine Values, both show the pairing warning in full, and Submit stays on. The
+    popover's confirmation names the job and the job ID it created."""
     job_name = f"Tasks {case.id}"
     check_panel(open_panel(page), case)
     popover = open_popover(page)

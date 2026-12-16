@@ -20,7 +20,7 @@ from image_checks import value_color
 from playwright.sync_api import Page, expect
 from task_checks import CFG, TEXT, Case, check_tasks_on_the_farm, png, sampler_graph
 
-# The prompts of the approved mock's Text Values: three lines, each with commas.
+# Text Values' prompts: three lines, each with commas.
 PROMPTS = [
     "a red sports car, studio lighting, 35mm photo",
     "a red sports car, rainy street at night, neon reflections",
@@ -152,8 +152,8 @@ OVER_THE_LIMITS = (
 
 
 def test_a_job_over_the_limits_isnt_submitted(page: Page, comfy: ComfyUI) -> None:
-    """1,025 cfg values, over the 1,024 a job lists: quick submit and the panel
-    say so, with Submit off, and nothing is submitted."""
+    """1,025 cfg values, over the 1,024 values a job lists: quick submit and the panel say so, with
+    Submit off, and nothing is submitted."""
     build_graph(
         page,
         *sampler_graph(

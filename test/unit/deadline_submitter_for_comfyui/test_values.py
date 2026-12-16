@@ -55,7 +55,7 @@ def test_the_other_modes_widgets_are_ignored():
 @pytest.mark.parametrize(
     "start, end, step, expected",
     [
-        # The spec's example: exactly 7 values, the end included.
+        # Exactly 7 values, the end included.
         (5.0, 8.0, 0.5, [5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0]),
         # No drift from adding 0.1 again and again, which would give 0.30000000000000004 and
         # leave out the end.

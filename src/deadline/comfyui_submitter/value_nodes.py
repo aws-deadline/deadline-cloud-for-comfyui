@@ -2,10 +2,11 @@
 """
 The Deadline Cloud value nodes. Each outputs a ComfyUI list, so a local run runs the workflow once
 for each value, as ComfyUI does with lists, and a Deadline Cloud job runs each value, or each
-combination of values, as its own task. Workers don't need these nodes: the job's task script
-replaces them with each task's values. The frontend extension in
-frontend/src/extensions/deadline-cloud/deadline_values.ts hides the widgets of the mode that isn't
-chosen, shows each node's preview line, and grows Combine Values' slots.
+combination of values, as its own task. Workers don't need these nodes: the submitter or the
+job's task script takes them out of the workflow, and core Create List nodes hold their values.
+The frontend extension in frontend/src/extensions/deadline-cloud/deadline_values.ts hides the
+widgets of the mode that isn't chosen, shows each node's preview line, and grows Combine Values'
+slots.
 """
 
 from __future__ import annotations

@@ -99,8 +99,8 @@ ONE_TASK_WARNING = (
     "Run. To get a task for each value, connect the lists so they meet at one node, or through "
     "Combine Values."
 )
-# A Combine Values in a job that runs as one task because its job template can't split, which
-# core nodes can't make the combinations of.
+# A Combine Values that a Save node uses, in a job that runs as one task because its job template
+# can't split. Core nodes can't make its combinations.
 TEMPLATE_REFUSAL = (
     "This job template can't split lists into tasks. Use the extension's job template to get a "
     "task for each value."
@@ -955,7 +955,8 @@ def _replace_value_nodes(
     values, so workers don't need the Deadline Cloud nodes, and removes the value nodes and
     Combine Values that nothing uses. A Combine Values that isn't kept and that no Save node
     uses, such as one before a Preview Image, is replaced with its inputs. Raises SubmitError with
-    refusal for one that a Save node uses, whose combinations core nodes can't make.
+    refusal for one that a Save node uses, whose combinations core nodes can't make, and with
+    CONNECTED_FIELD for a value node whose values aren't known until it runs.
     """
     workflow = analyzer.workflow
     kept = set(kept)
@@ -1053,8 +1054,7 @@ def _combined(analysis: _Analysis) -> list[str]:
 def _runs_in_pairs(shape: Shape) -> bool:
     """
     Whether two or more lists meet outside Combine Values, where ComfyUI pairs them in order
-    rather than making every combination. This is the one place that decides when the panel
-    warns.
+    rather than making every combination, which the panel warns of.
     """
     if isinstance(shape, Zip):
         return True
@@ -1095,7 +1095,8 @@ def plan_tasks(
             plan.warnings.append(ONE_TASK_WARNING)
         elif analysis.order:
             plan.warnings.append(TEMPLATE_WARNING)
-        # A Combine Values is refused: its lists can't split, or they could but the template can't.
+        # A Combine Values that a Save node uses is refused: its lists can't split, or they could
+        # but the template can't.
         _replace_value_nodes(
             analyzer, (), CANT_SPLIT if analysis.shape is None else TEMPLATE_REFUSAL
         )
@@ -1124,7 +1125,7 @@ def _name_saves(
     runs, or with job, the runs of a job that runs as one task. None when a prefix can't be a list.
     """
     if not analysis.order:
-        # Combine Values of things that aren't lists runs once, and its tasks add nothing.
+        # Combine Values of things that aren't lists runs once, and adds nothing to file names.
         return None
     suffixes = [name_suffix(names) for names in run_names(analysis, job=job)]
     named = copy.deepcopy(workflow)

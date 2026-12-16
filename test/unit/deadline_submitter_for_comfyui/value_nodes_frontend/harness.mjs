@@ -102,7 +102,7 @@ extension.nodeCreated(combine);
 result.combineCreated = { ...height(combine), ...slots(combine) };
 add(combine);
 result.combineAdded = height(combine);
-// A workflow saved with a node taller than its slots, as an earlier build left it.
+// A workflow saved with a node taller than its slots.
 const saved = new FakeNode("DeadlineCombineValues", ["a"], ["a"], []);
 extension.nodeCreated(saved);
 add(saved);
@@ -191,8 +191,8 @@ for (const slot of [0, 1]) {
   await settle();
 }
 result.shapesGrown = markers(shaped);
-// A workflow saved by a build that added slots without markers. LiteGraph creates the node from
-// its definition, then restores the saved slots.
+// A workflow saved with markers on a's slots only. LiteGraph creates the node from its definition,
+// then restores the saved slots.
 const restored = new FakeNode("DeadlineCombineValues", NAMES, NAMES, [], { input: HOLLOW_CIRCLE, output: GRID });
 extension.nodeCreated(restored);
 restored.inputs = ["a", "b", "c"].map((name, slot) => ({ name, type: "*", link: slot < 2 ? 20 + slot : null, ...(slot ? {} : { shape: HOLLOW_CIRCLE }) }));

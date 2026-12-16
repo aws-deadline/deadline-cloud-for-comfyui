@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """
-The preview line each value node shows, and the values the frontend counts for it. The panel's
+The preview line each value node shows, and the values the frontend counts for it. The frontend's
 TypeScript is compiled into a temporary folder, and value_preview.js runs in Node. Its values must
 be the ones values.py makes, which the nodes output and the job's tasks run, or the preview would
 say something a run doesn't do. Skipped without the build tools that `npm ci` in frontend/ installs.
@@ -101,7 +101,7 @@ INT, FLOAT, TEXT = "DeadlineIntValues", "DeadlineFloatValues", "DeadlineTextValu
 @pytest.mark.parametrize(
     "class_type, widgets, shown",
     [
-        # The approved mock's previews.
+        # Each node's preview, in each of its modes.
         (INT, ["Range", 1, 4, 1, ""], "4 values: 1, 2, 3, 4"),
         (INT, ["List", 1, 4, 1, "42, 1234, 9001"], "3 values: 42, 1234, 9001"),
         (FLOAT, ["Range", 5.0, 8.0, 0.5, ""], "7 values: 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0"),
