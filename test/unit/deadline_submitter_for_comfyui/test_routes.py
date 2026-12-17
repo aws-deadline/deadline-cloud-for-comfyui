@@ -3409,6 +3409,33 @@ def test_a_local_run_names_value_nodes_outputs_with_their_values(comfy, monkeypa
     assert named["5"] == prompt["5"]
 
 
+def test_a_local_run_leaves_out_what_comfyui_doesnt_run_as_a_job_does(comfy, monkeypatch):
+    """
+    The seeds also go through a Combine Values into a node whose OUTPUT_NODE isn't True, and that
+    no output node uses. The job's parameter is seed, so a local run's names say seed too.
+    """
+    monkeypatch.setitem(
+        sys.modules,
+        "nodes",
+        types.SimpleNamespace(
+            NODE_CLASS_MAPPINGS={
+                "CreateList": object,
+                "SaveImage": type("Save", (), {"OUTPUT_NODE": True}),
+                "Thing": type("Thing", (), {}),
+            },
+            LOADED_MODULE_DIRS={},
+        ),
+    )
+    prompt = {
+        "7": {"class_type": "DeadlineCombineValues", "inputs": {"a": ["5", 0]}},
+        "8": {"class_type": "Thing", "inputs": {"x": ["7", 0]}},
+        **_values_workflow(**{"5": _int_values(1, 2)}),
+    }
+    named = comfy.routes._name_local_run({"prompt": copy.deepcopy(prompt)})["prompt"]
+    names = named[named["9"]["inputs"]["filename_prefix"][0]]
+    assert list(names["inputs"].values()) == ["comfyui_seed-1", "comfyui_seed-2"]
+
+
 @pytest.mark.parametrize(
     "prompt",
     [

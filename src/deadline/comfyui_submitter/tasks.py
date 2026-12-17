@@ -1334,15 +1334,25 @@ def _name_saves(
 
 
 def name_local_outputs(
-    prompt: dict[str, Any], input_dir: Path | str | None = None, list_io: ListIO | None = None
+    prompt: dict[str, Any],
+    input_dir: Path | str | None = None,
+    list_io: ListIO | None = None,
+    is_output: IsOutput | None = None,
 ) -> dict[str, Any] | None:
     """
     The prompt with each Save node's file name prefix made a list of a prefix for each run, with
     that run's values added as the job's tasks add them, so a local run's outputs are named like
     the farm's. None when the prompt's lists don't split into tasks, which leaves its names as
-    ComfyUI makes them. Raises SubmitError for invalid values.
+    ComfyUI makes them. With is_output, the value nodes and Combine Values that ComfyUI doesn't
+    run are left out, as plan_tasks leaves them out, so each list is named after the same field.
+    Raises SubmitError for invalid values.
     """
-    analysis = _analyze(prompt, Path(input_dir) if input_dir else None, list_io, local=True)
+    analyzed = prompt
+    if is_output is not None:
+        # It only removes nodes, so a copy of the mapping keeps the prompt as it is.
+        analyzed = dict(prompt)
+        _remove_unrun_nodes(analyzed, is_output)
+    analysis = _analyze(analyzed, Path(input_dir) if input_dir else None, list_io, local=True)
     if analysis.shape is None or analysis.count > MAX_LOCAL_ITEMS:
         return None
     return _name_saves(prompt, analysis, job=False)

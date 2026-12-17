@@ -1788,7 +1788,9 @@ def _name_local_run(json_data: Any) -> Any:
         # ComfyUI's nodes module, which has loaded by the time prompts are queued.
         if CREATE_LIST not in getattr(sys.modules.get("nodes"), "NODE_CLASS_MAPPINGS", {}):
             return json_data
-        named = name_local_outputs(prompt, folder_paths.get_input_directory(), _list_io)
+        named = name_local_outputs(
+            prompt, folder_paths.get_input_directory(), _list_io, _is_output_node
+        )
     except SubmitError as e:
         # The node reports it when the prompt runs.
         logger.debug("Deadline Cloud Submitter: not naming the outputs: %s", _log_value(e))

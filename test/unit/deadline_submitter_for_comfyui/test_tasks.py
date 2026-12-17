@@ -1210,6 +1210,28 @@ def test_a_combine_values_of_single_values_passes_them_on_whatever_the_save_node
     assert plan.workflow["13"]["inputs"]["seed"] == ["11", 0]
 
 
+def test_a_local_run_names_a_list_after_a_field_that_runs():
+    """
+    The list also goes through a Combine Values into a node that no output node uses, earlier in
+    the prompt. The job leaves that branch out, so a local run does too when naming the list.
+    """
+    prompt = workflow(
+        n5=int_values(1, 2),
+        n7=combine(a=["5", 0]),
+        n8={"class_type": "Thing", "inputs": {"x": ["7", 0]}},
+        n3=sampler(seed=["5", 0]),
+        n9=save(["3", 0]),
+    )
+    is_output = {"SaveImage"}.__contains__
+    named = tasks.name_local_outputs(copy.deepcopy(prompt), is_output=is_output)
+    assert named is not None
+    assert prefixes(named, "9") == ["ComfyUI_seed-1", "ComfyUI_seed-2"]
+    # The prompt runs as it is: ComfyUI doesn't run the branch.
+    assert named["7"] == prompt["7"] and named["8"] == prompt["8"]
+    plan = tasks.plan_tasks(copy.deepcopy(prompt), is_output=is_output)
+    assert [parameter.name for parameter in plan.parameters] == ["seed"]
+
+
 def test_value_nodes_that_no_output_node_uses_are_left_out():
     """
     ComfyUI runs only its output nodes and the nodes before them. A value node whose field is
