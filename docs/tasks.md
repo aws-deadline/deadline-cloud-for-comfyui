@@ -521,8 +521,10 @@ A job can have up to:
   one to one can make up to 1,024 tasks, unless each list's values in those tasks are an even
   range too, such as two Int Values ranges of the same length. A shorter list repeats its last
   value, so it isn't: a folder of 2,000 images matched with a Create List of 3 prompts is over the
-  limit. Lists that meet only through Combine Values don't have this limit: the job lists each
-  list's values once, and Deadline Cloud makes their combinations.
+  limit. Lists that meet only through Combine Values don't have this 1,024-task limit of lists
+  matched one to one: the job lists each list's values once, and Deadline Cloud makes their
+  combinations. Each list still has the 1,024-value limit, so a Float Values of 2,000 values is
+  over it, through Combine Values too.
 
 Over a limit, the panel shows this under **Job name**, the quick submit popover shows it too, and
 **Submit** stays off:
