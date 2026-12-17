@@ -1029,6 +1029,68 @@ def test_combine_values_that_no_save_node_uses_is_replaced_with_its_inputs(
         assert not class_types(plan) & set(tasks.DEADLINE_NODES)
 
 
+SAVER = {
+    "class_type": "MyImageSaver",
+    "inputs": {"images": ["4", 0], "path": "renders"},
+    "_meta": {"title": "My Image Saver"},
+}
+OUTPUT_NODES = {"SaveImage", "PreviewImage", "MaskPreview", "ImageCompare", "MyImageSaver"}
+
+
+def _is_output(class_type: str) -> bool | None:
+    """Which node types are outputs, as ComfyUI's OUTPUT_NODE says. It doesn't know UnknownNode."""
+    return None if class_type == "UnknownNode" else class_type in OUTPUT_NODES
+
+
+def _combined_into(output: dict) -> dict:
+    """SAVED_SEEDS, beside a Combine Values of two lists into a sampler, which output gets."""
+    return workflow(
+        **copy.deepcopy(SAVED_SEEDS),
+        n6=int_list("7, 8, 9"),
+        n8=float_list("5, 6.5"),
+        n7=combine(a=["6", 0], b=["8", 0]),
+        n4=sampler(seed=["7", 0], cfg=["7", 1]),
+        n10=copy.deepcopy(output),
+    )
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_a_combine_values_whose_combinations_reach_a_saver_without_a_prefix_is_refused(split):
+    """
+    A Combine Values that no Save node uses is replaced with its inputs, which matches its lists
+    one to one, so an output node that isn't a preview, such as a custom saver without a file name
+    prefix, would get fewer images than a local Run saves.
+    """
+    with pytest.raises(SubmitError) as raised:
+        tasks.plan_tasks(_combined_into(SAVER), split=split, is_output=_is_output)
+    assert str(raised.value) == (
+        "Combine Values #7 makes combinations for My Image Saver #10, which saves files without a "
+        "file name prefix. Deadline Cloud can only make combinations for savers like Save Image. "
+        "Connect it to a Save Image node instead."
+    )
+
+
+@pytest.mark.parametrize(
+    "output, is_output",
+    [
+        ({"class_type": "PreviewImage", "inputs": {"images": ["4", 0]}}, _is_output),
+        ({"class_type": "MaskPreview", "inputs": {"mask": ["4", 0]}}, _is_output),
+        ({"class_type": "ImageCompare", "inputs": {"image_a": ["4", 0]}}, _is_output),
+        # A node type this ComfyUI doesn't have, which a local Run can't run.
+        ({"class_type": "UnknownNode", "inputs": {"images": ["4", 0]}}, _is_output),
+        # Without ComfyUI's output nodes.
+        (SAVER, None),
+    ],
+    ids=["preview", "mask preview", "compare", "unknown", "without ComfyUI"],
+)
+def test_a_combine_values_whose_combinations_reach_a_preview_is_replaced(output, is_output):
+    """A preview only shows its images in ComfyUI, and the job doesn't keep them."""
+    plan = tasks.plan_tasks(_combined_into(output), is_output=is_output)
+    assert "DeadlineCombineValues" not in class_types(plan)
+    assert plan.workflow["4"]["inputs"]["seed"] == ["6", 0]
+    assert job_tasks(plan) == [{"seed": "1"}, {"seed": "2"}]
+
+
 def test_a_value_node_whose_values_arent_known_until_it_runs_is_refused():
     """A widget wired from another node: neither the tasks nor one task without the node can
     hold its values."""

@@ -3600,3 +3600,43 @@ def test_plans_leave_out_value_nodes_that_comfyui_doesnt_run(comfy, monkeypatch,
     sent = json.loads(Path(body["workflow_file"]).read_text())
     assert not {"21", "22"} & sent.keys()
     assert {"3", "9", "20"} <= sent.keys()
+
+
+def test_jobs_refuse_combinations_for_a_saver_without_a_file_name_prefix(comfy, monkeypatch):
+    """
+    A Combine Values that no Save node uses reaches a custom node whose OUTPUT_NODE is True, and
+    which has no file name prefix to add each combination to. The job would match its lists one
+    to one there.
+    """
+    monkeypatch.setitem(
+        sys.modules,
+        "nodes",
+        types.SimpleNamespace(
+            NODE_CLASS_MAPPINGS={
+                "SaveImage": type("Save", (), {"OUTPUT_NODE": True}),
+                "MyImageSaver": type("Saver", (), {"OUTPUT_NODE": True}),
+                "KSampler": type("Sampler", (), {}),
+            },
+            LOADED_MODULE_DIRS={},
+        ),
+    )
+    workflow = _values_workflow(
+        **{
+            "6": _int_values(1, 3),
+            "8": _int_values(5, 6),
+            "7": {"class_type": "DeadlineCombineValues", "inputs": {"a": ["6", 0], "b": ["8", 0]}},
+            "20": {"class_type": "KSampler", "inputs": {"seed": ["7", 0], "steps": ["7", 1]}},
+            "21": {
+                "class_type": "MyImageSaver",
+                "inputs": {"images": ["20", 0]},
+                "_meta": {"title": "My Image Saver"},
+            },
+        }
+    )
+    fake_tools(monkeypatch, comfy.tmp_path)
+    status, body = run(post(comfy, {"workflow": workflow}))
+    assert status == 400, body
+    assert body["error"].startswith(
+        "Combine Values #7 makes combinations for My Image Saver #21, which saves files without a "
+        "file name prefix."
+    )

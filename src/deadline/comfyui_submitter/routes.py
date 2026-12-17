@@ -590,19 +590,21 @@ def _list_io(class_type: str) -> tuple[bool, tuple[bool, ...]]:
 _unreadable_outputs: set[str] = set()
 
 
-def _is_output_node(class_type: str) -> bool:
+def _is_output_node(class_type: str) -> bool | None:
     """
     Whether ComfyUI runs a node type as an output, as its OUTPUT_NODE says, and so runs the nodes
-    before it. A type this ComfyUI doesn't have, or whose OUTPUT_NODE can't be read, counts as one,
-    as it may be one on the workers.
+    before it. None for a type this ComfyUI doesn't have, or whose OUTPUT_NODE can't be read,
+    which may be one on the workers.
     """
     try:
         import nodes
     except ImportError:
-        return True
+        return None
     try:
         node_class = nodes.NODE_CLASS_MAPPINGS.get(class_type)
-        return node_class is None or getattr(node_class, "OUTPUT_NODE", False) is True
+        if node_class is None:
+            return None
+        return getattr(node_class, "OUTPUT_NODE", False) is True
     except Exception:
         if class_type not in _unreadable_outputs:
             _unreadable_outputs.add(class_type)
@@ -610,7 +612,7 @@ def _is_output_node(class_type: str) -> bool:
                 "Deadline Cloud Submitter: couldn't read whether %s is an output node",
                 _log_value(class_type),
             )
-        return True
+        return None
 
 
 def _prepare(

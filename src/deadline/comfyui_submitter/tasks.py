@@ -95,6 +95,15 @@ CANT_SPLIT = (
     "Deadline Cloud can't split this workflow's lists into tasks. Connect the lists so they meet "
     "at one node, or through Combine Values."
 )
+# A Combine Values that no Save node uses, whose combinations reach an output node that isn't a
+# preview, such as a custom node that saves files without a file name prefix. The job would
+# match its lists one to one there. The submitter adds both nodes' names, as in
+# "Combine Values #7 makes combinations for My Image Saver #10, which ...".
+UNNAMED_SAVER = (
+    "{combine} makes combinations for {saver}, which saves files without a file name prefix. "
+    "Deadline Cloud can only make combinations for savers like Save Image. Connect it to a Save "
+    "Image node instead."
+)
 # A Combine Values output that a node uses, whose input isn't connected, so it has no values and
 # a worker can't connect what uses it. The submitter adds the node's name, as in
 # "Combine Values #7: output c is used ...".
@@ -207,9 +216,9 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # Says whether a node type takes its inputs as whole lists, and which of its outputs are lists,
 # as ComfyUI's INPUT_IS_LIST and OUTPUT_IS_LIST say.
 ListIO = Callable[[str], tuple[bool, Sequence[bool]]]
-# Says whether ComfyUI runs a node type as an output, as its OUTPUT_NODE says. It runs those and
-# the nodes before them, and no others.
-IsOutput = Callable[[str], bool]
+# Says whether ComfyUI runs a node type as an output, as its OUTPUT_NODE says, or None for a type
+# it doesn't know. It runs its outputs and the nodes before them, and no others.
+IsOutput = Callable[[str], bool | None]
 
 
 def _no_lists(class_type: str) -> tuple[bool, Sequence[bool]]:
@@ -830,7 +839,8 @@ def _remove_unrun_nodes(workflow: dict[str, Any], is_output: IsOutput) -> None:
     nodes = {str(node_id): node for node_id, node in workflow.items() if isinstance(node, dict)}
     class_types = {str(node.get("class_type")) for node in nodes.values()} - set(DEADLINE_NODES)
     # The extension's nodes aren't outputs, even in a ComfyUI that couldn't load them.
-    outputs = {class_type for class_type in class_types if is_output(class_type)}
+    # One that ComfyUI doesn't know might be an output on the workers.
+    outputs = {class_type for class_type in class_types if is_output(class_type) is not False}
     run = _and_before(
         workflow,
         [node_id for node_id, node in nodes.items() if str(node.get("class_type")) in outputs],
@@ -1024,17 +1034,48 @@ def _create_lists(items: Sequence[Any], root: str, title: str, workflow: dict[st
     add(list(items), root)
 
 
+def _is_preview(class_type: str) -> bool:
+    """Whether an output node only shows what it gets in ComfyUI, such as Preview Image."""
+    return "preview" in class_type.lower() or class_type == "ImageCompare"
+
+
+def _unnamed_saver(
+    node_id: str, workflow: Mapping[str, Any], after: Mapping[str, list[str]], is_output: IsOutput
+) -> str | None:
+    """
+    The first output node after a node, through any number of nodes, that ComfyUI knows and that
+    isn't a preview, or None.
+    """
+    seen: set[str] = set()
+    waiting = list(after.get(node_id, []))
+    while waiting:
+        current = waiting.pop(0)
+        node = workflow.get(current)
+        if current in seen or not isinstance(node, dict):
+            continue
+        seen.add(current)
+        class_type = str(node.get("class_type"))
+        if is_output(class_type) is True and not _is_preview(class_type):
+            return current
+        waiting.extend(after.get(current, []))
+    return None
+
+
 def _replace_value_nodes(
-    analyzer: _Analyzer, kept: Iterable[str], refusal: str = CANT_SPLIT
+    analyzer: _Analyzer,
+    kept: Iterable[str],
+    refusal: str = CANT_SPLIT,
+    is_output: IsOutput | None = None,
 ) -> None:
     """
     Replaces the value nodes that aren't in kept with core Create List nodes that hold the same
     values, so workers don't need the Deadline Cloud nodes, and removes the value nodes and
     Combine Values that nothing uses. A Combine Values that isn't kept and that no Save node
     uses, such as one before a Preview Image, or that has no lists, is replaced with its inputs.
-    Raises SubmitError with
-    refusal for one that a Save node uses, whose combinations core nodes can't make, and with
-    CONNECTED_FIELD for a value node whose values aren't known until it runs.
+    Raises SubmitError with refusal for one that a Save node uses, whose combinations core nodes
+    can't make, with UNNAMED_SAVER for one that no Save node uses whose combinations reach
+    another output node that isn't a preview, as is_output says, and with CONNECTED_FIELD for a
+    value node whose values aren't known until it runs.
     """
     workflow = analyzer.workflow
     kept = set(kept)
@@ -1065,11 +1106,28 @@ def _replace_value_nodes(
         if workflow.get(node_id, {}).get("class_type") == COMBINE_VALUES
         and isinstance(analyzer.shape_or_none(node_id), Const)
     }
+    # Each node's consumers, before any is replaced. Replacing a Combine Values with its inputs
+    # connects its consumers to them, so what each node reaches stays the same.
+    after: dict[str, list[str]] = {}
+    for consumer, node in workflow.items():
+        for value in (node.get("inputs") or {}).values():
+            if _is_link(value):
+                after.setdefault(str(value[0]), []).append(str(consumer))
     for node_id in [node_id for node_id in replaced if node_id in workflow]:
         node = workflow[node_id]
         if node["class_type"] == COMBINE_VALUES:
             # One that no Save node uses changes nothing the job saves, as a list there doesn't,
-            # and one of things that aren't lists passes them on as they are.
+            # and one of things that aren't lists passes them on as they are. But another output
+            # node, such as a custom saver, would get its lists matched one to one.
+            if node_id not in saved and node_id not in no_lists and is_output is not None:
+                saver = _unnamed_saver(node_id, workflow, after, is_output)
+                if saver is not None:
+                    raise SubmitError(
+                        UNNAMED_SAVER.format(
+                            combine=f"{_title(node)} #{node_id}",
+                            saver=f"{_title(workflow[saver])} #{saver}",
+                        )
+                    )
             if (node_id not in saved or node_id in no_lists) and _connect_inputs(node_id, workflow):
                 continue
             raise SubmitError(refusal)
@@ -1181,8 +1239,9 @@ def plan_tasks(
     job template's task script runs them, or one task when they can't be split to match a local
     run, or split is False because the job template can't. A folder's images that aren't in
     attached, the input files a submission attaches, don't get tasks. With is_output, the value
-    nodes and Combine Values that ComfyUI doesn't run are left out. Raises SubmitError over the
-    limits.
+    nodes and Combine Values that ComfyUI doesn't run are left out, and a Combine Values whose
+    combinations reach an output node that isn't a Save node or a preview is refused. Raises
+    SubmitError over the limits.
     """
     # The task script follows the submitter's _meta keys, so a shared workflow's own could make it
     # split a list, or load files, that the panel never showed.
@@ -1209,7 +1268,7 @@ def plan_tasks(
         # A Combine Values that a Save node uses is refused: its lists can't split, or they could
         # but the template can't.
         _replace_value_nodes(
-            analyzer, (), CANT_SPLIT if analysis.shape is None else TEMPLATE_REFUSAL
+            analyzer, (), CANT_SPLIT if analysis.shape is None else TEMPLATE_REFUSAL, is_output
         )
         # The job template runs it as one task, so the workflow names each run's outputs as a
         # local run names them, unless a list is a folder's images: the worker's Load Image (from
@@ -1223,7 +1282,7 @@ def plan_tasks(
         raise SubmitError(OVER_THE_LIMITS)
     plan.parameters, plan.combination = _parameters(analysis)
     _mark(analysis)
-    _replace_value_nodes(analyzer, [*analysis.order, *_combined(analysis)])
+    _replace_value_nodes(analyzer, [*analysis.order, *_combined(analysis)], is_output=is_output)
     return plan
 
 
