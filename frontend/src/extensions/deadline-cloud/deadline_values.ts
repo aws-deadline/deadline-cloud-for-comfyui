@@ -16,10 +16,14 @@ const INT_VALUES = "DeadlineIntValues";
 const FLOAT_VALUES = "DeadlineFloatValues";
 const TEXT_VALUES = "DeadlineTextValues";
 const COMBINE_VALUES = "DeadlineCombineValues";
+const CREATE_LIST = "CreateList";
+const FOLDER_LOADER = "LoadImageDataSetFromFolder";
 const VALUE_NODES = new Set([INT_VALUES, FLOAT_VALUES, TEXT_VALUES]);
 const RANGE_WIDGETS = new Set(["start", "end", "step"]);
 const VALUE_WIDGETS = ["mode", "start", "end", "step", "values"];
 const PREVIEW = "preview";
+// What a value node's line says when it can't know its values, as submitting says it.
+const CONNECTED_FIELD = "A field is connected to another node";
 const PREVIEW_TYPE = "deadline_values_preview";
 const PREVIEW_HEIGHT = 20;
 const ANY = "*";
@@ -63,12 +67,33 @@ function widgetValues(node: GraphNode): Record<string, unknown> {
 // when the widgets change.
 const previews = new WeakMap<GraphNode, ValuePreview & { key: string }>();
 
+// Whether a node's values come from fields connected to other nodes, which only a run knows: a
+// field its mode uses, or one its mode hides that a list is connected to, which ComfyUI runs the
+// node for each item of. Submitting refuses both.
+function connectedField(node: GraphNode, values: Record<string, unknown>): boolean {
+  const used =
+    classOf(node) === TEXT_VALUES
+      ? ["values"]
+      : values.mode === LIST
+        ? ["mode", "values"]
+        : ["mode", "start", "end", "step"];
+  return node.inputs.some((input, slot) => {
+    const name = input.widget?.name;
+    if (!name || !VALUE_WIDGETS.includes(name) || input.link == null) {
+      return false;
+    }
+    return used.includes(name) || makesList(inputSource(node, slot));
+  });
+}
+
 function describe(node: GraphNode): ValuePreview {
   const values = widgetValues(node);
-  const key = JSON.stringify([values.mode, values.start, values.end, values.step, values.values]);
+  const connected = connectedField(node, values);
+  const key = JSON.stringify([values.mode, values.start, values.end, values.step, values.values, connected]);
   let preview = previews.get(node);
   if (preview?.key !== key) {
-    preview = { key, ...valuePreview(classOf(node) ?? "", values) };
+    const made = connected ? { count: null, text: CONNECTED_FIELD } : valuePreview(classOf(node) ?? "", values);
+    preview = { key, ...made };
     previews.set(node, preview);
   }
   return preview;
@@ -86,6 +111,21 @@ function inputSource(node: GraphNode, slot: number): { node: GraphNode; slot: nu
     upstream = upstream.getInputNode(0);
   }
   return upstream && link ? { node: upstream, slot: link.origin_slot } : null;
+}
+
+// Whether an output is a list, which adds each of its items to a Create List it's connected to:
+// the value nodes, Combine Values, Create List and Load Image (from Folder), or any output the
+// frontend draws as a list.
+function makesList(source: { node: GraphNode; slot: number } | null): boolean {
+  const classType = classOf(source?.node);
+  if (!source || !classType) {
+    return false;
+  }
+  return (
+    VALUE_NODES.has(classType) ||
+    [COMBINE_VALUES, CREATE_LIST, FOLDER_LOADER].includes(classType) ||
+    source.node.outputs?.[source.slot]?.shape === LIST_OUTPUT_SHAPE
+  );
 }
 
 // The count of each Combine Values a preview reaches, by how far back it is. A chain of Combine
@@ -115,8 +155,12 @@ function listCount(node: GraphNode | null, depth = 0, counted: Counted = new Map
     counted.set(node, (known ?? new Map()).set(depth, count));
     return count;
   }
-  if (classType === "CreateList") {
-    return node.inputs.filter((input) => /^(inputs\.)?input\d+$/.test(input.name) && input.link != null).length || null;
+  if (classType === CREATE_LIST) {
+    const sockets = node.inputs.flatMap((input, slot) =>
+      /^(inputs\.)?input\d+$/.test(input.name) && input.link != null ? [slot] : [],
+    );
+    // A socket connected to a list adds each of its items, which only a run knows.
+    return sockets.some((slot) => makesList(inputSource(node, slot))) ? null : sockets.length || null;
   }
   return null;
 }

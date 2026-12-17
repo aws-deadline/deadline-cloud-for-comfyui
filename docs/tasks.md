@@ -218,8 +218,9 @@ same in every combination.
 
 The line counts the values of each list that comes straight from a value node, a Create List or
 another Combine Values. It shows `?` for any other input, such as a folder's images, whose number
-isn't known until the workflow runs, as in `4 × ? combinations`, and `?` for a value node whose
-values aren't valid. With one list connected, it shows `4 combinations`.
+isn't known until the workflow runs, as in `4 × ? combinations`, for a Create List with a list
+connected to it, which adds each of that list's items, and for a value node whose values aren't
+valid. With one list connected, it shows `4 combinations`.
 
 Combine Values makes at most 10,000 combinations, as many tasks as a job can have. Over that, its
 line shows `More than 10,000 combinations` in red, and a local **Run** stops at the node. See
@@ -631,6 +632,7 @@ its ID in the workflow, as in `Int Values #8: '42' is repeated.`, and **Submit**
 | `'42' is repeated` | A value is in the list twice, such as `42, 7, 42`, or `5, 5.0` in Float Values. Remove one. |
 | `More than 10,000 values` | The node makes more values than it can. Use a shorter range, a bigger **step**, or fewer values. |
 | `Check the node's settings` | A field has a value the node doesn't take, such as a **step** of 0, from a workflow edited by hand or made through ComfyUI's API. Set the node's fields again in ComfyUI. |
+| `A field is connected to another node` | A field that the node's mode uses, such as **end**, is connected to another node, or a field its mode hides, such as **values** in **Range** mode, is connected to a list. Only a run knows the values, so submitting is refused. Disconnect the field and type the values on the node. See [Troubleshooting](#troubleshooting) for the panel's message. |
 | `More than 10,000 combinations` | Combine Values: its lists make more combinations than it makes, such as 101 seeds with 100 cfg values. When you submit, the panel says instead that the job is over Deadline Cloud's limits. Use fewer values or lists. See [Limits](#limits). |
 
 When you submit:

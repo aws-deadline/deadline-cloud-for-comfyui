@@ -57,6 +57,8 @@ declare module "*/scripts/app.js" {
     // An input's link, and an output's links, by link ID.
     link?: number | null;
     links?: number[] | null;
+    // The widget an input belongs to, which a link replaces.
+    widget?: { name: string };
   }
 
   export interface NodeWidget {

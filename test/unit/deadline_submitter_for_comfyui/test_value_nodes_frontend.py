@@ -143,3 +143,26 @@ def test_a_long_line_is_cut_to_fit_with_a_few_measures(measured):
 def test_an_output_through_a_reroute_is_typed_like_the_output_it_comes_from(measured):
     """An old Reroute node connects to output b of another Combine Values, a FLOAT."""
     assert measured["rerouted"] == ["a:FLOAT", "b:*"]
+
+
+def test_a_value_node_with_a_connected_field_says_so(measured):
+    """
+    Only a run knows the values of a field its mode uses that's connected to another node, or of
+    a field its mode hides that's connected to a list, which ComfyUI runs the node for each item
+    of. Submitting refuses both, so the line says so in red.
+    """
+    connected = measured["connected"]
+    assert connected["used"] == ["A field is connected to another node", "#E00"]
+    assert connected["hiddenList"] == ["A field is connected to another node", "#E00"]
+    # A single value in a hidden field changes nothing.
+    assert connected["hiddenValue"] == ["4 values: 1, 2, 3, 4", "#999"]
+    assert connected["unlinked"] == ["4 values: 1, 2, 3, 4", "#999"]
+
+
+def test_a_create_list_of_a_list_is_counted_as_unknown(measured):
+    """
+    A Create List's socket connected to a list adds each of its items, which only a run counts:
+    Int Values 1 to 4 into its one socket makes 4, not 1.
+    """
+    assert measured["createList"]["ofAList"] == ["? × 3 combinations", "#999"]
+    assert measured["createList"]["ofValues"] == ["1 × 3 = 3 combinations", "#999"]

@@ -257,4 +257,58 @@ rerouted.getInputLink = (slot) => (slot === 0 ? { origin_id: reroute.id, origin_
 rerouted.onConnectionsChange?.(1, 0, true);
 await settle();
 result.rerouted = slots(rerouted).outputs;
+// Fields connected to other nodes, whose values only a run knows.
+globalThis.LiteGraph = { WIDGET_SECONDARY_TEXT_COLOR: "#999", NODE_ERROR_COLOUR: "#E00" };
+const lineOf = (node) => {
+  node.widgets.find((w) => w.name === "preview").draw(painted, node, 1000, 0, 20);
+  return painted.drawn;
+};
+const widgetInput = (name, upstream) => ({ name, type: "*", widget: { name }, link: upstream ? 50 : null });
+const wired = (name, upstream, mode = "Range") => {
+  const node = new FakeNode("DeadlineIntValues", [], ["INT"], VALUE_WIDGETS);
+  set(node, "mode", mode);
+  set(node, "end", 4);
+  set(node, "values", "1, 2");
+  extension.nodeCreated(node);
+  add(node);
+  node.inputs = [widgetInput(name, upstream)];
+  node.getInputNode = () => upstream;
+  return node;
+};
+const primitive = new FakeNode("PrimitiveInt", [], ["INT"], []);
+const prompts = new FakeNode("DeadlineTextValues", [], ["STRING"], ["values"]);
+set(prompts, "values", "a\nb\nc");
+extension.nodeCreated(prompts);
+result.connected = {
+  used: lineOf(wired("end", primitive)),
+  hiddenList: lineOf(wired("values", prompts)),
+  hiddenValue: lineOf(wired("values", primitive)),
+  unlinked: lineOf(wired("end", null)),
+};
+// A Create List of a list, and of single values, into Combine Values.
+const createList = (upstream) => {
+  const node = new FakeNode("CreateList", ["inputs.input0", "inputs.input1"], ["*"], []);
+  node.graph = app.graph;
+  node.inputs[0].link = 60;
+  node.getInputNode = (slot) => (slot === 0 ? upstream : null);
+  return node;
+};
+const threeSeeds = new FakeNode("DeadlineIntValues", [], ["INT"], VALUE_WIDGETS);
+set(threeSeeds, "end", 3);
+extension.nodeCreated(threeSeeds);
+const combineOf = (first) => {
+  const node = new FakeNode("DeadlineCombineValues", NAMES, NAMES, []);
+  extension.nodeCreated(node);
+  add(node);
+  node.inputs = ["a", "b", "c"].map((name, slot) => ({ name, type: "*", link: slot < 2 ? 70 + slot : null }));
+  node.getInputNode = (slot) => [first, threeSeeds][slot] ?? null;
+  return node;
+};
+const fourSeeds = new FakeNode("DeadlineIntValues", [], ["INT"], VALUE_WIDGETS);
+extension.nodeCreated(fourSeeds);
+result.createList = {
+  ofAList: lineOf(combineOf(createList(fourSeeds))),
+  ofValues: lineOf(combineOf(createList(primitive))),
+};
+delete globalThis.LiteGraph;
 console.log(JSON.stringify(result));
