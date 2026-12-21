@@ -57,6 +57,20 @@ would, and places it in the job bundle in that model's folder (`checkpoints/`, `
 under the job's [`ModelDirectory`](job-reference.md#job-parameters). On the worker, ComfyUI loads
 each model by the name already in the workflow.
 
+When models are attached from where they are (the supplied template), a type of model folder that
+a custom node pack registers inside an attached model folder is in the same place on the worker.
+Impact Subpack, for example, lists its detector models from `ultralytics_bbox`, the `bbox` folder
+inside `ultralytics`, and loads them through `ultralytics`, so the job attaches
+`ultralytics/bbox/face_yolov8m.pt`. On the worker, `ultralytics_bbox` is the attached `ultralytics`
+folder's `bbox`, and the node lists `bbox/face_yolov8m.pt` as it does here. Only the model files the
+workflow names are attached, not the rest of those folders.
+
+Staged models don't get those folder types, so a node that lists its models from one of them finds
+none on the worker. Models are staged for an older custom template, when there are more model
+folders than the template has room for, and when a model's file isn't spelled the way the workflow
+names it. On Windows, for example, Impact Subpack names a model `bbox/face_yolov8m.pt` even when its
+folder is `models\ultralytics\BBox`. Rename the folder `bbox` to attach the model from where it is.
+
 A model that isn't in ComfyUI's model folders on this machine isn't attached, and the job fails
 unless the workers already have it. Workers can have models on shared storage through a
 [custom job template](configuration.md#custom-job-templates) that sets `ExtraModelPathsConfig`.
