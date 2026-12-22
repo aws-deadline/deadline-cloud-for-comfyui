@@ -57,11 +57,24 @@ files into the output folder fails after it renders, and the panel warns when it
 ## Models
 
 The submitter finds each model file the workflow loads in ComfyUI's model folders, the way ComfyUI
-would, and places it in the job bundle in that model's folder (`checkpoints/`, `loras/` and so on),
-under the job's [`ModelDirectory`](job-reference.md#job-parameters). On the worker, ComfyUI loads
-each model by the name already in the workflow. On Windows, where ComfyUI names a model in a
-subfolder with `\`, such as `SD1.5\model.safetensors`, the job's copy of the workflow names it with
-`/`, as the workers do: `SD1.5/model.safetensors`. Your saved workflow isn't changed.
+would, and attaches it from where it is. On the worker, ComfyUI finds it in the same type of model
+folder (`checkpoints`, `loras` and so on), and loads each model by the name already in the
+workflow. Otherwise, such as with an older custom job template, the job bundle gets a copy of each
+model, under its [`ModelDirectory`](job-reference.md#job-parameters): see the cases below. On
+Windows, where ComfyUI names a model in a subfolder with `\`, such as `SD1.5\model.safetensors`, the
+job's copy of the workflow names it with `/`, as the workers do: `SD1.5/model.safetensors`. Your
+saved workflow isn't changed.
+
+The workflow loads each model that a node's inputs name, including a name inside an input that
+holds several values, such as each LoRA in rgthree's **Power Lora Loader**. Power Lora Loader
+doesn't load a LoRA that's switched off there, or whose strengths are 0, so it isn't attached and
+gets no warning. A URL that a node downloads a model from isn't attached and gets no warning: the
+node downloads it on the worker. A prompt isn't a model name either, even when it ends with one:
+text with more than one line, with `embedding:` or with an escaped parenthesis, `\)`, is taken for
+a prompt. The lines of a **Text Values** node are the exception: each one is a value of its own,
+so each line that names a model, such as in a list of LoRAs, is attached, or warned about, as it's
+written. A line that doesn't, such as `None`, isn't. A one-line prompt that ends with a model's
+file name is listed, as it is anywhere else.
 
 When models are attached from where they are (the supplied template), a type of model folder that
 a custom node pack registers inside an attached model folder is in the same place on the worker.
@@ -76,9 +89,13 @@ none on the worker. Models are staged for an older custom template, when there a
 folders than the template has room for, and when a model's file isn't spelled the way the workflow
 names it. On Windows, for example, Impact Subpack names a model `bbox/face_yolov8m.pt` even when its
 folder is `models\ultralytics\BBox`. Rename the folder `bbox` to attach the model from where it is.
+They're staged too when a model's name is an absolute path or has `..` in it, when its file is a
+link to a file of another name, and when its type of model folder is named with anything other than
+letters, digits and `_`. When one model is staged, they all are.
 
-A model that isn't in ComfyUI's model folders on this machine isn't attached, and the job fails
-unless the workers already have it. Workers can have models on shared storage through a
+A model that isn't in ComfyUI's model folders on this machine isn't attached, and the job fails,
+or renders without it, unless the workers already have it: Power Lora Loader, for example, skips a
+LoRA it can't find. Workers can have models on shared storage through a
 [custom job template](configuration.md#custom-job-templates) that sets `ExtraModelPathsConfig`.
 
 ## Custom nodes

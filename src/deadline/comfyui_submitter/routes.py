@@ -899,7 +899,8 @@ def _model_warnings(
     unattached = [name for name in workflow_models(workflow) if name not in names]
     if not unattached:
         return []
-    fails = "The job fails unless the workers already have it."
+    # A node such as Power Lora Loader skips a LoRA it can't find, rather than failing.
+    fails = "The job fails, or renders without it, unless the workers already have it."
     if not prepared.attaches_models:
         return [
             (
@@ -918,8 +919,8 @@ def _model_warnings(
     if missing:
         warnings.append(
             f"{', '.join(missing)} won't be attached. Put it in this machine's ComfyUI models "
-            "folder so that the job attaches it. Otherwise, the job fails unless the workers "
-            "already have it."
+            "folder so that the job attaches it. Otherwise, the job fails, or renders without it, "
+            "unless the workers already have it."
         )
     if removed:
         warnings.append(

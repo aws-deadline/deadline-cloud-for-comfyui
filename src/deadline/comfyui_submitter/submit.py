@@ -655,46 +655,158 @@ def _dump_template(job_template: dict[str, Any]) -> str:
     return yaml.dump(job_template, Dumper=TemplateDumper, sort_keys=False, width=100)
 
 
+# What makes a string a prompt rather than one model's name: more than one line, an embedding,
+# which a prompt names as embedding:name.safetensors, or the \) that escapes a prompt's closing
+# parenthesis. \( alone isn't one: on Windows, it starts a subfolder such as (old). A Text Values
+# node's lines are read one at a time: see _map_input_strings.
+_PROMPT = re.compile(r"[\r\n]|embedding:|\\\)", re.IGNORECASE)
+
+
+def _is_model_name(value: str) -> bool:
+    """
+    Whether a string in a workflow names a model file: it ends with a model extension, and isn't a
+    URL, which a node downloads a model from, or a prompt. workflow_models lists these, and
+    with_forward_slash_model_names writes them with /, so the job loads each model by the name
+    it's attached under.
+    """
+    return (
+        value.lower().endswith(MODEL_EXTENSIONS)
+        and "://" not in value
+        and not _PROMPT.search(value)
+    )
+
+
+def _is_link(value: Any) -> bool:
+    """
+    Whether an input's value is a link to another node's output, [node_id, output], as ComfyUI
+    reads it. ComfyUI reads only an input's whole value as a link.
+    """
+    return (
+        isinstance(value, list)
+        and len(value) == 2
+        and isinstance(value[0], str)
+        and isinstance(value[1], (int, float))
+    )
+
+
+def _is_unloaded_lora(value: Mapping[Any, Any]) -> bool:
+    """
+    Whether a dict is a LoRA that rgthree's Power Lora Loader doesn't load: one with "on", "lora"
+    and "strength", whose "on" is false, or whose strengths are 0: strength, the model's, and
+    strengthTwo, the CLIP's, or strength again when there's no strengthTwo. Power Lora Loader
+    doesn't load a dict without "on" either, or use strengthTwo on a node with no CLIP, but a fork
+    that saves LoRAs the same way can, so those are taken to be loaded.
+    """
+    if not all(name in value for name in ("on", "lora", "strength")):
+        return False
+    return not value["on"] or (value["strength"] == 0 and value.get("strengthTwo", 0) == 0)
+
+
+def _map_strings(
+    value: Any, change: Callable[[str], str], loaded_only: bool = False, key: Any = None
+) -> Any:
+    """
+    A copy of value, with change(text) in place of each string in it, including the strings in
+    its dicts and lists, such as rgthree Power Lora Loader's
+    {"on": true, "lora": "x.safetensors", "strength": 1}. change is called on each in order, so
+    it can collect them too. What's under a "url" key, where a node downloads a model from, is
+    left as it is, and so, with loaded_only, is a LoRA that Power Lora Loader, or a fork that saves
+    it the same way, doesn't load, as _is_unloaded_lora says.
+    """
+    if key == "url":
+        return value
+    if isinstance(value, str):
+        return change(value)
+    if isinstance(value, Mapping):
+        if loaded_only and _is_unloaded_lora(value):
+            return value
+        return {name: _map_strings(item, change, loaded_only, name) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_map_strings(item, change, loaded_only) for item in value]
+    return value
+
+
+# values.TEXT_VALUES, and how values.text_values reads the lines of a Text Values node: it splits
+# them at each line break and skips the blank ones. values.py has the nodes' rules, but submit.py is
+# loaded on its own, by path, so it imports nothing from the package. A test fails if they drift.
+_TEXT_VALUES = "DeadlineTextValues"
+# Captured, so that splitting text at its line breaks keeps them too.
+_LINE_BREAK = re.compile(r"(\r\n|\r|\n)")
+_BLANK = re.compile(r"[ \t]*")
+
+
+def _map_text_lines(text: str, change: Callable[[str], str]) -> str:
+    """
+    text with change(line) in place of each line that values.text_values reads in it, a value
+    each. Its line breaks and blank lines stay as they are.
+    """
+    # The lines, and the line breaks between them, take turns.
+    parts = _LINE_BREAK.split(text)
+    parts[::2] = [line if _BLANK.fullmatch(line) else change(line) for line in parts[::2]]
+    return "".join(parts)
+
+
+def _map_input_strings(
+    inputs: Any, change: Callable[[str], str], loaded_only: bool = False, class_type: Any = None
+) -> Any:
+    """
+    A copy of a node's inputs, with change(text) in place of each string in them, as _map_strings
+    finds them. An input that links to another node's output is left as it is: the node ID in it
+    isn't a model name, even one that ends with a model extension. The values of a Text Values
+    node, class_type, are a value on each line, which each task gets on its own, such as each
+    LoRA of a list, so change(line) is in place of each line that text_values reads, and the line
+    breaks between them stay as they are.
+    """
+    if not isinstance(inputs, dict):
+        return inputs
+    mapped = {}
+    for key, value in inputs.items():
+        if _is_link(value):
+            mapped[key] = value
+        elif class_type == _TEXT_VALUES and key == "values" and isinstance(value, str):
+            mapped[key] = _map_text_lines(value, change)
+        else:
+            mapped[key] = _map_strings(value, change, loaded_only, key)
+    return mapped
+
+
 def workflow_models(api_workflow: dict[str, Any]) -> list[str]:
     """
-    Lists the model files the workflow loads: every string input that names a model file. The
-    submitter attaches a local copy of each one this machine has in ComfyUI's model folders,
-    unless the job template can't attach models or the artist removed it. The job fails unless
-    the workers already have the models it doesn't attach.
+    Lists the model files the workflow loads, written with /: each string input that names a
+    model file, each one in an input's dicts and lists, and each line of a Text Values node that
+    does, as _map_input_strings finds them. Links, URLs and prompts aren't listed, and neither is
+    a LoRA that Power Lora Loader doesn't load, such as one that's switched off. The submitter
+    attaches a local copy of each one this machine has in ComfyUI's model folders, unless the job
+    template can't attach models or the artist removed it. The job fails, or renders without
+    them, unless the workers already have the models it doesn't attach.
     """
-    models = {
-        value.replace("\\", "/")
-        for node in api_workflow.values()
-        for value in node.get("inputs", {}).values()
-        if isinstance(value, str) and value.lower().endswith(MODEL_EXTENSIONS)
-    }
+    models: set[str] = set()
+
+    def add(value: str) -> str:
+        if _is_model_name(value):
+            models.add(value.replace("\\", "/"))
+        return value
+
+    for node in api_workflow.values():
+        if isinstance(node, dict):
+            _map_input_strings(
+                node.get("inputs"), add, loaded_only=True, class_type=node.get("class_type")
+            )
     return sorted(models)
 
 
-# What makes a string a prompt rather than one model's name: more than one line, an embedding,
-# which a prompt names as embedding:name.safetensors, or the \( and \) that escape a prompt's
-# parentheses.
-_PROMPT = re.compile(r"[\r\n]|embedding:|\\[()]", re.IGNORECASE)
 # tasks.ITEMS_META: the items of a list that the task script splits, from which it makes each
 # task's Create List. tasks.py imports this module, so it's named here.
 _ITEMS_META = "deadline_items"
 
 
-def _with_forward_slashes(value: Any) -> Any:
-    """value with each model name in it written with /, as with_forward_slash_model_names does."""
-    if isinstance(value, str):
-        if (
-            "\\" in value
-            and value.lower().endswith(MODEL_EXTENSIONS)
-            and not _ABSOLUTE_PATH.match(value)
-            and not _PROMPT.search(value)
-        ):
-            return value.replace("\\", "/")
-        return value
-    if isinstance(value, dict):
-        return {key: _with_forward_slashes(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_with_forward_slashes(item) for item in value]
+def _with_forward_slashes(value: str) -> str:
+    """
+    value written with /, when it's a model name, as with_forward_slash_model_names says. An
+    absolute path is left as it is: no worker lists a model by it, either way.
+    """
+    if "\\" in value and _is_model_name(value) and not _ABSOLUTE_PATH.match(value):
+        return value.replace("\\", "/")
     return value
 
 
@@ -704,12 +816,17 @@ def _node_with_forward_slashes(node: Any) -> Any:
         return node
     node = dict(node)
     if isinstance(node.get("inputs"), dict):
-        node["inputs"] = _with_forward_slashes(node["inputs"])
+        node["inputs"] = _map_input_strings(
+            node["inputs"], _with_forward_slashes, class_type=node.get("class_type")
+        )
     meta = node.get("_meta")
     # The task script matches the task's value to the other deadline_* lists, so only the items
     # change.
     if isinstance(meta, dict) and isinstance(meta.get(_ITEMS_META), list):
-        node["_meta"] = {**meta, _ITEMS_META: _with_forward_slashes(meta[_ITEMS_META])}
+        node["_meta"] = {
+            **meta,
+            _ITEMS_META: _map_strings(meta[_ITEMS_META], _with_forward_slashes),
+        }
     return node
 
 
@@ -720,12 +837,13 @@ def with_forward_slash_model_names(
     The API workflow to write into the job bundle. ComfyUI on Windows lists a model in a subfolder
     as SD1.5\\3d\\x.safetensors, but the workers, which run Linux, list it as
     SD1.5/3d/x.safetensors and refuse the Windows name. So on Windows, each model name is written
-    with /: every string input, every string in an input's dicts and lists, such as rgthree
-    Power Lora Loader's {"lora": ...}, and every item of a list that runs as tasks, that ends with
-    a model extension, has a \\, isn't an absolute path and isn't a prompt. That includes models
-    this machine doesn't have, which the workers can have on their own storage. On Linux and
-    macOS, \\ can be part of a file name, so the workflow is left as it is. api_workflow itself is
-    never changed.
+    with /: every string in the inputs that workflow_models reads, such as each line of a Text
+    Values node, and every item of a list that runs as tasks, that names a model, has a \\ and
+    isn't an absolute path. That includes models this machine doesn't have, which the workers can
+    have on their own storage, and LoRAs that Power Lora Loader doesn't load. Links, URLs and
+    prompts are left as they are, and so are a Text Values node's line breaks. On Linux and macOS,
+    \\ can be part of a file name, so the workflow is left as it is. api_workflow itself is never
+    changed.
     """
     if platform != "win32":
         return api_workflow

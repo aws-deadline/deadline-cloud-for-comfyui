@@ -500,6 +500,51 @@ def test_windows_model_names_that_run_as_tasks_are_written_with_forward_slashes(
     assert submit.with_forward_slash_model_names(plan.workflow, "linux") == planned
 
 
+@pytest.mark.parametrize(
+    "combined, split",
+    [(False, True), (True, True), (False, False)],
+    ids=["a task each", "through Combine Values", "one task"],
+)
+def test_a_list_of_models_is_attached_by_the_names_its_tasks_load_on_windows(combined, split):
+    """
+    The job attaches the models of a Text Values list by the names workflow_models lists, so on
+    Windows each task loads its model by that name, whether the list is split into tasks or not.
+    A task's value that isn't a model name, such as None or a name with a space after it, isn't
+    attached.
+    """
+    lists = workflow(
+        n5=text_values(
+            "None", "styles\\a.safetensors", "styles\\b.safetensors", "styles\\c.safetensors "
+        ),
+        n6={
+            "class_type": "LoraLoader",
+            "inputs": {
+                "model": ["1", 0],
+                "clip": ["1", 1],
+                "lora_name": ["7" if combined else "5", 0],
+            },
+        },
+        n3=sampler(model=["6", 0]),
+        n9=save(["3", 0]),
+    )
+    if combined:
+        lists["7"] = combine(a=["5", 0])
+    plan = tasks.plan_tasks(lists, split=split)
+    assert len(job_tasks(plan)) == (4 if split else 1)
+    written = submit.with_forward_slash_model_names(plan.workflow, "win32")
+    assert _task_items(written["5"]) == [
+        "None",
+        "styles/a.safetensors",
+        "styles/b.safetensors",
+        "styles\\c.safetensors ",
+    ]
+    assert submit.workflow_models(lists) == [
+        "m.safetensors",
+        "styles/a.safetensors",
+        "styles/b.safetensors",
+    ]
+
+
 def _images(folder: Path, *names: str) -> None:
     folder.mkdir(parents=True)
     for name in names:
