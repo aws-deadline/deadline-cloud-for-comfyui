@@ -20,6 +20,9 @@ INSTALLER_FILENAMES = {
     "MacOS": "DeadlineCloudForComfyUISubmitter-osx-installer.app",
 }
 EVALUATION_VERSION_STRING = "Built with an evaluation version of InstallBuilder"
+# The submitter's version, which the panel's update check reads. The installer packs it with the
+# extension's other files under src/.
+VERSION_FILE = Path("src", "deadline", "comfyui_submitter", "_version.py")
 
 
 def setup_install_builder(
@@ -89,6 +92,17 @@ def build_panel(root: Path) -> None:
         run("npm run build", cwd=frontend, env=npm_env)
 
 
+def write_version_file(root: Path) -> None:
+    """
+    Writes the submitter's version file from git, as building the wheel does. The installer doesn't
+    build the wheel, so this runs only Hatch's build hooks, whose hatch-vcs hook writes it. A Hatch
+    environment writes it too, but only when it's created, so it can be an older commit's.
+    """
+    run(["hatch", "build", "--hooks-only", "--target", "wheel"], cwd=root)
+    if not (root / VERSION_FILE).is_file():
+        raise RuntimeError(f"hatch build didn't write {VERSION_FILE.as_posix()}.")
+
+
 def build_installer(
     workdir: Path,
     component_file_path: Path,
@@ -127,6 +141,7 @@ def build_installer(
 
     root = Path(__file__).resolve().parent.parent
     build_panel(root)
+    write_version_file(root)
     build_deps_bundle()
 
     install_builder_cli = install_builder_location / "bin" / "builder"

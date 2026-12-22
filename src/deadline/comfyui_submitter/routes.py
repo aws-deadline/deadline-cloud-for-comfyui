@@ -104,15 +104,34 @@ SAVED_JOB_SETTINGS = (
 _SUBMISSION_ID = re.compile(r"[0-9a-f]{32}")
 
 BRIDGE = Path(__file__).resolve().parent / "bridge.py"
+# The folder with the extension's __init__.py: the installation prefix's submitter folder, or a
+# checkout of the repository, which a link in custom_nodes resolves to.
+EXTENSION_ROOT = Path(__file__).resolve().parents[3]
 # The Deadline Cloud library and its dependencies, which the Linux, Windows and macOS installers
 # unpack next to the extension's __init__.py. A source installation doesn't have them, and runs the
 # bridge with the Deadline Cloud CLI's Python instead.
-INSTALLED_DEPENDENCIES = Path(__file__).resolve().parents[3] / "dependencies"
+INSTALLED_DEPENDENCIES = EXTENSION_ROOT / "dependencies"
 # Which Pythons and CPU their compiled modules are for, written by scripts/deps_bundle.py.
 DEPENDENCIES_DESCRIPTION = INSTALLED_DEPENDENCIES / "bundle.json"
-# The bridge commands the panel can run directly.
-CLOUD_COMMANDS = ("status", "login", "farms", "queues", "queue", "set-defaults")
+# The commands the panel can run directly: bridge commands, and update-dismiss, which only this
+# server handles.
+CLOUD_COMMANDS = (
+    "status",
+    "login",
+    "farms",
+    "queues",
+    "queue",
+    "set-defaults",
+    "update-check",
+    "update-dismiss",
+    "update-notifications-off",
+)
 BRIDGE_TIMEOUT = 120
+# The library gives up on the manifest after 5 seconds, once the bridge has imported it.
+UPDATE_CHECK_TIMEOUT = 30
+# Where the manifest's installers are. The panel doesn't offer a download from anywhere else.
+UPDATE_DOWNLOAD_PREFIX = "https://downloads.deadlinecloud.amazonaws.com/"
+RELEASE_NOTES_URL = "https://github.com/aws-deadline/deadline-cloud-for-comfyui/releases"
 # A first run of deadline --version can be slow, but it shouldn't hang.
 CLI_VERSION_TIMEOUT = 60
 # Logging in waits for the artist to finish in Deadline Cloud monitor.
@@ -420,6 +439,37 @@ if COMFY_SPEC:
     logger.info("Deadline Cloud Submitter: jobs install %s by default.", COMFY_SPEC)
 elif old_comfyui_warning(COMFYUI_VERSION):
     logger.warning("Deadline Cloud Submitter: %s", old_comfyui_warning(COMFYUI_VERSION))
+
+
+def _submitter_version() -> str | None:
+    """
+    This submitter's release, such as 0.2.0, from the _version.py that hatch-vcs writes when the
+    installers are built, or None, so the panel doesn't check for a newer submitter. An
+    installation from source never checks: install_submitter.py doesn't copy _version.py, and in a
+    git checkout, used in place or through a link, the one a Hatch environment wrote when it was
+    created can be an older commit's. .git is a file in a worktree.
+    """
+    if (EXTENSION_ROOT / ".git").exists():
+        logger.debug("Deadline Cloud Submitter: a git checkout doesn't check for updates.")
+        return None
+    try:
+        from ._version import version_tuple
+    except ImportError:
+        return None
+    except Exception:
+        # A truncated or corrupt file mustn't stop the routes from registering.
+        logger.debug("Deadline Cloud Submitter: couldn't read _version.py", exc_info=True)
+        return None
+    release = version_tuple[:3] if isinstance(version_tuple, tuple) else ()
+    if len(release) < 3 or not all(type(part) is int for part in release):
+        return None
+    return ".".join(map(str, release))
+
+
+SUBMITTER_VERSION = _submitter_version()
+# Whether the artist dismissed the update notice. It's kept in memory, for every tab, until
+# ComfyUI restarts.
+_update_dismissed = False
 
 
 # An ARN's account and resource, such as an assumed role's session name, which is often an email.
@@ -1137,12 +1187,18 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
     await process.wait()
 
 
-def _bridge_failure(events: list[dict[str, Any]], stderr: bytes, returncode: int | None) -> str:
+def _bridge_failure(
+    events: list[dict[str, Any]],
+    stderr: bytes,
+    returncode: int | None,
+    log_level: int = logging.ERROR,
+) -> str:
     for event in events:
         if event["event"] == "error":
             return str(event.get("message"))
     errors = stderr.decode(errors="replace").strip()
-    logger.error(
+    logger.log(
+        log_level,
         "The Deadline Cloud bridge exited with code %s:\n    %s",
         returncode,
         _log_block(_redact_aws(errors)),
@@ -1151,8 +1207,13 @@ def _bridge_failure(events: list[dict[str, Any]], stderr: bytes, returncode: int
     return f"The Deadline Cloud library failed. {last_line.strip()}".strip()
 
 
-async def _run_bridge(command: str, request: dict[str, Any], timeout: float) -> dict[str, Any]:
-    """Runs one bridge command and returns its result. Raises SubmitError."""
+async def _run_bridge(
+    command: str, request: dict[str, Any], timeout: float, log_level: int = logging.ERROR
+) -> dict[str, Any]:
+    """
+    Runs one bridge command and returns its result. A bridge that exits without an error event
+    is logged at log_level. Raises SubmitError.
+    """
     process = await _bridge_process(command)
     try:
         stdout, stderr = await asyncio.wait_for(
@@ -1166,7 +1227,66 @@ async def _run_bridge(command: str, request: dict[str, Any], timeout: float) -> 
     for event in events:
         if event["event"] == "result" and isinstance(event.get("data"), dict):
             return event["data"]
-    raise SubmitError(_bridge_failure(events, stderr, process.returncode))
+    raise SubmitError(_bridge_failure(events, stderr, process.returncode, log_level))
+
+
+_NO_UPDATE: dict[str, Any] = {"updateAvailable": False}
+
+
+async def _check_for_update() -> dict[str, Any]:
+    """
+    The newer submitter that the panel's update notice offers, or {"updateAvailable": false}:
+    when there's none, the check failed, this installation has no version, as one from source
+    doesn't, or the artist dismissed the notice. The panel checks in the background and works
+    without it, so a failure is only logged, at debug level.
+    """
+    if _update_dismissed or SUBMITTER_VERSION is None:
+        return _NO_UPDATE
+    try:
+        result = await _run_bridge(
+            "update-check",
+            {"currentVersion": SUBMITTER_VERSION},
+            UPDATE_CHECK_TIMEOUT,
+            log_level=logging.DEBUG,
+        )
+    except Exception as e:  # noqa: BLE001 - like the library's check, it never fails the panel.
+        logger.debug(
+            "Deadline Cloud Submitter: couldn't check for a newer submitter: %s",
+            _log_value(_redact_aws(str(e))),
+        )
+        return _NO_UPDATE
+    if result.get("status") != "success":
+        logger.debug(
+            "Deadline Cloud Submitter: couldn't check for a newer submitter: %s",
+            _log_value(result.get("status")),
+        )
+        return _NO_UPDATE
+    latest, url = result.get("latestVersion"), result.get("downloadUrl")
+    if result.get("updateAvailable") is not True or not isinstance(latest, str):
+        return _NO_UPDATE
+    if not (isinstance(url, str) and url.startswith(UPDATE_DOWNLOAD_PREFIX)):
+        logger.debug(
+            "Deadline Cloud Submitter: not offering version %s, whose installer isn't on %s",
+            _log_value(latest),
+            UPDATE_DOWNLOAD_PREFIX,
+        )
+        return _NO_UPDATE
+    # Dismissed while the check ran.
+    if _update_dismissed:
+        return _NO_UPDATE
+    return {
+        "updateAvailable": True,
+        "currentVersion": SUBMITTER_VERSION,
+        "latestVersion": latest,
+        "downloadUrl": url,
+        "releaseNotesUrl": RELEASE_NOTES_URL,
+    }
+
+
+def _dismiss_update() -> None:
+    """Stops offering a newer submitter, in every tab, until ComfyUI restarts."""
+    global _update_dismissed
+    _update_dismissed = True
 
 
 @PromptServer.instance.routes.post("/deadline/cloud/{command}")
@@ -1178,6 +1298,19 @@ async def call_deadline_cloud(request: web.Request) -> web.Response:
     body = await _read_body(request)
     if isinstance(body, web.Response):
         return body
+    if command == "update-check":
+        # Never an error: the panel shows a notice only for a newer submitter.
+        return web.json_response(await _check_for_update())
+    if command == "update-dismiss":
+        _dismiss_update()
+        return web.json_response({})
+    if command == "update-notifications-off":
+        try:
+            await _run_bridge(command, {}, BRIDGE_TIMEOUT)
+        except SubmitError as e:
+            return _error(502, str(e))
+        _dismiss_update()
+        return web.json_response({})
     try:
         region = _farm_region(body)
         if command == "set-defaults":

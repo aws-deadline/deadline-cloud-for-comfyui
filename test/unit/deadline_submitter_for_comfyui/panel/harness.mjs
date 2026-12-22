@@ -1513,6 +1513,192 @@ if (scenario === "host-form") {
   reset().listeners.click();
   result.reset = { ...shown(), sent: await sent() };
 }
+// The update notice. The check runs once a page load, so each of these scenarios is a page load.
+const UPDATE = {
+  updateAvailable: true,
+  currentVersion: "0.2.0",
+  latestVersion: "0.3.0",
+  downloadUrl: "https://downloads.deadlinecloud.amazonaws.com/latest/windows/DeadlineCloudSubmitter-windows-x64-installer.exe",
+  releaseNotesUrl: "https://github.com/aws-deadline/deadline-cloud-for-comfyui/releases",
+};
+// The links opened, and what's logged at debug, which would otherwise go to stdout with the result.
+const opened = [];
+const debugged = [];
+function stubUpdateGlobals() {
+  installDom();
+  window.open = (...args) => {
+    opened.push(args);
+    return null;
+  };
+  console.debug = (...args) => debugged.push(args.join(" "));
+}
+// The sidebar panel, as the tab renders it.
+function openedPanel() {
+  const element = new NodeStub("div");
+  return { element, close: ui.renderPanel(element) };
+}
+// The panel's sections that show something, in order.
+const shownSections = (element) =>
+  element.children[0].children.filter((slot) => slot.children.length).map((slot) => slot.className.replace("dl-slot dl-slot-", ""));
+const updateRequests = () => api.calls.map(({ path }) => path).filter((path) => path.startsWith("/deadline/cloud/update-"));
+// A node's text, apart from its buttons'.
+const textOutsideButtons = (node) =>
+  node.children
+    .map((child) => (!(child instanceof NodeStub) ? String(child) : child.tag === "button" ? "" : textOutsideButtons(child)))
+    .join("");
+// What the update notice shows: its role, its icon, its lines of text, its buttons in order, and ✕.
+function updateNotice(node) {
+  const [notice] = withClass(node, "dl-update");
+  if (!notice) {
+    return null;
+  }
+  const [info, body, dismiss] = notice.children;
+  return {
+    className: notice.className,
+    role: notice.getAttribute("role"),
+    icon: info.className,
+    lines: body.children.map(textOutsideButtons).filter(Boolean),
+    actions: buttonsIn(body).map((button) => ({
+      text: text(button),
+      className: button.className,
+      tip: button.getAttribute("data-dl-tip"),
+      description: button.getAttribute("aria-description"),
+    })),
+    dismiss: { title: dismiss.getAttribute("title"), label: dismiss.getAttribute("aria-label"), icon: dismiss.children[0].className },
+  };
+}
+// Clicks the notice's button with the text, or the title, such as Dismiss.
+function clickUpdate(node, label) {
+  const [notice] = withClass(node, "dl-update");
+  buttonsIn(notice).find((button) => text(button) === label || button.getAttribute("title") === label).listeners.click();
+}
+if (scenario === "update-check") {
+  stubUpdateGlobals();
+  const check = deferred();
+  api.handlers["/deadline/cloud/update-check"] = () => check.promise;
+  // The quick submit popover doesn't check.
+  ui.openPopover();
+  await settle();
+  result.requestsAfterPopover = updateRequests();
+  ui.togglePopover();
+  // The first time the panel opens, it checks, and renders without waiting for the answer.
+  const first = openedPanel();
+  result.requestsWhenOpened = updateRequests();
+  result.whileChecking = { sections: shownSections(first.element), notice: updateNotice(first.element) };
+  check.resolve({ ...UPDATE });
+  await settle();
+  result.checked = { sections: shownSections(first.element), notice: updateNotice(first.element) };
+  // Opened again, it shows what the check found, without checking again.
+  first.close();
+  const again = openedPanel();
+  await settle();
+  result.reopened = { requests: updateRequests(), notice: updateNotice(again.element) };
+  // The popover doesn't show the notice.
+  ui.openPopover();
+  await settle();
+  const popover = descendants(document.body).find((node) => node.classList.contains("dl-popover"));
+  result.popover = { requests: updateRequests(), notice: updateNotice(popover), text: text(popover) };
+  ui.togglePopover();
+  result.toasts = app.toasts;
+  result.debugged = debugged;
+}
+if (scenario.startsWith("update-none-")) {
+  // No newer version, a server without the command, a failed check, and a server out of reach.
+  stubUpdateGlobals();
+  const answer = scenario.slice("update-none-".length);
+  api.handlers["/deadline/cloud/update-check"] = async () => {
+    if (answer === "unreachable") {
+      throw new TypeError("Failed to fetch");
+    }
+    return { updateAvailable: false };
+  };
+  const fetchApi = api.fetchApi;
+  api.fetchApi = async (path, init) => {
+    if (path !== "/deadline/cloud/update-check" || !["404", "502"].includes(answer)) {
+      return fetchApi.call(api, path, init);
+    }
+    api.calls.push({ path, body: JSON.parse(init.body) });
+    return answer === "404"
+      ? { ok: false, status: 404, json: async () => JSON.parse("404: Not Found") }
+      : { ok: false, status: 502, json: async () => ({ error: "Couldn't reach the manifest." }) };
+  };
+  const { element } = openedPanel();
+  await settle();
+  result.requests = updateRequests();
+  result.sections = shownSections(element);
+  result.notice = updateNotice(element);
+  result.toasts = app.toasts;
+  result.debugged = debugged;
+}
+if (scenario === "update-actions") {
+  stubUpdateGlobals();
+  api.handlers["/deadline/cloud/update-check"] = async () => ({ ...UPDATE });
+  api.handlers["/deadline/cloud/update-dismiss"] = async () => ({});
+  const { element } = openedPanel();
+  await settle();
+  // The links open in a new tab that can't reach back into ComfyUI's.
+  clickUpdate(element, "View release notes");
+  result.releaseNotesOpened = opened.splice(0);
+  // Download installer doesn't dismiss the notice: it says to restart ComfyUI.
+  clickUpdate(element, "Download installer");
+  result.downloadOpened = opened.splice(0);
+  await settle();
+  result.downloaded = { notice: updateNotice(element), sections: shownSections(element), requests: updateRequests() };
+  // ✕ hides it straight away, and tells the server.
+  clickUpdate(element, "Dismiss");
+  result.dismissed = { notice: updateNotice(element), sections: shownSections(element) };
+  await settle();
+  result.dismissed.requests = updateRequests();
+  // A dismissal the server doesn't record is only logged.
+  api.handlers["/deadline/cloud/update-dismiss"] = async () => {
+    throw new Error("The server stopped.");
+  };
+  state.update = { ...UPDATE };
+  const { container } = renderedPanel();
+  clickUpdate(container, "Dismiss");
+  await settle();
+  result.failedDismissal = { notice: updateNotice(container), toasts: app.toasts, debugged };
+}
+if (scenario === "update-off") {
+  stubUpdateGlobals();
+  api.handlers["/deadline/cloud/update-check"] = async () => ({ ...UPDATE });
+  api.handlers["/deadline/cloud/update-notifications-off"] = async () => ({});
+  const { element } = openedPanel();
+  await settle();
+  // Don't remind me again hides the notice straight away, and turns update notifications off.
+  clickUpdate(element, "Don't remind me again");
+  result.hidden = updateNotice(element);
+  await settle();
+  result.turnedOff = { notice: updateNotice(element), requests: updateRequests(), toasts: [...app.toasts] };
+  // When the setting can't be written, the notice is back, and a toast says why.
+  const fetchApi = api.fetchApi;
+  api.fetchApi = async (path, init) => {
+    if (path !== "/deadline/cloud/update-notifications-off") {
+      return fetchApi.call(api, path, init);
+    }
+    api.calls.push({ path, body: JSON.parse(init.body) });
+    return { ok: false, status: 502, json: async () => ({ error: "Couldn't save the Deadline Cloud configuration." }) };
+  };
+  state.update = { ...UPDATE };
+  const { container } = renderedPanel();
+  clickUpdate(container, "Don't remind me again");
+  result.hiddenAgain = updateNotice(container);
+  await settle();
+  result.failed = { notice: updateNotice(container), requests: updateRequests(), toasts: app.toasts };
+  api.fetchApi = fetchApi;
+}
+if (scenario === "update-links") {
+  // Only https links are shown.
+  stubUpdateGlobals();
+  api.handlers["/deadline/cloud/update-check"] = async () => ({
+    ...UPDATE,
+    downloadUrl: "http://downloads.example.com/installer.exe",
+    releaseNotesUrl: "javascript:alert(1)",
+  });
+  const { element } = openedPanel();
+  await settle();
+  result.notice = updateNotice(element);
+}
 // Exits once the result is written. Node writes to a pipe asynchronously on macOS, so exiting
 // straight away would cut off a long result, such as a request with 5,000 files.
 process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0));

@@ -95,7 +95,9 @@ hatch run integ:test test/integ -k quick
 
 The fake bridge logs the panel in to a fake farm and queue, runs the real bridge's
 `queue` command on a fake Conda queue environment, and copies each submitted bundle
-before the server deletes it.
+before the server deletes it. It runs the real bridge's update check too, with a Deadline
+Cloud config of its own that turns the submitters' update notification off, so a newer
+submitter can't add a notice to the panel and the check downloads nothing.
 
 Captured bundles also pass through the real Deadline library's parameter reader before
 submitted values are applied, matching the submission validation order. This catches hidden

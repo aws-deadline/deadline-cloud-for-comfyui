@@ -4,6 +4,7 @@
 import importlib.util
 import os
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -84,6 +85,7 @@ def test_linux_build_selects_native_target_and_returns_run_file(builder, monkeyp
     monkeypatch.setattr(builder.platform, "libc_ver", lambda: ("glibc", "2.39"))
     monkeypatch.setattr(builder, "setup_install_builder", lambda **kwargs: tmp_path)
     monkeypatch.setattr(builder, "build_panel", lambda root: None)
+    monkeypatch.setattr(builder, "write_version_file", lambda root: None)
     monkeypatch.setattr(builder, "build_deps_bundle", lambda: None)
     commands = []
 
@@ -116,6 +118,9 @@ def test_linux_build_rejects_incompatible_hosts_before_bundling(
         builder, "build_panel", lambda root: pytest.fail("must reject before building")
     )
     monkeypatch.setattr(
+        builder, "write_version_file", lambda root: pytest.fail("must reject before versioning")
+    )
+    monkeypatch.setattr(
         builder, "build_deps_bundle", lambda: pytest.fail("must reject before bundling")
     )
 
@@ -123,3 +128,36 @@ def test_linux_build_rejects_incompatible_hosts_before_bundling(
         builder.build_installer(
             tmp_path, tmp_path / "project.xml", tmp_path, "Linux", True, "0.0.0"
         )
+
+
+def test_the_installer_packs_the_version_file_that_hatch_vcs_writes(builder, monkeypatch, tmp_path):
+    """The panel's update check reads it, and the installer doesn't build the wheel."""
+    commands = []
+
+    def run(command, cwd):
+        commands.append((command, cwd))
+        (cwd / builder.VERSION_FILE).parent.mkdir(parents=True)
+        (cwd / builder.VERSION_FILE).write_text("version_tuple = (0, 2, 0)\n")
+        return ""
+
+    monkeypatch.setattr(builder, "run", run)
+    builder.write_version_file(tmp_path)
+    assert commands == [(["hatch", "build", "--hooks-only", "--target", "wheel"], tmp_path)]
+    # Where install_builder/deadline-cloud-for-comfyui.xml packs the extension from, and the
+    # version file that pyproject.toml has hatch-vcs write.
+    component = (SCRIPTS.parent / "install_builder" / "deadline-cloud-for-comfyui.xml").read_text(
+        encoding="utf-8"
+    )
+    assert "<origin>../src/*</origin>" in component
+    assert '"*/deadline/comfyui_submitter/*"' in component
+    project = tomllib.loads((SCRIPTS.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    version_file = project["tool"]["hatch"]["build"]["hooks"]["vcs"]["version-file"]
+    assert Path(version_file) == builder.VERSION_FILE
+
+
+def test_the_installer_build_fails_without_the_version_file(builder, monkeypatch, tmp_path):
+    monkeypatch.setattr(builder, "run", lambda command, cwd: "")
+    with pytest.raises(
+        RuntimeError, match="didn't write src/deadline/comfyui_submitter/_version.py"
+    ):
+        builder.write_version_file(tmp_path)
