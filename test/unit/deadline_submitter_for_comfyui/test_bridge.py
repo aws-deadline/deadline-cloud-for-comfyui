@@ -59,7 +59,9 @@ class FakeApi:
     def check_authentication_status(self, config):
         return Status.AUTHENTICATED
 
-    def login(self, on_pending_authorization, on_cancellation_check, from_gui):
+    def login(self, on_pending_authorization, on_cancellation_check, config=None, from_gui=False):
+        # The AWS profile of the config it logs in with.
+        self.calls.append(("login", config and config["defaults.aws_profile_name"]))
         on_pending_authorization(credentials_source=Source.DEADLINE_CLOUD_MONITOR_LOGIN)
         return "Logged in."
 
@@ -131,17 +133,32 @@ class FakeConfigFile:
         self.written = config
 
 
+class FakeBoto3:
+    """This machine's AWS profiles, in the order of the AWS config files, or why they can't be read."""
+
+    def __init__(self):
+        self.available_profiles = ["studio", "default", "render"]
+        self.error = None
+
+    def Session(self):
+        if self.error:
+            raise self.error
+        return types.SimpleNamespace(available_profiles=list(self.available_profiles))
+
+
 @pytest.fixture
 def deadline_api(monkeypatch):
     api = FakeApi()
     config_file = FakeConfigFile()
+    boto3 = FakeBoto3()
+    monkeypatch.setitem(sys.modules, "boto3", boto3)
     config = types.SimpleNamespace(config_file=config_file)
     client = types.SimpleNamespace(api=api, config=config)
     monkeypatch.setitem(sys.modules, "deadline.client", client)
     monkeypatch.setitem(sys.modules, "deadline.client.api", api)
     monkeypatch.setitem(sys.modules, "deadline.client.config", config)
     monkeypatch.setitem(sys.modules, "deadline.client.config.config_file", config_file)
-    return types.SimpleNamespace(api=api, config_file=config_file)
+    return types.SimpleNamespace(api=api, config_file=config_file, boto3=boto3)
 
 
 def run(monkeypatch, capsys, command, request=None, answers=()):
@@ -160,6 +177,8 @@ def test_status(deadline_api, monkeypatch, capsys):
             "event": "result",
             "data": {
                 "profile": "studio",
+                "profiles": ["(default)", "studio", "render"],
+                "profileNameUnusable": False,
                 "farmId": "farm-1",
                 "queueId": "queue-1",
                 "storageProfileId": "",
@@ -171,19 +190,110 @@ def test_status(deadline_api, monkeypatch, capsys):
     ]
 
 
+@pytest.mark.parametrize(
+    "profile, unusable",
+    [
+        # On this machine, but with a name the panel leaves out of the list.
+        ("a]\n[b", True),
+        ("r" * 129, True),
+        (" render", True),
+        ("ls\u2028sep", True),
+        # Not on this machine at all, or one the panel can use.
+        ("gone", False),
+        ("gone]", False),
+        ("render", False),
+        ("default", False),
+    ],
+)
+def test_status_says_when_the_panel_cant_use_the_profiles_name(
+    deadline_api, monkeypatch, capsys, profile, unusable
+):
+    deadline_api.boto3.available_profiles += ["a]\n[b", "r" * 129, " render", "ls\u2028sep"]
+    deadline_api.config_file.settings["defaults.aws_profile_name"] = profile
+    _, events = run(monkeypatch, capsys, "status")
+    data = events[-1]["data"]
+    assert data["profileNameUnusable"] is unusable
+    if unusable:
+        assert profile not in data["profiles"]
+
+
+@pytest.mark.parametrize(
+    "available, profiles",
+    [
+        # As deadline config gui lists them: (default), then the others in the files' order.
+        (["render", "default", "studio"], ["(default)", "render", "studio"]),
+        ([], ["(default)"]),
+        (["default"], ["(default)"]),
+        # A profile named (default) would be the same choice as the default credentials.
+        (["(default)", "studio"], ["(default)", "studio"]),
+        # The config names sections after a profile, so names it can't have are left out.
+        (
+            ["studio", "a]\n[b", "pct%name", " padded", "r" * 129, "Render Farm (2)"],
+            ["(default)", "studio", "Render Farm (2)"],
+        ),
+        # Nor line separators, which end a line for a reader that splits lines as Python does.
+        (["studio", "ls\u2028sep", "ps\u2029sep", "nel\x85sep"], ["(default)", "studio"]),
+    ],
+)
+def test_status_lists_the_aws_profiles(deadline_api, monkeypatch, capsys, available, profiles):
+    deadline_api.boto3.available_profiles = available
+    _, events = run(monkeypatch, capsys, "status")
+    assert events[-1]["data"]["profiles"] == profiles
+
+
+def test_status_has_no_aws_profiles_when_they_cant_be_read(deadline_api, monkeypatch, capsys):
+    """
+    Such as when an AWS file changes after the library loaded. AWS_PROFILE naming a profile that
+    isn't there fails the bridge sooner, as it imports the library.
+    """
+    from botocore.exceptions import ProfileNotFound
+
+    deadline_api.boto3.error = ProfileNotFound(profile="gone")
+    code, events = run(monkeypatch, capsys, "status")
+    assert code == 0
+    data = events[-1]["data"]
+    assert data["profiles"] is None
+    assert data["profileNameUnusable"] is False
+    assert data["profile"] == "studio"
+    assert data["authenticationStatus"] == "AUTHENTICATED"
+
+
 def test_login_reports_that_its_waiting(deadline_api, monkeypatch, capsys):
-    _, events = run(monkeypatch, capsys, "login")
+    _, events = run(monkeypatch, capsys, "login", {"profile": "studio"})
     assert events[0]["event"] == "message"
     assert events[-1] == {"event": "result", "data": {"message": "Logged in."}}
+    # With the config it checked, which names the profile the panel shows.
+    assert deadline_api.api.calls == [("login", "studio")]
+
+
+@pytest.mark.parametrize("profile", ["render", "(default)", "", None])
+def test_login_refuses_another_profile_than_the_config_names(
+    deadline_api, monkeypatch, capsys, profile
+):
+    """A panel that's out of date doesn't log in to the profile the config names now."""
+    request = {} if profile is None else {"profile": profile}
+    code, events = run(monkeypatch, capsys, "login", request)
+    assert code == 1
+    [error] = events
+    if profile is None:
+        # The routes always send it.
+        assert error["type"] == "TypeError"
+    else:
+        assert error["code"] == "profile-changed"
+        assert error["message"].startswith("The AWS profile changed to studio outside the panel.")
+    assert deadline_api.api.calls == []
+
+
+QUEUE_REQUEST = {"farmId": "farm-1", "queueId": "queue-1", "profile": "studio"}
 
 
 def test_farms_and_queues(deadline_api, monkeypatch, capsys):
-    _, events = run(monkeypatch, capsys, "farms")
+    _, events = run(monkeypatch, capsys, "farms", {"profile": "studio"})
     assert events[-1]["data"]["farms"] == [
         {"farmId": "farm-1", "displayName": "Render", "region": "eu-west-1"},
         {"farmId": "farm-2", "displayName": "farm-2"},
     ]
-    _, events = run(monkeypatch, capsys, "queues", {"farmId": "farm-2"})
+    _, events = run(monkeypatch, capsys, "queues", {"farmId": "farm-2", "profile": "studio"})
     assert events[-1]["data"]["queues"] == [{"queueId": "queue-1", "displayName": "GPU"}]
     assert deadline_api.api.calls == [("list_queues", "farm-2")]
     # Without a region, the farm's own config has the one the library calls it in.
@@ -195,7 +305,7 @@ def test_queues_and_queue_call_the_farm_in_its_region(deadline_api, monkeypatch,
     The library lists farms in every region, but calls a farm in the region the config has for
     it, or the profile's.
     """
-    request = {"farmId": "farm-2", "queueId": "queue-1", "region": "eu-west-1"}
+    request = {"farmId": "farm-2", "queueId": "queue-1", "region": "eu-west-1", "profile": "studio"}
     run(monkeypatch, capsys, "queues", request)
     run(monkeypatch, capsys, "queue", request)
     assert deadline_api.api.farm_configs == [
@@ -208,7 +318,7 @@ def test_queues_and_queue_call_the_farm_in_its_region(deadline_api, monkeypatch,
 
 
 def test_queue(deadline_api, monkeypatch, capsys):
-    _, events = run(monkeypatch, capsys, "queue", {"farmId": "farm-1", "queueId": "queue-1"})
+    _, events = run(monkeypatch, capsys, "queue", QUEUE_REQUEST)
     assert events[-1]["data"] == {
         "parameters": [{"name": "CondaChannels", "type": "STRING", "default": "deadline-cloud"}],
         "values": {"CondaChannels": "deadline-cloud-v2 deadline-cloud"},
@@ -257,7 +367,7 @@ def test_queue_adds_deadline_cloud_v2_to_the_conda_channels(
     monkeypatch.setattr(
         deadline_api.api, "get_queue_parameter_definitions", lambda **kwargs: [definition]
     )
-    _, events = run(monkeypatch, capsys, "queue", {"farmId": "farm-1", "queueId": "queue-1"})
+    _, events = run(monkeypatch, capsys, "queue", QUEUE_REQUEST)
     data = events[-1]["data"]
     assert data["values"] == ({definition["name"]: channels} if channels else {})
     # The parameter keeps the queue's own default.
@@ -273,6 +383,7 @@ def test_set_defaults_saves_the_farm_queue_and_storage_profile(deadline_api, mon
         "region": "eu-west-1",
         "queueId": QUEUE_ID,
         "storageProfileId": PROFILE_ID,
+        "profile": "studio",
     }
     code, _ = run(monkeypatch, capsys, "set-defaults", request)
     assert code == 0
@@ -292,7 +403,12 @@ def test_set_defaults_saves_the_region_for_its_farm(monkeypatch, capsys):
     written: list[ConfigParser] = []
     monkeypatch.setattr(config_file, "read_config", ConfigParser)
     monkeypatch.setattr(config_file, "write_config", written.append)
-    request = {"farmId": FARM_ID, "region": "eu-west-1", "queueId": QUEUE_ID}
+    request = {
+        "farmId": FARM_ID,
+        "region": "eu-west-1",
+        "queueId": QUEUE_ID,
+        "profile": "(default)",
+    }
     code, _ = run(monkeypatch, capsys, "set-defaults", request)
     assert code == 0
     [config] = written
@@ -306,13 +422,14 @@ def test_set_defaults_saves_the_region_for_its_farm(monkeypatch, capsys):
 def test_set_defaults_keeps_the_farms_saved_region_without_one(deadline_api, monkeypatch, capsys):
     """As the library's own dialog does, for a farm it didn't list in a region."""
     deadline_api.config_file.settings["defaults.farm_region"] = "eu-west-1"
-    code, _ = run(monkeypatch, capsys, "set-defaults", {"farmId": FARM_ID, "queueId": QUEUE_ID})
+    request = {"farmId": FARM_ID, "queueId": QUEUE_ID, "profile": "studio"}
+    code, _ = run(monkeypatch, capsys, "set-defaults", request)
     assert code == 0
     assert deadline_api.config_file.written["defaults.farm_region"] == "eu-west-1"
 
 
 def test_set_defaults_clears_a_default_set_to_an_empty_string(deadline_api, monkeypatch, capsys):
-    request = {"farmId": FARM_ID, "queueId": QUEUE_ID, "storageProfileId": ""}
+    request = {"farmId": FARM_ID, "queueId": QUEUE_ID, "storageProfileId": "", "profile": "studio"}
     code, _ = run(monkeypatch, capsys, "set-defaults", request)
     assert code == 0
     assert deadline_api.config_file.written["settings.storage_profile_id"] == ""
@@ -335,14 +452,221 @@ def test_set_defaults_clears_a_default_set_to_an_empty_string(deadline_api, monk
 def test_set_defaults_saves_nothing_when_an_id_or_the_region_is_malformed(
     deadline_api, monkeypatch, capsys, request_ids
 ):
-    code, events = run(monkeypatch, capsys, "set-defaults", request_ids)
+    code, events = run(monkeypatch, capsys, "set-defaults", {**request_ids, "profile": "studio"})
     assert code == 1
     assert events[-1]["event"] == "error"
     assert deadline_api.config_file.written is None
 
 
+@pytest.mark.parametrize("profile", ["render", "(default)"])
+def test_set_profile_saves_the_aws_profile(deadline_api, monkeypatch, capsys, profile):
+    code, events = run(monkeypatch, capsys, "set-profile", {"profile": profile})
+    # With the profiles as they're listed now, which the panel keeps if checking the account fails.
+    data = {"profiles": ["(default)", "studio", "render"]}
+    assert (code, events) == (0, [{"event": "result", "data": data}])
+    written = deadline_api.config_file.written
+    assert written["defaults.aws_profile_name"] == profile
+    # Only the profile: the config keeps a farm, queue and storage profile for each one.
+    assert {key: value for key, value in written.items() if key != "defaults.aws_profile_name"} == {
+        key: value
+        for key, value in deadline_api.config_file.settings.items()
+        if key != "defaults.aws_profile_name"
+    }
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        "",
+        # The default credentials are (default) in the list, as the library's setting names them.
+        "default",
+        "gone",
+        None,
+        7,
+        ["render"],
+        "a]\n[b",
+        "pct%name",
+        " render",
+        "render ",
+        "r" * 129,
+        "ls\u2028sep",
+        "ps\u2029sep",
+        "nel\x85sep",
+    ],
+)
+def test_set_profile_saves_nothing_unless_this_machine_lists_the_profile(
+    deadline_api, monkeypatch, capsys, profile
+):
+    # Each of them an AWS profile, so the name is what's refused.
+    deadline_api.boto3.available_profiles += ["a]\n[b", "pct%name", " render", "r" * 129]
+    deadline_api.boto3.available_profiles += ["ls\u2028sep", "ps\u2029sep", "nel\x85sep"]
+    code, events = run(monkeypatch, capsys, "set-profile", {"profile": profile})
+    assert code == 1
+    assert events[-1]["event"] == "error"
+    assert deadline_api.config_file.written is None
+
+
+@pytest.mark.parametrize("profile", [None, "a]\n[b", " render", "ls\u2028sep", "r" * 129])
+def test_set_profile_says_what_an_aws_profile_name_cant_have(
+    deadline_api, monkeypatch, capsys, profile
+):
+    """As the routes say it, which check the name before the bridge does."""
+    deadline_api.boto3.available_profiles += ["a]\n[b", " render", "ls\u2028sep", "r" * 129]
+    code, events = run(monkeypatch, capsys, "set-profile", {"profile": profile})
+    assert code == 1
+    assert events[-1] == {
+        "event": "error",
+        "message": (
+            "profile must be an AWS profile name of 1 to 128 characters, without spaces around "
+            "it, control characters, line separators, brackets or %."
+        ),
+        "type": "ValueError",
+    }
+    assert deadline_api.config_file.written is None
+
+
+def test_set_profile_says_that_default_is_listed_as_the_default_credentials(
+    deadline_api, monkeypatch, capsys
+):
+    """This machine has a default profile, which status lists as (default)."""
+    assert "default" in deadline_api.boto3.available_profiles
+    code, events = run(monkeypatch, capsys, "set-profile", {"profile": "default"})
+    assert code == 1
+    assert events[-1] == {
+        "event": "error",
+        "message": "The AWS profile default is listed as (default).",
+        "type": "ValueError",
+    }
+    assert deadline_api.config_file.written is None
+
+
+def test_set_profile_saves_nothing_when_the_profiles_cant_be_read(
+    deadline_api, monkeypatch, capsys
+):
+    from botocore.exceptions import ProfileNotFound
+
+    deadline_api.boto3.error = ProfileNotFound(profile="gone")
+    code, events = run(monkeypatch, capsys, "set-profile", {"profile": "(default)"})
+    assert code == 1
+    assert events[-1] == {
+        "event": "error",
+        "message": "Couldn't read the AWS profiles on this machine.",
+        "type": "ValueError",
+    }
+    assert deadline_api.config_file.written is None
+
+
+def test_each_aws_profile_keeps_its_own_farm_queue_and_storage_profile(
+    tmp_path, monkeypatch, capsys
+):
+    """
+    In the library's own config, and with the AWS profiles of a real AWS config file: switching
+    shows the other profile's defaults, and switching back brings the first one's back.
+    """
+    from configparser import ConfigParser
+
+    from deadline.client import api
+
+    aws_config = tmp_path / "aws-config"
+    aws_config.write_text(
+        "[profile render]\nregion = eu-west-1\n[default]\nregion = us-west-2\n"
+        "[profile studio]\nregion = us-west-2\n",
+        encoding="utf-8",
+    )
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(aws_config))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "aws-credentials"))
+    deadline_config = tmp_path / "deadline-config"
+    monkeypatch.setenv("DEADLINE_CONFIG_FILE_PATH", str(deadline_config))
+    # The account isn't checked: only the config is real here.
+    monkeypatch.setattr(
+        api, "get_credentials_source", lambda config: Source.DEADLINE_CLOUD_MONITOR_LOGIN
+    )
+    monkeypatch.setattr(api, "check_authentication_status", lambda config: Status.AUTHENTICATED)
+
+    def call(command, request=None):
+        code, events = run(monkeypatch, capsys, command, request)
+        assert code == 0, events
+        return events[-1]["data"]
+
+    def shown():
+        data = call("status")
+        return [data[key] for key in ("profile", "farmId", "queueId", "storageProfileId")]
+
+    studio = ["studio", FARM_ID, QUEUE_ID, PROFILE_ID]
+    render = ["render", "farm-" + "1" * 32, "queue-" + "2" * 32, "sp-" + "3" * 32]
+    assert call("status")["profiles"] == ["(default)", "render", "studio"]
+    for profile, farm_id, queue_id, storage_profile_id in (studio, render):
+        call("set-profile", {"profile": profile})
+        assert shown() == [profile, "", "", ""]
+        ids = {"farmId": farm_id, "queueId": queue_id, "storageProfileId": storage_profile_id}
+        call("set-defaults", {**ids, "profile": profile})
+    assert shown() == render
+    call("set-profile", {"profile": "studio"})
+    assert shown() == studio
+    call("set-profile", {"profile": "render"})
+    assert shown() == render
+    call("set-profile", {"profile": "(default)"})
+    assert shown() == ["(default)", "", "", ""]
+    saved = ConfigParser()
+    saved.read(deadline_config, encoding="utf-8")
+    assert saved["defaults"]["aws_profile_name"] == "(default)"
+    assert saved["profile-studio defaults"]["farm_id"] == FARM_ID
+    assert saved["profile-render defaults"]["farm_id"] == render[1]
+    # With AWS_PROFILE naming a profile that isn't there, boto3 can't list the profiles. The
+    # library is imported already here; the bridge's own process fails as it imports it.
+    monkeypatch.setenv("AWS_PROFILE", "gone")
+    assert call("status")["profiles"] is None
+
+
+def test_a_request_for_the_profile_before_a_switch_changes_nothing(tmp_path, monkeypatch, capsys):
+    """
+    In the library's own config: with render switched to outside the panel, a farm and queue
+    chosen for studio aren't saved for either profile, and a job for them isn't submitted.
+    """
+    from deadline.client import api
+    from deadline.client.config import config_file
+
+    deadline_config = tmp_path / "deadline-config"
+    monkeypatch.setenv("DEADLINE_CONFIG_FILE_PATH", str(deadline_config))
+    config = config_file.read_config()
+    for profile, farm_id in (("studio", FARM_ID), ("render", "farm-" + "1" * 32)):
+        config_file.set_setting("defaults.aws_profile_name", profile, config=config)
+        config_file.set_setting("defaults.farm_id", farm_id, config=config)
+    config_file.write_config(config)
+    saved = deadline_config.read_text(encoding="utf-8")
+
+    def library_call(*args, **kwargs):
+        raise AssertionError("The library was called for the profile before.")
+
+    for name in ("list_farms", "list_queues", "create_job_from_job_bundle"):
+        monkeypatch.setattr(api, name, library_call)
+    monkeypatch.setattr(bridge, "_check_sdk_has_bool", library_call)
+    stale = {"farmId": FARM_ID, "queueId": QUEUE_ID, "profile": "studio"}
+    for command, request in (
+        ("farms", {"profile": "studio"}),
+        ("queues", stale),
+        ("set-defaults", stale),
+        ("submit", {**SUBMISSION, **stale}),
+    ):
+        code, events = run(monkeypatch, capsys, command, request)
+        assert code == 1, command
+        assert events == [
+            {
+                "event": "error",
+                "message": "The AWS profile changed to render outside the panel. Check the farm and "
+                "queue it shows now, then try again.",
+                "type": "ProfileChanged",
+                "code": "profile-changed",
+            }
+        ], command
+    assert deadline_config.read_text(encoding="utf-8") == saved
+
+
 SUBMISSION = {
     "bundleDir": "/bundles/fox",
+    "profile": "studio",
     "farmId": "farm-2",
     "region": "eu-west-1",
     "queueId": "queue-2",
@@ -357,6 +681,94 @@ SUBMISSION = {
         "requirePathsExist": True,
     },
 }
+
+
+@pytest.mark.parametrize(
+    "command, request_body",
+    [
+        ("farms", {}),
+        ("queues", {"farmId": "farm-2"}),
+        ("queue", {"farmId": "farm-1", "queueId": "queue-1"}),
+        ("set-defaults", {"farmId": FARM_ID, "queueId": QUEUE_ID}),
+        ("submit", {key: value for key, value in SUBMISSION.items() if key != "profile"}),
+    ],
+)
+@pytest.mark.parametrize("profile", ["render", "(default)", "", "default", None])
+def test_requests_for_another_profile_list_save_and_submit_nothing(
+    deadline_api, monkeypatch, capsys, command, request_body, profile
+):
+    """
+    The config names studio. "", default and (default) are other profiles: the config keeps other
+    farms and queues for each of them.
+    """
+
+    def library_call(*args, **kwargs):
+        raise AssertionError("The library was called for another profile.")
+
+    for name in (
+        "list_farms",
+        "list_queues",
+        "get_queue_parameter_definitions",
+        "list_storage_profiles_for_queue",
+        "create_job_from_job_bundle",
+    ):
+        monkeypatch.setattr(deadline_api.api, name, library_call)
+    monkeypatch.setattr(bridge, "_check_sdk_has_bool", library_call)
+    request = request_body if profile is None else {**request_body, "profile": profile}
+    code, events = run(monkeypatch, capsys, command, request)
+    assert code == 1
+    [error] = events
+    if profile is None:
+        # The routes always send it.
+        assert error["type"] == "TypeError"
+        assert "code" not in error
+    else:
+        assert error["code"] == "profile-changed"
+        assert error["message"].startswith("The AWS profile changed to studio outside the panel.")
+    assert deadline_api.config_file.written is None
+
+
+@pytest.mark.parametrize(
+    "configured, shown", [("render", "render"), ("", "(default)"), ("default", "(default)")]
+)
+def test_a_refused_request_names_the_profile_the_config_has(
+    deadline_api, monkeypatch, capsys, configured, shown
+):
+    deadline_api.config_file.settings["defaults.aws_profile_name"] = configured
+    _, events = run(monkeypatch, capsys, "farms", {"profile": "studio"})
+    assert events[-1]["message"] == (
+        f"The AWS profile changed to {shown} outside the panel. Check the farm and queue it shows "
+        "now, then try again."
+    )
+
+
+@pytest.mark.parametrize(
+    "configured, sent",
+    [
+        ("", "(default)"),
+        ("default", "(default)"),
+        ("(default)", ""),
+        ("(default)", "default"),
+        ("", "default"),
+    ],
+)
+def test_a_refusal_for_another_name_of_the_default_profile_doesnt_name_a_change_of_profile(
+    deadline_api, monkeypatch, capsys, configured, sent
+):
+    """The panel shows each of them as (default), but the config keeps a farm and queue for each."""
+    deadline_api.config_file.settings["defaults.aws_profile_name"] = configured
+    code, events = run(monkeypatch, capsys, "set-defaults", {"profile": sent, "farmId": FARM_ID})
+    assert code == 1
+    assert events == [
+        {
+            "event": "error",
+            "message": "The Deadline Cloud configuration changed outside the panel. Check the farm "
+            "and queue it shows now, then try again.",
+            "type": "ProfileChanged",
+            "code": "profile-changed",
+        }
+    ]
+    assert deadline_api.config_file.written is None
 
 
 def test_submit_streams_progress_and_asks_to_confirm(deadline_api, monkeypatch, capsys):

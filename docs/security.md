@@ -41,6 +41,13 @@ on this machine that adds no forwarding headers can't be told apart from a local
   scheme, host and port must match the request's, even without browser fetch metadata.
 - They only accept JSON, which a page from another website can't send without the server's
   permission.
+- The panel saves the AWS profile, farm, queue and storage profile you choose in your Deadline
+  Cloud configuration, which the Deadline Cloud CLI and the other submitters on this machine use
+  too. The routes only save IDs in Deadline Cloud's format and an AWS profile that this machine
+  has, so a request can't add other settings to that file. Logging in, requests for a farm or
+  queue, and jobs name the AWS profile the panel shows, and are refused when the configuration
+  names another one, so a panel that's out of date can't log in, save or submit with the wrong
+  credentials.
 
 ## Submissions and confirmations
 

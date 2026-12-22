@@ -59,8 +59,19 @@ ComfyUI's output directory unless you change it.
 
 ### Job submission settings
 
-<img src="images/panel-job-submission-settings.png" width="423" alt="The Job submission settings section with the farm, queue, login status, storage profile, and Conda queue environment parameters.">
+<img src="images/panel-job-submission-settings.png" width="423" alt="The Job submission settings section with the AWS profile, farm, queue, login status, storage profile, and Conda queue environment parameters.">
 
+- **AWS profile** is the AWS profile the panel uses. **(default)** uses the default credentials.
+  Choosing another one saves it as your default straight away, so the Deadline Cloud CLI and the
+  other submitters on this machine use it too, and the panel then loads the farm, queue and storage
+  profile saved for it. You can't switch while a job is being submitted or while you log in.
+- If your Deadline Cloud configuration names an AWS profile that isn't on this machine, or one
+  whose name the panel can't use, the panel shows **[NOT VALID]** and the profile's name and says
+  why. **Submit** stays off until you choose another.
+- Opening the panel or the **Submit to Deadline Cloud** popover checks the AWS profile again, so
+  it picks up a change made outside the panel, such as with `deadline config gui`. A panel left
+  open that's out of date doesn't log in, save a farm or queue, or submit a job with the wrong
+  profile: the request is refused, and the panel loads the new profile's farm and queue instead.
 - **Log in**, for a Deadline Cloud monitor profile, opens Deadline Cloud monitor on the desktop of
   the machine that runs ComfyUI, and waits up to 10 minutes for you to finish. An AWS profile
   doesn't log in through the panel.
@@ -68,15 +79,17 @@ ComfyUI's output directory unless you change it.
   a farm's queues and submits its jobs in that farm's region, even when your AWS profile is set to
   another region.
 - The farm, its region, the queue and the storage profile you choose are saved as your Deadline
-  Cloud defaults, so the Deadline Cloud CLI and the other Deadline Cloud submitters on this machine
-  use them too.
+  Cloud defaults for the AWS profile, so the Deadline Cloud CLI and the other Deadline Cloud
+  submitters on this machine use them too. Each AWS profile keeps its own. If your configuration
+  names the default credentials `default`, or leaves the name empty, switching away and back to
+  **(default)** doesn't bring their farm and queue back, as with `deadline config gui`.
 - **Submit** waits until the chosen queue's parameters and
   [storage profiles](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-profile.html)
   have loaded. If the storage profile you used before isn't one of the queue's, the panel clears
   it, and **Submit** stays off until you choose a profile or **None**.
 - Queue environment parameters that you change apply to that queue in this ComfyUI session;
-  changing the queue drops them. Clearing one, or **Use the default**, goes back to its default
-  rather than sending an empty value.
+  changing the queue or the AWS profile drops them. Clearing one, or **Use the default**, goes back
+  to its default rather than sending an empty value.
 
 #### Conda Packages
 
@@ -132,9 +145,9 @@ it:
   checkbox and dropdown parameters, if you changed them
 - the host requirements, if you changed them
 
-It doesn't save the farm, queue or storage profile, the queue environment's parameters, anything
-under **Attachments**, or the job template's hidden parameters. A setting that an older workflow
-saved for a field the panel no longer shows is ignored.
+It doesn't save the AWS profile, farm, queue or storage profile, the queue environment's
+parameters, anything under **Attachments**, or the job template's hidden parameters. A setting that
+an older workflow saved for a field the panel no longer shows is ignored.
 
 If the workflow is saved to a file and had no other unsaved changes, the panel saves it for you.
 Otherwise the settings are saved with the workflow the next time you save it. A workflow you share

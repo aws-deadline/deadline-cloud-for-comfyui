@@ -76,7 +76,8 @@ def _run_scenario(tmp_path: Path, ui_source: str, scenario: str) -> dict:
     completed = subprocess.run(
         [str(NODE), "--no-warnings", str(tmp_path / "harness.mjs"), scenario],
         capture_output=True,
-        text=True,
+        # Node writes UTF-8, whatever the locale's encoding, such as cp1252 on Windows.
+        encoding="utf-8",
         timeout=60,
         cwd=tmp_path,
         check=False,
@@ -516,6 +517,7 @@ def test_the_panel_opens_job_properties_and_keeps_manual_drawer_changes(run_scen
             "Output Directory",
         ],
         "Job submission settings": [
+            "AWS profile",
             "Farm",
             "Queue",
             "Default storage profile",
@@ -894,3 +896,557 @@ def test_a_workflows_saved_settings_load_without_what_no_longer_applies(run_scen
     assert result["reopened"] == "From the file"
     # A name typed while the first plan loads stays.
     assert result["typed"] == {"jobName": "Typed", "settings": {"priority": 90}}
+
+
+PROFILES = ["(default)", "studio", "render"]
+PROFILE_HELP = (
+    "The AWS profile to use. The Deadline Cloud CLI and the other submitters on this machine use "
+    "it too."
+)
+PROFILE_SAVED = (
+    "Saved as your default. The Deadline Cloud CLI and other submitters on this machine use it too."
+)
+LOADING = "Loading\u2026"
+STUDIO = {
+    "profile": "studio",
+    "shown": ["Studio farm", "Lookdev queue", "Studio workstation"],
+    "account": "Logged in (studio)",
+    "target": ["farm-1", "queue-1", "sp-1"],
+    "canSubmit": True,
+    "blocker": None,
+}
+RENDER = {
+    "profile": "render",
+    "shown": ["Render farm", "Nightly renders", "Render workstation"],
+    "account": "Logged in (render)",
+    "target": ["farm-2", "queue-2", "sp-2"],
+    "canSubmit": True,
+    "blocker": None,
+}
+# What the Deadline Cloud config keeps for each AWS profile in the harness.
+SAVED_DEFAULTS = {
+    "(default)": {"farmId": "farm-3", "queueId": "queue-3"},
+    "studio": {"farmId": "farm-1", "queueId": "queue-1", "storageProfileId": "sp-1"},
+    "render": {"farmId": "farm-2", "queueId": "queue-2", "storageProfileId": "sp-2"},
+}
+
+
+def subset(shown: dict, expected: dict) -> dict:
+    """The keys of what the panel shows that expected names."""
+    return {key: shown[key] for key in expected}
+
+
+def test_the_aws_profile_select_comes_first_logged_in_or_not(run_scenario):
+    """In the AWS config files' order, as deadline config gui lists them."""
+    result = run_scenario("profile-select")
+    options = [[name, False] for name in PROFILES]
+    logged_in = result["loggedIn"]
+    assert logged_in["labels"][:4] == ["AWS profile", "Farm", "Queue", "Default storage profile"]
+    assert logged_in["options"] == options
+    assert logged_in["tip"] == PROFILE_HELP
+    assert subset(logged_in, STUDIO) == STUDIO
+    not_logged_in = result["notLoggedIn"]
+    assert not_logged_in["labels"] == ["AWS profile"]
+    assert not_logged_in["options"] == options
+    assert not_logged_in["account"] == "Not logged in (studio)Log in"
+    assert not_logged_in["open"] is True
+
+
+def test_the_aws_profile_select_shows_with_only_the_default_credentials(run_scenario):
+    """However the config names them, they show once as (default)."""
+    result = run_scenario("profile-select")
+    for case in ("onlyDefault", "namedDefault", "emptyDefault"):
+        shown = result[case]
+        assert shown["options"] == [["(default)", False]], case
+        assert shown["profile"] == "(default)", case
+        assert shown["account"] == "Logged in (default)", case
+    assert result["onlyDefault"]["labels"] == ["AWS profile", "Farm", "Queue"]
+
+
+def test_a_profile_that_isnt_on_this_machine_is_listed_first_and_cant_be_chosen(run_scenario):
+    result = run_scenario("profile-select")
+    missing = result["missing"]
+    assert missing["options"] == [
+        ["[NOT VALID] old-render", True],
+        *([name, False] for name in PROFILES),
+    ]
+    assert missing["profile"] == "[NOT VALID] old-render"
+    # The warning border of a choice that Submit needs.
+    assert missing["className"] == "dl-input dl-needs"
+    assert missing["account"] == (
+        "The AWS profile old-render isn't on this machine. Choose another AWS profile."
+    )
+    assert missing["blocker"] == "Choose an AWS profile to submit."
+    assert missing["canSubmit"] is False
+    assert missing["open"] is True
+    assert result["missingChoseItself"] == []
+
+
+def test_a_profile_whose_name_the_panel_cant_use_says_so(run_scenario):
+    """It's on this machine, but not listed, as its name has characters the panel can't save."""
+    unusable = run_scenario("profile-select")["unusable"]
+    assert unusable["options"] == [
+        ["[NOT VALID] render]1", True],
+        *([name, False] for name in PROFILES),
+    ]
+    assert unusable["account"] == (
+        "The panel can't use the AWS profile render]1 because of the characters in its name. "
+        "Choose another AWS profile."
+    )
+    assert unusable["blocker"] == "Choose an AWS profile to submit."
+    assert unusable["canSubmit"] is False
+
+
+def test_the_aws_profile_select_is_left_out_when_the_profiles_cant_be_read(run_scenario):
+    unreadable = run_scenario("profile-select")["unreadable"]
+    assert unreadable["profile"] is None
+    assert unreadable["labels"][0] == "Farm"
+    assert unreadable["account"] == "Logged in (studio)"
+
+
+def test_switching_the_aws_profile_shows_its_own_farm_queue_and_storage_profile(run_scenario):
+    """The library keeps them for each profile. Switching back brings the first ones back."""
+    result = run_scenario("profile-switch")
+    assert subset(result["before"], STUDIO) == STUDIO
+    # While it's saved and its account checked, nothing can be submitted, and Farm and Queue keep
+    # their places.
+    switching = result["whileSwitching"]
+    assert switching["profile"] == "render"
+    assert switching["disabled"] is True
+    assert switching["labels"] == ["AWS profile", "Farm", "Queue"]
+    assert switching["loading"] == [LOADING, LOADING]
+    assert switching["account"] == "Checking your Deadline Cloud credentials\u2026"
+    assert switching["target"] == ["", "", None]
+    assert (switching["canSubmit"], switching["blocker"], switching["sent"]) == (False, None, None)
+    switched = result["switched"]
+    assert subset(switched, RENDER) == RENDER
+    assert switched["disabled"] is False
+    assert switched["notes"] == [PROFILE_SAVED]
+    assert result["sent"] == ["farm-2", "queue-2", "sp-2"]
+    # Queue parameters edited for studio's queue don't go with render's.
+    assert result["queueEdits"] == []
+    assert subset(result["back"], STUDIO) == STUDIO
+    # Only the profiles are saved: never the farm and queue shown before, nor empty ones.
+    assert result["requests"] == [
+        ["set-profile", {"profile": "render"}],
+        ["set-profile", {"profile": "studio"}],
+    ]
+    assert result["savedDefaults"] == SAVED_DEFAULTS
+
+
+def test_a_failed_switch_says_why_and_keeps_the_profile_in_use(run_scenario):
+    result = run_scenario("profile-switch")
+    assert result["errors"] == [
+        "Couldn't switch to the AWS profile render: The AWS profile render isn't on this machine."
+    ]
+    failed = result["failed"]
+    assert subset(failed, STUDIO) == STUDIO
+    assert failed["notes"] == []
+
+
+def test_the_note_that_the_profile_was_saved_lasts_until_the_panel_closes(run_scenario):
+    result = run_scenario("profile-switch")
+    assert result["noteBeforeClosing"] == [PROFILE_SAVED]
+    assert result["noteAfterClosing"] == []
+
+
+def test_choosing_the_profile_in_use_changes_nothing(run_scenario):
+    result = run_scenario("profile-same")
+    assert result["studio"]["calls"] == []
+    assert subset(result["studio"]["panel"], STUDIO) == STUDIO
+    # (default) is the profile in use when the config names it default.
+    assert result["named"] == []
+
+
+def test_the_aws_profile_cant_change_while_submitting_or_logging_in(run_scenario):
+    result = run_scenario("profile-blocked")
+    submitting = result["submitting"]
+    assert submitting["disabled"] is True
+    assert submitting["notes"] == ["You can switch profiles when the submission ends."]
+    assert result["submittingCalls"] == []
+    submitted = result["submitted"]
+    assert (submitted["disabled"], submitted["notes"]) == (False, [])
+    logging_in = result["loggingIn"]
+    assert logging_in["disabled"] is True
+    assert logging_in["account"] == "Finish logging in with Deadline Cloud monitor\u2026"
+    assert result["loggingInCalls"] == []
+    assert result["loggedIn"]["disabled"] is False
+
+
+def test_opening_the_panel_finds_a_profile_changed_outside_it(run_scenario):
+    """Such as with deadline config gui. Without a change, the farms aren't listed again."""
+    result = run_scenario("profile-outside-change")
+    unchanged = result["unchanged"]
+    assert subset(unchanged, STUDIO) == STUDIO
+    assert (unchanged["checks"], unchanged["farmLists"], unchanged["saves"]) == (1, 0, 0)
+    changed = result["changed"]
+    assert subset(changed, RENDER) == RENDER
+    assert (changed["checks"], changed["farmLists"], changed["saves"]) == (1, 1, 0)
+    # Not the note: the panel didn't save it.
+    assert changed["notes"] == []
+
+
+def changed_to(profile: str) -> str:
+    return (
+        f"The AWS profile changed to {profile} outside the panel. Check the farm and queue it shows "
+        "now, then try again."
+    )
+
+
+def test_the_popover_cant_submit_the_farm_of_a_profile_changed_outside_it(run_scenario):
+    """
+    Submit doesn't wait for the check on opening. A job sent for the profile before is refused, as
+    the bridge refuses it, and the check then shows the new profile's farm and queue.
+    """
+    result = run_scenario("profile-outside-change")
+    assert result["popoverChecking"] == {
+        "canSubmit": True,
+        "sent": ["render", "farm-2", "queue-2", "sp-2"],
+    }
+    assert result["popoverChecked"] == {
+        "target": ["farm-1", "queue-1", "sp-1"],
+        "sent": ["studio", "farm-1", "queue-1", "sp-1"],
+        "farmLists": 1,
+        "errors": [f"Couldn't submit fox. {changed_to('studio')}"],
+        "refused": [["jobs", "render"]],
+        "jobs": [
+            {
+                "profile": "studio",
+                "farmId": "farm-1",
+                "queueId": "queue-1",
+                "storageProfileId": "sp-1",
+            }
+        ],
+    }
+    assert result["popoverReopened"] == {
+        "checks": 1,
+        "farmLists": 0,
+        "target": ["farm-1", "queue-1", "sp-1"],
+    }
+
+
+def test_logging_in_is_for_the_profile_the_panel_shows(run_scenario):
+    """
+    So a panel that's out of date doesn't log in to another profile. The refusal is said once, and
+    the panel then shows the profile that the config names, without the farm and queue before.
+    """
+    result = run_scenario("profile-login")
+    logged_in = result["loggedIn"]
+    assert logged_in["sent"] == [["login", {"profile": "studio"}]]
+    assert logged_in["toasts"] == [["success", "Logged in to Deadline Cloud."]]
+    assert (logged_in["checks"], logged_in["refused"]) == (1, [])
+    assert subset(logged_in, STUDIO) == STUDIO
+    before = result["beforeStale"]
+    assert before["profile"] == "studio"
+    assert before["blocker"] == "Log in to Deadline Cloud to submit."
+    stale = result["stale"]
+    assert stale["sent"] == [["login", {"profile": "studio"}]]
+    assert stale["refused"] == [["login", "studio"]]
+    assert stale["toasts"] == [["error", changed_to("render")]]
+    assert stale["checks"] == 1
+    assert subset(stale, RENDER) == RENDER
+    assert result["studioStatus"] == "NEEDS_LOGIN"
+
+
+def test_a_check_on_opening_that_fails_keeps_the_popover(run_scenario):
+    """The account stays logged in, and Submit says what's wrong if it is."""
+    failed = run_scenario("profile-outside-change")["failedRecheck"]
+    assert failed == {
+        "popover": True,
+        "panelOpened": 0,
+        "account": "AUTHENTICATED",
+        "accountError": None,
+        "canSubmit": True,
+    }
+
+
+def test_a_profile_changed_while_the_panel_is_open_saves_and_submits_nothing(run_scenario):
+    """
+    The panel's requests for the profile before are refused, as the bridge refuses them. The panel
+    then shows the new profile's farm and queue, and nothing is saved for either profile.
+    """
+    result = run_scenario("profile-changed-while-open")
+    # Choosing studio's farm, with render in the config: its queues aren't listed.
+    assert subset(result["farmChosen"], RENDER) == RENDER
+    assert result["farmChosen"]["errors"] == [changed_to("render")]
+    # Choosing render's storage profile, with studio in the config: it isn't saved, and it says so
+    # once.
+    assert subset(result["storageChosen"], STUDIO) == STUDIO
+    assert result["storageChosen"]["errors"][1:] == [changed_to("studio")]
+    assert result["storageChosen"]["warnings"] == []
+    # Submitting studio's farm and queue, with render in the config.
+    submitted = result["submitted"]
+    assert submitted["sent"] == ["studio", "farm-1", "queue-1", "sp-1"]
+    assert subset(submitted, RENDER) == RENDER
+    assert submitted["errors"][2:] == [f"Couldn't submit fox. {changed_to('render')}"]
+    assert result["resent"] == ["render", "farm-2", "queue-2", "sp-2"]
+    assert result["refused"] == [
+        ["queues", "studio"],
+        ["set-defaults", "render"],
+        ["jobs", "studio"],
+    ]
+    assert result["saves"] == [
+        [
+            "set-defaults",
+            {"farmId": "farm-2", "queueId": "queue-2", "storageProfileId": "", "profile": "render"},
+        ]
+    ]
+    assert result["jobs"] == [
+        {"profile": "render", "farmId": "farm-2", "queueId": "queue-2", "storageProfileId": "sp-2"}
+    ]
+    assert result["savedDefaults"] == SAVED_DEFAULTS
+
+
+def test_the_profile_select_stays_when_the_check_after_a_switch_fails(run_scenario):
+    result = run_scenario("profile-switch-check-fails")
+    options = [[name, False] for name in PROFILES]
+    for case in ("failed", "failedAgain"):
+        failed = result[case]
+        assert failed["labels"] == ["AWS profile"], case
+        assert (failed["profile"], failed["disabled"], failed["options"]) == (
+            "render",
+            False,
+            options,
+        )
+        assert (
+            failed["account"] == "The Deadline Cloud library took longer than 120 seconds.Try again"
+        )
+        assert failed["canSubmit"] is False
+    assert subset(result["back"], STUDIO) == STUDIO
+
+
+def test_a_check_that_ends_while_submitting_stops_the_job(run_scenario):
+    """
+    It shows another profile's farm and queue, whose details haven't loaded, so the job would go
+    without its queue parameters or storage profile.
+    """
+    result = run_scenario("profile-recheck-during-submit")
+    assert result["jobs"] == []
+    assert result["notes"] == [
+        "The AWS profile, farm or queue changed while the job was read. Check them, then submit again."
+    ]
+    assert result["submitting"] is False
+    assert result["whileLoading"]["canSubmit"] is False
+    assert subset(result["after"], RENDER) == RENDER
+    assert result["resent"] == ["render", "farm-2", "queue-2", "sp-2"]
+
+
+def test_the_profile_select_works_again_when_the_check_after_a_switch_throws(run_scenario):
+    result = run_scenario("profile-switch-throws")
+    assert result["thrown"] == "Broken account"
+    assert (result["switching"], result["disabled"]) == (None, False)
+    assert subset(result["recovered"], RENDER) == RENDER
+
+
+def test_what_was_asked_for_the_profile_before_a_switch_is_ignored(run_scenario):
+    """An account check, the farms and a farm's queues that answer after the switch."""
+    result = run_scenario("profile-stale-loads")
+    for case in ("afterCheck", "afterFarms", "afterQueues"):
+        assert subset(result[case], RENDER) == RENDER, case
+    assert result["afterFarms"]["farms"] == ["farm-2"]
+    assert result["afterQueues"]["queues"] == ["queue-2"]
+    # The farm chosen for studio isn't saved for render, nor the empty one shown while switching.
+    assert result["afterQueues"]["saves"] == []
+    assert result["afterQueues"]["savedDefaults"] == SAVED_DEFAULTS
+
+
+def test_a_switch_after_a_failed_one_isnt_ended_by_it(run_scenario):
+    """The failed switch's check ends while the next switch saves its profile."""
+    result = run_scenario("profile-switch-overlap")
+    assert result["errors"] == [
+        "Couldn't switch to the AWS profile render: Couldn't write the config."
+    ]
+    saving = result["whileSaving"]
+    assert (saving["switching"], saving["profile"], saving["disabled"]) == (
+        "(default)",
+        "(default)",
+        True,
+    )
+    assert (saving["canSubmit"], saving["target"]) == (False, ["", "", None])
+    switched = result["switched"]
+    assert switched["shown"] == ["Demo farm", "Demo queue"]
+    assert switched["account"] == "Logged in (default)"
+    assert (switched["disabled"], switched["canSubmit"]) == (False, True)
+
+
+def test_a_refusal_for_a_profile_the_panel_already_left_is_ignored(run_scenario):
+    """
+    The panel switched itself, or a check already found the change, so it neither says the profile
+    changed outside it nor checks again, and keeps the farm and queue it shows.
+    """
+    result = run_scenario("profile-stale-refusal")
+    after_switch = result["afterSwitch"]
+    assert after_switch["refused"] == [["farms", "studio"]]
+    assert subset(after_switch, RENDER) == RENDER
+    assert (after_switch["errors"], after_switch["checks"]) == ([], 0)
+    after_job = result["afterJob"]
+    assert after_job["sent"] == ["render", "farm-2", "queue-2", "sp-2"]
+    assert subset(after_job, STUDIO) == STUDIO
+    # The job's own failure, and no check after it.
+    assert after_job["errors"] == [f"Couldn't submit fox. {changed_to('studio')}"]
+    assert after_job["checks"] == 0
+
+
+def test_opening_again_keeps_a_storage_profile_the_queue_doesnt_list_cleared(run_scenario):
+    """
+    The check on opening finds the same profile, so the saved storage profile that the queue
+    doesn't list stays cleared. Submit keeps waiting for a choice, rather than uploading every
+    input file.
+    """
+    result = run_scenario("profile-recheck-cleared-storage-profile")
+    blocked = {
+        "target": ["farm-2", "queue-2", None],
+        "canSubmit": False,
+        "blocker": (
+            "The queue doesn't list the storage profile sp-gone, so it isn't used. Choose a storage "
+            "profile, or None to upload every input file."
+        ),
+    }
+    assert subset(result["switched"], blocked) == blocked
+    reopened = result["reopened"]
+    assert subset(reopened, blocked) == blocked
+    assert reopened["checks"] == 2
+    assert result["sent"] is None
+
+
+def test_opening_again_keeps_a_farm_that_isnt_listed_cleared(run_scenario):
+    """The panel asks for a farm and a queue, rather than loading the cleared farm's queues."""
+    result = run_scenario("profile-recheck-unlisted-farm")
+    choose = {
+        "target": ["", "", None],
+        "loading": [],
+        "canSubmit": False,
+        "blocker": "Choose a farm and a queue to submit to.",
+    }
+    assert subset(result["switched"], choose) == choose
+    reopened = result["reopened"]
+    assert subset(reopened, choose) == choose
+    assert "Choose a farm and queue in Additional settings first." in reopened["popover"]
+    assert (reopened["checks"], reopened["farmLists"]) == (2, 0)
+
+
+def test_opening_while_a_check_lists_the_farms_doesnt_check_and_list_them_again(run_scenario):
+    """
+    The check under way lists them. Once it has, it checks the account once more for the opens
+    meanwhile, and lists nothing for the same profile. Opening the panel then checks it again.
+    """
+    result = run_scenario("profile-recheck-while-listing")
+    listed = result["listed"]
+    assert listed["requests"] == {"status": 2, "farms": 1, "queues": 1, "queue": 1}
+    assert subset(listed, RENDER) == RENDER
+    assert result["reopened"] == {"status": 2, "farms": 0, "queues": 0, "queue": 0}
+
+
+def test_a_profile_changed_while_a_check_loads_is_found_once_it_has(run_scenario):
+    """
+    The check had read the config before the change, so the panel opening meanwhile checks the
+    account again once its loads end, and shows the profile the config names before Submit.
+    """
+    result = run_scenario("profile-recheck-during-last-load")
+    assert result["whileLoading"] == {"profile": "render", "checks": 0}
+    loaded = result["loaded"]
+    assert subset(loaded, STUDIO) == STUDIO
+    assert (loaded["checks"], loaded["farmLists"]) == (1, 1)
+    assert (loaded["errors"], loaded["refused"]) == ([], [])
+    assert result["sent"] == ["studio", "farm-1", "queue-1", "sp-1"]
+    assert result["jobs"] == [
+        {"profile": "studio", "farmId": "farm-1", "queueId": "queue-1", "storageProfileId": "sp-1"}
+    ]
+
+
+def test_a_profile_changed_during_the_check_after_a_refusal_is_shown(run_scenario):
+    """
+    The check found render, whose farms are refused once (default) is switched to. The panel says
+    so too, and shows (default), rather than loading render's farms until it opens again. A
+    refusal of what was asked for studio before the check is still ignored.
+    """
+    result = run_scenario("profile-changed-during-its-check")
+    assert result["whileChecking"] == {
+        "errors": [changed_to("render")],
+        "refused": [["farms", "studio"], ["queue", "studio"]],
+    }
+    checked = result["checked"]
+    assert checked["errors"] == [changed_to("render"), changed_to("(default)")]
+    assert checked["refused"] == [["farms", "studio"], ["queue", "studio"], ["farms", "render"]]
+    assert checked["checks"] == 2
+    assert (checked["profile"], checked["account"]) == ("(default)", "Logged in (default)")
+    assert checked["shown"] == ["Demo farm", "Demo queue"]
+    assert (checked["loading"], checked["canSubmit"]) == ([], True)
+
+
+def test_a_check_that_ends_after_a_newer_one_started_leaves_it_under_way(run_scenario):
+    """
+    Render's queue is refused, which starts a newer check as the first one ends. Opening the panel
+    while the newer check reads the config waits for it, rather than checking at the same time,
+    and checks again once it ends, without listing the farms again.
+    """
+    result = run_scenario("profile-refused-during-a-check")
+    assert result["whileChecking"] == {"checking": True, "checks": 0}
+    checked = result["checked"]
+    assert (checked["profile"], checked["account"]) == ("(default)", "Logged in (default)")
+    assert checked["shown"] == ["Demo farm", "Demo queue"]
+    assert checked["errors"] == [changed_to("(default)")]
+    assert checked["refused"] == [["queue", "render"]]
+    assert (checked["checks"], checked["farmLists"]) == (3, 2)
+
+
+def test_loading_the_same_queue_again_while_submitting_sends_the_job(run_scenario):
+    """Its details are another object, but for the same queue, so the job isn't stopped."""
+    result = run_scenario("profile-relist-while-submitting")
+    assert result["queueLoads"] == 1
+    assert result["jobs"] == [
+        {"profile": "studio", "farmId": "farm-1", "queueId": "queue-1", "storageProfileId": "sp-1"}
+    ]
+    assert result["notes"] == []
+
+
+def test_a_queued_save_refused_for_a_profile_the_panel_left_is_ignored(run_scenario):
+    """
+    A check found the new profile while the save waited its turn. The panel neither says the
+    profile changed nor loads it again, and keeps the storage profile chosen since.
+    """
+    result = run_scenario("profile-queued-saves-refused")
+    assert subset(result["found"], RENDER) == RENDER
+    stale = result["stale"]
+    assert (stale["errors"], stale["warnings"]) == ([], [])
+    assert stale["requests"] == [["set-defaults", "studio"], ["set-defaults", "render"]]
+    assert stale["profile"] == "render"
+    assert stale["target"] == ["farm-2", "queue-2", ""]
+    assert result["refused"] == [["set-defaults", "studio"], ["set-defaults", "studio"]]
+    render = {"farmId": "farm-2", "queueId": "queue-2", "storageProfileId": ""}
+    assert result["savedDefaults"] == {**SAVED_DEFAULTS, "render": render}
+    # A queued save refused while the panel still shows the profile says so once, and the panel
+    # loads the new profile.
+    current = result["current"]
+    assert current["errors"] == [changed_to("studio")]
+    assert subset(current, STUDIO) == STUDIO
+    assert result["refusedAgain"] == [["set-defaults", "render"], ["set-defaults", "render"]]
+
+
+def test_a_profile_changed_outside_the_panel_during_a_switch_is_shown(run_scenario):
+    """
+    The switched-to profile's farms are refused, as the config names another by then. The panel
+    says so and shows the new profile, rather than waiting for the farms until it opens again.
+    """
+    switched = run_scenario("profile-changed-during-switch")["switched"]
+    assert switched["errors"] == [changed_to("(default)")]
+    assert switched["refused"] == [["farms", "render"]]
+    assert switched["checks"] == 2
+    assert (switched["profile"], switched["account"]) == ("(default)", "Logged in (default)")
+    assert switched["shown"] == ["Demo farm", "Demo queue"]
+    assert (switched["notes"], switched["loading"]) == ([], [])
+    assert (switched["disabled"], switched["canSubmit"]) == (False, True)
+
+
+def test_a_refusal_during_a_switch_of_what_was_asked_before_it_is_ignored(run_scenario):
+    """It was for the profile the panel is leaving, which the switch's own check replaces."""
+    result = run_scenario("profile-stale-refusal-during-switch")
+    assert result["whileSwitching"] == {
+        "switching": "render",
+        "refused": [["farms", "studio"]],
+        "errors": [],
+    }
+    switched = result["switched"]
+    assert subset(switched, RENDER) == RENDER
+    assert (switched["errors"], switched["checks"]) == ([], 1)
+    assert switched["notes"] == [PROFILE_SAVED]

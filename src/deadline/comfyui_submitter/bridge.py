@@ -15,6 +15,7 @@ It only imports the standard library and the `deadline` package, never the rest 
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import os
 import re
@@ -53,11 +54,58 @@ def emit(event: str, **data: Any) -> None:
     print(json.dumps({"event": event, **data}), file=_protocol, flush=True)
 
 
-def _config(request: dict[str, Any]):
-    """The Deadline Cloud config, with the request's farm, its region, queue and storage profile."""
+# What the library's setting names the default credentials with, which follow AWS_PROFILE.
+DEFAULT_PROFILE = "(default)"
+# The names the config can give the default credentials, which the panel shows as (default).
+DEFAULT_PROFILE_NAMES = ("", "default", DEFAULT_PROFILE)
+# What an AWS profile name can't have. The config names sections after it, so a control character,
+# or a line separator that str.splitlines() breaks at, would end its line and a bracket its
+# section's name, and the config reads % as interpolation.
+PROFILE_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029\[\]%]")
+PROFILE_NAME_LIMIT = 128
+# The error code of a request for another AWS profile than the config names.
+PROFILE_CHANGED = "profile-changed"
+
+
+class ProfileChanged(Exception):
+    """
+    The config names another AWS profile than the request, such as after `deadline config gui`
+    switched it while the panel was open. The farm and queue the panel shows are the other
+    profile's, so nothing is listed, saved or submitted with them.
+    """
+
+
+def _checked_config(request: dict[str, Any]):
+    """The Deadline Cloud config, once it names the AWS profile the request does."""
     from deadline.client.config import config_file
 
     config = config_file.read_config()
+    expected = request.get("profile")
+    if not isinstance(expected, str):
+        raise TypeError("profile is missing: the AWS profile that the panel shows.")
+    # As the config has it, so "", default and (default), whose farms and queues differ, differ.
+    current = config_file.get_setting("defaults.aws_profile_name", config=config)
+    if current != expected:
+        if current in DEFAULT_PROFILE_NAMES and expected in DEFAULT_PROFILE_NAMES:
+            # (default), as the panel shows it, named another way, with its own farm and queue.
+            changed = "The Deadline Cloud configuration changed"
+        else:
+            shown = DEFAULT_PROFILE if current in DEFAULT_PROFILE_NAMES else current
+            changed = f"The AWS profile changed to {shown}"
+        raise ProfileChanged(
+            f"{changed} outside the panel. Check the farm and queue it shows now, then try again."
+        )
+    return config
+
+
+def _config(request: dict[str, Any]):
+    """
+    The Deadline Cloud config, with the request's farm, its region, queue and storage profile.
+    Raises ProfileChanged before anything else when the config names another AWS profile.
+    """
+    from deadline.client.config import config_file
+
+    config = _checked_config(request)
     for key, setting in (
         ("farmId", "defaults.farm_id"),
         ("queueId", "defaults.queue_id"),
@@ -73,8 +121,56 @@ def _config(request: dict[str, Any]):
 
 
 def _farm(request: dict[str, Any]) -> dict[str, Any]:
-    """The request's farm and its region, so the library calls the farm in its own region."""
-    return {key: request[key] for key in ("farmId", "region") if key in request}
+    """
+    The request's farm and its region, so the library calls the farm in its own region, and the
+    AWS profile it's for.
+    """
+    return {key: request[key] for key in ("farmId", "region", "profile") if key in request}
+
+
+def _is_profile_name(name: Any) -> bool:
+    """Whether name is an AWS profile name that the config can name sections after."""
+    return (
+        isinstance(name, str)
+        and 0 < len(name) <= PROFILE_NAME_LIMIT
+        and name == name.strip()
+        and not PROFILE_FORBIDDEN.search(name)
+    )
+
+
+def _available_profiles() -> list[str] | None:
+    """
+    This machine's AWS profiles, in the order of the AWS config files, or None when boto3 can't
+    read them. AWS_PROFILE or AWS_DEFAULT_PROFILE naming a profile that isn't there, or an AWS file
+    that can't be parsed, fails the command sooner: the library's config_file makes a boto3 session
+    when it's imported.
+    """
+    try:
+        import boto3
+
+        return list(boto3.Session().available_profiles)
+    except Exception:  # noqa: BLE001 - the panel then doesn't offer a choice.
+        return None
+
+
+def _profiles(available: list[str] | None = None) -> list[str] | None:
+    """
+    The AWS profiles to choose from, as `deadline config gui` lists them: "(default)", then the
+    others in the order of the AWS config files. None when they can't be read. A name the config
+    can't name sections after, such as one with % or brackets, is left out.
+    """
+    if available is None:
+        available = _available_profiles()
+    if available is None:
+        return None
+    return [
+        DEFAULT_PROFILE,
+        *(
+            name
+            for name in available
+            if name not in ("default", DEFAULT_PROFILE) and _is_profile_name(name)
+        ),
+    ]
 
 
 def status(request: dict[str, Any]) -> dict[str, Any]:
@@ -86,8 +182,15 @@ def status(request: dict[str, Any]) -> dict[str, Any]:
     def setting(name: str) -> str:
         return config_file.get_setting(name, config=config)
 
+    profile = setting("defaults.aws_profile_name")
+    available = _available_profiles()
     return {
-        "profile": setting("defaults.aws_profile_name"),
+        "profile": profile,
+        "profiles": _profiles(available),
+        # A profile this machine has, but whose name the panel can't save, so it isn't listed.
+        "profileNameUnusable": bool(
+            available and profile in available and not _is_profile_name(profile)
+        ),
         "farmId": setting("defaults.farm_id"),
         "queueId": setting("defaults.queue_id"),
         "storageProfileId": setting("settings.storage_profile_id"),
@@ -100,11 +203,14 @@ def status(request: dict[str, Any]) -> dict[str, Any]:
 def login(request: dict[str, Any]) -> dict[str, Any]:
     from deadline.client import api
 
+    # The AWS profile the panel shows, so a panel that's out of date doesn't log in to another.
+    config = _checked_config(request)
     message = api.login(
         on_pending_authorization=lambda **kwargs: emit(
             "message", message="Finish logging in with Deadline Cloud monitor."
         ),
         on_cancellation_check=lambda: False,
+        config=config,
         from_gui=True,
     )
     return {"message": message}
@@ -113,7 +219,7 @@ def login(request: dict[str, Any]) -> dict[str, Any]:
 def farms(request: dict[str, Any]) -> dict[str, Any]:
     from deadline.client import api
 
-    response = api.list_farms(config=_config({}))
+    response = api.list_farms(config=_config({"profile": request.get("profile")}))
     return {
         "farms": [
             {
@@ -223,9 +329,40 @@ def set_defaults(request: dict[str, Any]) -> dict[str, Any]:
     region = request.get("region")
     if region is not None and not (isinstance(region, str) and REGION.fullmatch(region)):
         raise ValueError("region isn't an AWS region name.")
-    keys = (*DEFAULT_IDS, "region")
+    keys = (*DEFAULT_IDS, "region", "profile")
     config_file.write_config(_config({key: request[key] for key in keys if key in request}))
     return {}
+
+
+def set_profile(request: dict[str, Any]) -> dict[str, Any]:
+    """
+    Saves the AWS profile as the default, which the CLI and the other submitters on this machine use
+    too. The config keeps a farm, queue and storage profile for each AWS profile, so the panel then
+    reads the new profile's own. Only a profile that this machine lists is saved, and nothing is
+    saved otherwise. Returns the profiles, so the panel can still offer them if checking the
+    account then fails.
+    """
+    from deadline.client.config import config_file
+
+    name = request.get("profile")
+    if not _is_profile_name(name):
+        raise ValueError(
+            f"profile must be an AWS profile name of 1 to {PROFILE_NAME_LIMIT} characters, without "
+            "spaces around it, control characters, line separators, brackets or %."
+        )
+    profiles = _profiles()
+    if profiles is None:
+        raise ValueError("Couldn't read the AWS profiles on this machine.")
+    if name not in profiles:
+        # As status lists them: the default credentials once, as (default).
+        if name == "default":
+            raise ValueError(f"The AWS profile default is listed as {DEFAULT_PROFILE}.")
+        raise ValueError(f"The AWS profile {name} isn't on this machine.")
+    # read_config() returns the library's cached config, which write_config() replaces.
+    config = copy.deepcopy(config_file.read_config())
+    config_file.set_setting("defaults.aws_profile_name", name, config=config)
+    config_file.write_config(config)
+    return {"profiles": profiles}
 
 
 def _progress(stage: str) -> Callable[[Any], bool]:
@@ -328,6 +465,9 @@ def _report_job_creation(request: dict[str, Any]) -> None:
 def submit(request: dict[str, Any]) -> dict[str, Any]:
     from deadline.client import api
 
+    # Before anything is uploaded: the job goes with the credentials of the AWS profile the config
+    # names, so it has to be the one whose farm and queue the panel chose.
+    config = _config(request)
     _check_sdk_has_bool(request["bundleDir"])
     _report_job_creation(request)
     settings = request.get("settings", {})
@@ -347,7 +487,7 @@ def submit(request: dict[str, Any]) -> dict[str, Any]:
                 for name, value in request.get("parameters", {}).items()
             ],
             name=settings.get("name") or None,
-            config=_config(request),
+            config=config,
             submitter_name=SUBMITTER_NAME,
             from_gui=True,
             print_function_callback=lambda message: emit("message", message=str(message)),
@@ -367,6 +507,7 @@ COMMANDS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "queues": queues,
     "queue": queue,
     "set-defaults": set_defaults,
+    "set-profile": set_profile,
     "submit": submit,
 }
 
@@ -405,7 +546,9 @@ def main(argv: list[str]) -> int:
             raise TypeError("The request isn't a JSON object.")
         emit("result", data=COMMANDS[args[0]](request))
     except Exception as e:  # noqa: BLE001 - every failure goes back to ComfyUI as an event.
-        emit("error", message=str(e) or type(e).__name__, type=type(e).__name__)
+        # A code that the routes act on, rather than only show.
+        code = {"code": PROFILE_CHANGED} if isinstance(e, ProfileChanged) else {}
+        emit("error", message=str(e) or type(e).__name__, type=type(e).__name__, **code)
         return 1
     return 0
 

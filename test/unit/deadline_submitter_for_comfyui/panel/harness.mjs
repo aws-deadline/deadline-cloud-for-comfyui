@@ -221,9 +221,10 @@ api.handlers["/deadline/cloud/queues"] = async () => ({
 });
 api.handlers["/deadline/cloud/queue"] = async () => ({ parameters: [], storageProfiles: [] });
 api.handlers["/deadline/cloud/set-defaults"] = async () => ({});
+api.handlers["/deadline/cloud/set-profile"] = async () => ({});
 api.handlers["/deadline/plan"] = async (body) => planFor(body);
 api.handlers["/deadline/jobs"] = async (body) => ({ submissionId: body.submissionId });
-await ui.loadAccount(true);
+await ui.loadAccount();
 await ui.loadPlan(true);
 
 const result = {};
@@ -474,7 +475,7 @@ if (scenario === "switch-queue") {
           storageProfiles: [{ storageProfileId: "sp-1", displayName: "Profile 1" }],
         })
       : queue2.promise;
-  await ui.loadAccount(true);
+  await ui.loadAccount();
   ui.chooseStorageProfile("sp-1");
   ui.editQueueParameter("Queue1Parameter", "for queue 1");
   ui.editQueueParameter("Shared", "edited for queue 1");
@@ -546,7 +547,7 @@ if (scenario.startsWith("storage-profile-")) {
     api.handlers["/deadline/cloud/status"] = status("sp-1");
     const pending = deferred();
     api.handlers["/deadline/cloud/queue"] = () => pending.promise;
-    const loading = ui.loadAccount(true);
+    const loading = ui.loadAccount();
     await settle();
     // While the queue's details load, the default stays chosen, and nothing can be submitted.
     result.whileLoading = {
@@ -558,7 +559,7 @@ if (scenario.startsWith("storage-profile-")) {
     result.defaultSent = (await submitAgain()).storageProfileId;
     ui.chooseStorageProfile("");
     api.handlers["/deadline/cloud/queue"] = async () => ({ parameters: [], storageProfiles: profiles });
-    await ui.loadAccount(true);
+    await ui.loadAccount();
     result.afterReload = state.storageProfileId;
     result.noneSent = (await submitAgain()).storageProfileId;
     result.savedDefaults = api.calls
@@ -568,7 +569,7 @@ if (scenario.startsWith("storage-profile-")) {
     // The account's default profile isn't one of the queue's, such as one that was deleted.
     api.handlers["/deadline/cloud/status"] = status("sp-gone");
     api.handlers["/deadline/cloud/queue"] = async () => ({ parameters: [], storageProfiles: profiles });
-    await ui.loadAccount(true);
+    await ui.loadAccount();
     result.storageProfileId = state.storageProfileId;
     result.canSubmit = Boolean(ui.canSubmit());
     result.blocker = ui.submitBlocker();
@@ -718,7 +719,7 @@ if (scenario === "farm-region") {
     ],
   });
   const before = api.calls.length;
-  await ui.loadAccount(true);
+  await ui.loadAccount();
   await submitAgain();
   await ui.selectFarm("farm-2");
   await ui.selectQueue("queue-1");
@@ -849,7 +850,7 @@ if (scenario === "toolbar-button") {
   ui.togglePopover();
   result.toggledAgain = shown();
   api.handlers["/deadline/cloud/status"] = status("NEEDS_LOGIN");
-  await ui.loadAccount(true);
+  await ui.loadAccount();
   ui.togglePopover();
   result.notLoggedIn = shown();
   // Clicked before the check ends, the popover opens and says it's checking. When the check finds
@@ -857,7 +858,7 @@ if (scenario === "toolbar-button") {
   const check = deferred();
   api.handlers["/deadline/cloud/status"] = () => check.promise;
   state.account = null;
-  const checking = ui.loadAccount(true);
+  const checking = ui.loadAccount();
   ui.togglePopover();
   result.whileChecking = shown();
   check.resolve({ authenticationStatus: "NEEDS_LOGIN" });
@@ -867,13 +868,13 @@ if (scenario === "toolbar-button") {
   result.panelDrawers = openDrawers(container);
   // The same when the account stops being logged in while the popover is open.
   api.handlers["/deadline/cloud/status"] = status("AUTHENTICATED");
-  await ui.loadAccount(true);
+  await ui.loadAccount();
   ui.togglePopover();
   result.loggedInAgain = shown();
   api.handlers["/deadline/cloud/status"] = async () => {
     throw new Error("The security token included in the request is expired");
   };
-  await ui.loadAccount(true);
+  await ui.loadAccount();
   result.afterFailedCheck = shown();
 }
 // A template's parameters: a path the submitter fills in, a path the artist can set, a number, a
@@ -1331,11 +1332,12 @@ if (scenario === "drawers") {
   api.handlers["/deadline/cloud/status"] = async () => ({
     authenticationStatus: "AUTHENTICATED",
     profile: "default",
+    profiles: ["(default)", "studio"],
     farmId: "farm-1",
     queueId: "queue-1",
   });
   api.handlers["/deadline/cloud/queue"] = async () => ENVIRONMENT_QUEUE;
-  await ui.loadAccount(true);
+  await ui.loadAccount();
   const { container, view } = renderedPanel();
   result.tree = drawerTree(container);
   result.open = openDrawers(container);
@@ -1404,13 +1406,13 @@ if (scenario === "auto-open") {
   };
   const check = async (status) => {
     api.handlers["/deadline/cloud/status"] = status;
-    await ui.loadAccount(true);
+    await ui.loadAccount();
     return shown(renderedPanel());
   };
   // Still checking: nothing opens, and Submit says nothing about the account yet.
   api.handlers["/deadline/cloud/status"] = () => new Promise(() => {});
   state.account = null;
-  ui.loadAccount(true);
+  ui.loadAccount();
   result.checking = shown(renderedPanel());
   result.notLoggedIn = await check(account("NEEDS_LOGIN"));
   state.loggingIn = true;
@@ -1512,6 +1514,1017 @@ if (scenario === "host-form") {
   result.edited = { resetHidden: reset().hidden, sent: await sent() };
   reset().listeners.click();
   result.reset = { ...shown(), sent: await sent() };
+}
+// A Deadline Cloud config that keeps a farm, queue and storage profile for each AWS profile, as the
+// library's does, and this machine's AWS profiles. The bridge's answers come from it, each read
+// when its request arrives, as each bridge reads the config when it starts. As the bridge does, it
+// refuses a request for another AWS profile than it names, and lists, saves and submits nothing.
+function profileConfig(profile) {
+  const config = {
+    // The requests it refused, as [command, the profile they named], and the jobs it took.
+    refused: [],
+    jobs: [],
+    // Profiles this machine has whose names the panel can't save, so they aren't listed.
+    unusable: [],
+    profile,
+    profiles: ["(default)", "studio", "render"],
+    authenticationStatus: { "(default)": "AUTHENTICATED", studio: "AUTHENTICATED", render: "AUTHENTICATED" },
+    defaults: {
+      "(default)": { farmId: "farm-3", queueId: "queue-3" },
+      studio: { farmId: "farm-1", queueId: "queue-1", storageProfileId: "sp-1" },
+      render: { farmId: "farm-2", queueId: "queue-2", storageProfileId: "sp-2" },
+    },
+  };
+  const farms = {
+    "(default)": [{ farmId: "farm-3", displayName: "Demo farm" }],
+    studio: [{ farmId: "farm-1", displayName: "Studio farm" }],
+    render: [{ farmId: "farm-2", displayName: "Render farm" }],
+  };
+  const queues = {
+    "farm-1": [{ queueId: "queue-1", displayName: "Lookdev queue" }],
+    "farm-2": [{ queueId: "queue-2", displayName: "Nightly renders" }],
+    "farm-3": [{ queueId: "queue-3", displayName: "Demo queue" }],
+  };
+  const details = {
+    "queue-1": {
+      parameters: [{ name: "CondaPackages", type: "STRING", default: "" }],
+      storageProfiles: [{ storageProfileId: "sp-1", displayName: "Studio workstation" }],
+    },
+    "queue-2": { parameters: [], storageProfiles: [{ storageProfileId: "sp-2", displayName: "Render workstation" }] },
+    "queue-3": { parameters: [], storageProfiles: [] },
+  };
+  // The bridge's refusal of a request for the AWS profile sent. "", default and (default) are all
+  // shown as (default), so when both are one of them, it says the config changed instead.
+  const defaults = ["", "default", "(default)"];
+  const changed = (sent) => {
+    const what = defaults.includes(config.profile) && defaults.includes(sent)
+      ? "The Deadline Cloud configuration changed"
+      : `The AWS profile changed to ${defaults.includes(config.profile) ? "(default)" : config.profile}`;
+    return `${what} outside the panel. Check the farm and queue it shows now, then try again.`;
+  };
+  // Answers with answer(body), unless body is for another AWS profile.
+  const checked = (command, answer) => async (body) => {
+    if (body.profile === config.profile) {
+      return answer(body);
+    }
+    config.refused.push([command, body.profile ?? null]);
+    return api.refuse(409, { error: changed(body.profile), code: "profile-changed" });
+  };
+  api.handlers["/deadline/cloud/status"] = async () => ({
+    authenticationStatus: config.authenticationStatus[config.profile] ?? "CONFIGURATION_ERROR",
+    profile: config.profile,
+    profiles: config.profiles,
+    profileNameUnusable: config.unusable.includes(config.profile),
+    ...(config.defaults[config.profile] ?? {}),
+  });
+  // Logging in to the AWS profile the config names, once Deadline Cloud monitor has.
+  api.handlers["/deadline/cloud/login"] = checked("login", () => {
+    config.authenticationStatus[config.profile] = "AUTHENTICATED";
+    return { message: "Logged in." };
+  });
+  api.handlers["/deadline/cloud/farms"] = checked("farms", () => ({ farms: farms[config.profile] ?? [] }));
+  api.handlers["/deadline/cloud/queues"] = checked("queues", (body) => ({ queues: queues[body.farmId] ?? [] }));
+  // Each answer is a new object, as each response is parsed afresh.
+  api.handlers["/deadline/cloud/queue"] = checked("queue", (body) => structuredClone(details[body.queueId]));
+  api.handlers["/deadline/cloud/set-profile"] = async (body) => {
+    config.profile = body.profile;
+    return { profiles: config.profiles };
+  };
+  api.handlers["/deadline/cloud/set-defaults"] = checked("set-defaults", ({ profile, ...ids }) => {
+    config.defaults[config.profile] = ids;
+    return {};
+  });
+  // The server answers before the bridge starts, and the bridge's refusal comes as an event.
+  api.handlers["/deadline/jobs"] = async (body) => {
+    const { profile, farmId, queueId, storageProfileId } = body;
+    if (profile === config.profile) {
+      config.jobs.push({ profile, farmId, queueId, storageProfileId });
+    } else {
+      config.refused.push(["jobs", profile ?? null]);
+      const failed = { submissionId: body.submissionId, name: "fox", status: "FAILED", error: changed(profile), code: "profile-changed" };
+      setTimeout(() => api.emit("deadline.submitted", failed), 0);
+    }
+    return { submissionId: body.submissionId };
+  };
+  return config;
+}
+const profileSelect = (container) =>
+  descendants(container).find((node) => node.tag === "select" && node.getAttribute("name") === "aws-profile") ?? null;
+// A select's options, as [text, whether it's disabled], and the one it shows.
+const optionsOf = (select) =>
+  select.children.filter((child) => child instanceof NodeStub).map((option) => [text(option), option.getAttribute("disabled") !== null]);
+const shownOption = (select) => {
+  const options = select.children.filter((child) => child instanceof NodeStub);
+  return text(options.find((option) => option.getAttribute("selected") !== null) ?? options[0]);
+};
+// Chooses an AWS profile in the panel's select, and waits for the switch.
+const chooseProfile = (container, profile) => profileSelect(container).listeners.change({ target: { value: profile } });
+const cloudCalls = (from, ...paths) =>
+  api.calls.slice(from).filter(({ path }) => paths.includes(path)).map(({ path, body }) => [path.split("/").at(-1), body]);
+const toastsOf = (severity) => app.toasts.filter((toast) => toast.severity === severity).map(({ detail }) => detail);
+const requestCount = (path, from) => api.calls.slice(from).filter((call) => call.path === path).length;
+// Opens the panel and then the popover, and closes them, each once its account check has answered.
+async function reopen() {
+  const close = ui.renderPanel(new NodeStub("div"));
+  await settle();
+  close();
+  ui.togglePopover();
+  await settle();
+  const popover = descendants(document.body).find((node) => node.classList.contains("dl-popover"));
+  const shown = popover ? text(popover) : null;
+  ui.togglePopover();
+  return shown;
+}
+// What a job request went to.
+const jobTarget = (body) => body && [body.profile ?? null, body.farmId, body.queueId, body.storageProfileId];
+// What Job submission settings shows of the AWS profile, the farm, queue and storage profile, and
+// what Submit would send.
+function profilePanel(container) {
+  const settings = drawer(container, "Job submission settings");
+  const select = profileSelect(settings);
+  return {
+    labels: withClass(settings, "dl-label").map(text),
+    profile: select && shownOption(select),
+    disabled: select ? select.getAttribute("disabled") !== null : null,
+    notes: withClass(settings, "dl-hint").map(text),
+    shown: descendants(settings).filter((node) => node.tag === "select" && node !== select).map(shownOption),
+    loading: withClass(settings, "dl-muted").map(text),
+    account: text([...withClass(settings, "dl-meta"), ...withClass(settings, "dl-notice")][0]),
+    open: openDrawers(container).includes("Job submission settings"),
+    target: [state.farmId, state.queueId, state.storageProfileId],
+    canSubmit: Boolean(ui.canSubmit()),
+    blocker: ui.submitBlocker(),
+  };
+}
+if (scenario === "profile-select") {
+  // The AWS profile select, logged in and not, with the profiles in the AWS config files' order.
+  installDom();
+  const config = profileConfig("studio");
+  const shown = async () => {
+    await ui.loadAccount();
+    const { container } = renderedPanel();
+    const select = profileSelect(container);
+    return {
+      ...profilePanel(container),
+      options: select && optionsOf(select),
+      className: select?.className ?? null,
+      tip: withClass(drawer(container, "Job submission settings"), "dl-label")[0]?.getAttribute("data-dl-tip") ?? null,
+    };
+  };
+  result.loggedIn = await shown();
+  config.authenticationStatus.studio = "NEEDS_LOGIN";
+  result.notLoggedIn = await shown();
+  // A machine with only the default credentials.
+  config.profiles = ["(default)"];
+  config.profile = "(default)";
+  result.onlyDefault = await shown();
+  // The config can name the default credentials default, or leave it empty.
+  Object.assign(config.authenticationStatus, { default: "AUTHENTICATED", "": "AUTHENTICATED" });
+  config.profile = "default";
+  result.namedDefault = await shown();
+  config.profile = "";
+  result.emptyDefault = await shown();
+  // The config names a profile that was removed from the AWS config.
+  config.profiles = ["(default)", "studio", "render"];
+  config.profile = "old-render";
+  result.missing = await shown();
+  const { container } = renderedPanel();
+  const before = api.calls.length;
+  await chooseProfile(container, "");
+  result.missingChoseItself = cloudCalls(before, "/deadline/cloud/set-profile");
+  // The config names a profile that this machine has, but whose name the panel can't save.
+  config.unusable = ["render]1"];
+  config.profile = "render]1";
+  result.unusable = await shown();
+  // The profiles couldn't be read: the account line still names the profile.
+  config.profiles = null;
+  config.profile = "studio";
+  config.authenticationStatus.studio = "AUTHENTICATED";
+  result.unreadable = await shown();
+}
+if (scenario === "profile-switch") {
+  // Switching to render, and back to studio. Each shows its own saved farm, queue and storage
+  // profile, and nothing is saved for the farm and queue shown before.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  ui.editQueueParameter("CondaPackages", "for studio");
+  const before = api.calls.length;
+  result.before = profilePanel(container);
+  const saving = deferred();
+  api.handlers["/deadline/cloud/set-profile"] = async (body) => {
+    await saving.promise;
+    config.profile = body.profile;
+    return {};
+  };
+  const switching = chooseProfile(container, "render");
+  await settle();
+  result.whileSwitching = { ...profilePanel(container), sent: await submitAgain() };
+  saving.resolve();
+  await switching;
+  result.switched = profilePanel(container);
+  result.queueEdits = Object.keys(ui.__workflowEdits().queueEdits);
+  result.sent = (({ farmId, queueId, storageProfileId }) => [farmId, queueId, storageProfileId])(await submitAgain());
+  state.submission = null;
+  api.handlers["/deadline/cloud/set-profile"] = async (body) => {
+    config.profile = body.profile;
+    return {};
+  };
+  await chooseProfile(container, "studio");
+  result.back = profilePanel(container);
+  result.requests = cloudCalls(before, "/deadline/cloud/set-profile", "/deadline/cloud/set-defaults");
+  result.savedDefaults = config.defaults;
+  // A switch that fails says why, and the panel shows the profile the config still has.
+  const fetchApi = api.fetchApi;
+  api.fetchApi = async (path, init) =>
+    path === "/deadline/cloud/set-profile"
+      ? { ok: false, status: 502, json: async () => ({ error: "The AWS profile render isn't on this machine." }) }
+      : fetchApi.call(api, path, init);
+  await chooseProfile(container, "render");
+  api.fetchApi = fetchApi;
+  result.failed = profilePanel(container);
+  result.errors = app.toasts.filter(({ severity }) => severity === "error").map(({ detail }) => detail);
+  // The panel closes, and the note that the profile was saved goes with it.
+  await chooseProfile(container, "render");
+  result.noteBeforeClosing = profilePanel(container).notes;
+  const close = ui.renderPanel(new NodeStub("div"));
+  close();
+  result.noteAfterClosing = profilePanel(renderedPanel().container).notes;
+}
+if (scenario === "profile-same") {
+  // Choosing the profile in use changes nothing, however the config names it.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const before = api.calls.length;
+  await chooseProfile(container, "studio");
+  result.studio = { calls: cloudCalls(before, ...Object.keys(api.handlers)), panel: profilePanel(container) };
+  config.profile = "default";
+  await ui.loadAccount();
+  const fromDefault = api.calls.length;
+  await chooseProfile(container, "(default)");
+  result.named = cloudCalls(fromDefault, "/deadline/cloud/set-profile");
+}
+if (scenario === "profile-blocked") {
+  // The profile can't change while a job is submitted, or while Deadline Cloud monitor waits for
+  // the login.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const response = deferred();
+  api.handlers["/deadline/jobs"] = async (body) => {
+    await response.promise;
+    return { submissionId: body.submissionId };
+  };
+  const submitting = ui.submit();
+  await settle();
+  result.submitting = profilePanel(container);
+  const before = api.calls.length;
+  await ui.selectProfile("render");
+  result.submittingCalls = cloudCalls(before, "/deadline/cloud/set-profile");
+  response.resolve();
+  await submitting;
+  api.emit("deadline.submitted", { submissionId: state.submission.id, status: "SUBMITTED", name: "fox", jobId: "job-1" });
+  result.submitted = profilePanel(container);
+  // Log in, which waits for Deadline Cloud monitor.
+  config.authenticationStatus.studio = "NEEDS_LOGIN";
+  await ui.loadAccount();
+  const login = deferred();
+  api.handlers["/deadline/cloud/login"] = () => login.promise;
+  buttonsIn(container).find((button) => text(button) === "Log in").listeners.click();
+  await settle();
+  result.loggingIn = profilePanel(container);
+  await ui.selectProfile("render");
+  result.loggingInCalls = cloudCalls(before, "/deadline/cloud/set-profile");
+  config.authenticationStatus.studio = "AUTHENTICATED";
+  login.resolve({ message: "Logged in." });
+  await settle();
+  result.loggedIn = profilePanel(container);
+}
+if (scenario === "profile-login") {
+  // Logging in is for the AWS profile the panel shows, so a panel that's out of date doesn't log
+  // in to another.
+  installDom();
+  const config = profileConfig("studio");
+  config.authenticationStatus.studio = "NEEDS_LOGIN";
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const logIn = async () => {
+    const before = api.calls.length;
+    const toasts = app.toasts.length;
+    buttonsIn(container).find((button) => text(button) === "Log in").listeners.click();
+    await settle();
+    await settle();
+    return {
+      ...profilePanel(container),
+      sent: cloudCalls(before, "/deadline/cloud/login"),
+      checks: requestCount("/deadline/cloud/status", before),
+      toasts: app.toasts.slice(toasts).map(({ severity, detail }) => [severity, detail]),
+      refused: [...config.refused],
+    };
+  };
+  result.loggedIn = await logIn();
+  // The panel shows studio, which needs logging in again, when the config names render outside it.
+  config.authenticationStatus.studio = "NEEDS_LOGIN";
+  await ui.loadAccount();
+  result.beforeStale = profilePanel(container);
+  config.profile = "render";
+  result.stale = await logIn();
+  result.studioStatus = config.authenticationStatus.studio;
+}
+if (scenario === "profile-outside-change") {
+  // The profile changes outside the panel, such as with deadline config gui. Opening the panel or
+  // the popover checks the account again.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const count = (path, from) => api.calls.slice(from).filter((call) => call.path === path).length;
+  const opened = async (change) => {
+    change?.();
+    const before = api.calls.length;
+    const element = new NodeStub("div");
+    const close = ui.renderPanel(element);
+    await settle();
+    close();
+    return {
+      ...profilePanel(element),
+      checks: count("/deadline/cloud/status", before),
+      farmLists: count("/deadline/cloud/farms", before),
+      saves: count("/deadline/cloud/set-defaults", before),
+    };
+  };
+  result.unchanged = await opened();
+  result.changed = await opened(() => (config.profile = "render"));
+  // The popover's Submit doesn't wait for the check. A job sent for render meanwhile is refused, as
+  // the bridge refuses it, and the panel then shows studio's farm and queue.
+  config.profile = "studio";
+  const check = deferred();
+  const status = api.handlers["/deadline/cloud/status"];
+  api.handlers["/deadline/cloud/status"] = async () => {
+    const answer = await status();
+    await check.promise;
+    return answer;
+  };
+  const before = api.calls.length;
+  ui.openPopover();
+  await settle();
+  const canSubmitWhileChecking = Boolean(ui.canSubmit());
+  result.popoverChecking = { canSubmit: canSubmitWhileChecking, sent: jobTarget(await submitAgain()) };
+  check.resolve();
+  await settle();
+  await settle();
+  result.popoverChecked = {
+    target: [state.farmId, state.queueId, state.storageProfileId],
+    sent: jobTarget(await submitAgain()),
+    farmLists: count("/deadline/cloud/farms", before),
+    errors: toastsOf("error"),
+    refused: config.refused,
+    jobs: config.jobs,
+  };
+  // Opening it again, with the profile unchanged, lists no farms.
+  api.handlers["/deadline/cloud/status"] = status;
+  state.submission = null;
+  ui.togglePopover();
+  const reopened = api.calls.length;
+  ui.togglePopover();
+  await settle();
+  result.popoverReopened = {
+    checks: count("/deadline/cloud/status", reopened),
+    farmLists: count("/deadline/cloud/farms", reopened),
+    target: [state.farmId, state.queueId, state.storageProfileId],
+  };
+  // A check on opening that fails keeps the account that was logged in, and the popover, rather
+  // than opening the panel to say so.
+  ui.togglePopover();
+  app.commands = [];
+  api.handlers["/deadline/cloud/status"] = async () => api.refuse(502, { error: "The Deadline Cloud library took longer than 120 seconds." });
+  ui.togglePopover();
+  await settle();
+  result.failedRecheck = {
+    popover: descendants(document.body).some((node) => node.classList.contains("dl-popover")),
+    panelOpened: app.commands.length,
+    account: state.account?.authenticationStatus ?? null,
+    accountError: state.accountError,
+    canSubmit: Boolean(ui.canSubmit()),
+  };
+  ui.togglePopover();
+}
+if (scenario === "profile-changed-while-open") {
+  // The profile changes outside the panel while it stays open, such as with deadline config gui or
+  // in another tab. What the panel then asks for the profile before is refused, as the bridge
+  // refuses it, and the panel shows the new profile's farm and queue. Nothing is saved for either.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const before = api.calls.length;
+  const changes = async (change) => {
+    change();
+    await settle();
+    await settle();
+    return { ...profilePanel(container), errors: toastsOf("error"), warnings: toastsOf("warn") };
+  };
+  config.profile = "render";
+  result.farmChosen = await changes(() => ui.selectFarm("farm-1"));
+  // The storage profile chosen for render, after the config went back to studio.
+  config.profile = "studio";
+  result.storageChosen = await changes(() => ui.chooseStorageProfile(""));
+  config.profile = "render";
+  const sent = await submitAgain();
+  result.submitted = { ...(await changes(() => {})), sent: jobTarget(sent) };
+  result.resent = jobTarget(await submitAgain());
+  result.saves = cloudCalls(before, "/deadline/cloud/set-defaults");
+  result.refused = config.refused;
+  result.jobs = config.jobs;
+  result.savedDefaults = config.defaults;
+}
+if (scenario === "profile-switch-check-fails") {
+  // The account check after a switch fails. The profile select stays, with the profiles the switch
+  // listed, so the artist can switch back.
+  installDom();
+  profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const status = api.handlers["/deadline/cloud/status"];
+  api.handlers["/deadline/cloud/status"] = async () => api.refuse(502, { error: "The Deadline Cloud library took longer than 120 seconds." });
+  await chooseProfile(container, "render");
+  result.failed = { ...profilePanel(container), options: optionsOf(profileSelect(container)) };
+  // A check that fails again keeps them too.
+  await ui.loadAccount();
+  result.failedAgain = { ...profilePanel(container), options: optionsOf(profileSelect(container)) };
+  api.handlers["/deadline/cloud/status"] = status;
+  await chooseProfile(container, "studio");
+  result.back = profilePanel(container);
+}
+if (scenario === "profile-recheck-during-submit") {
+  // A check of the account that finds another profile ends while Submit reads the workflow. The
+  // job isn't sent with the new profile's farm and queue, whose details haven't loaded.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const reading = deferred();
+  const graphToPrompt = app.graphToPrompt;
+  app.graphToPrompt = async () => {
+    await reading.promise;
+    return graphToPrompt.call(app);
+  };
+  // Render's queue details are still loading when the workflow has been read.
+  const queueDetails = api.handlers["/deadline/cloud/queue"];
+  const loading = deferred();
+  api.handlers["/deadline/cloud/queue"] = async (body) => {
+    const answer = await queueDetails(body);
+    await loading.promise;
+    return answer;
+  };
+  const before = api.calls.length;
+  const submitting = ui.submit();
+  await settle();
+  // Opening the panel checks the account again.
+  config.profile = "render";
+  const close = ui.renderPanel(new NodeStub("div"));
+  await settle();
+  close();
+  reading.resolve();
+  await submitting;
+  app.graphToPrompt = graphToPrompt;
+  result.jobs = cloudCalls(before, "/deadline/jobs");
+  result.notes = toastsOf("info");
+  result.submitting = Boolean(state.submission);
+  result.whileLoading = profilePanel(container);
+  loading.resolve();
+  await settle();
+  api.handlers["/deadline/cloud/queue"] = queueDetails;
+  result.after = profilePanel(container);
+  result.resent = jobTarget(await submitAgain());
+}
+if (scenario === "profile-switch-overlap") {
+  // A switch fails, and while the check after it runs, the artist switches to another profile.
+  // The first switch ending doesn't end the second, whose save is still under way.
+  installDom();
+  profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const setProfile = api.handlers["/deadline/cloud/set-profile"];
+  const status = api.handlers["/deadline/cloud/status"];
+  api.handlers["/deadline/cloud/set-profile"] = async () => api.refuse(502, { error: "Couldn't write the config." });
+  const checking = deferred();
+  api.handlers["/deadline/cloud/status"] = async () => {
+    const answer = await status();
+    await checking.promise;
+    return answer;
+  };
+  const first = chooseProfile(container, "render");
+  await settle();
+  const saving = deferred();
+  api.handlers["/deadline/cloud/set-profile"] = async (body) => {
+    await saving.promise;
+    return setProfile(body);
+  };
+  api.handlers["/deadline/cloud/status"] = status;
+  const second = chooseProfile(container, "(default)");
+  await settle();
+  checking.resolve();
+  await first;
+  await settle();
+  result.whileSaving = { switching: state.switchingProfile, ...profilePanel(container) };
+  saving.resolve();
+  await second;
+  result.switched = profilePanel(container);
+  result.errors = toastsOf("error");
+}
+if (scenario === "profile-stale-refusal") {
+  // Requests sent for studio are refused after the panel has switched to render itself, or after
+  // a check already found the change. The panel shows render already, so it neither says the
+  // profile changed outside it nor checks and loads it again.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const count = (path, from) => api.calls.slice(from).filter((call) => call.path === path).length;
+  const farms = api.handlers["/deadline/cloud/farms"];
+  const release = deferred();
+  // Answers when released, with the config as it is then.
+  api.handlers["/deadline/cloud/farms"] = async (body) => {
+    await release.promise;
+    return farms(body);
+  };
+  const listing = ui.__loadFarms();
+  await settle();
+  api.handlers["/deadline/cloud/farms"] = farms;
+  await chooseProfile(container, "render");
+  const before = api.calls.length;
+  release.resolve();
+  await listing;
+  await settle();
+  result.afterSwitch = {
+    ...profilePanel(container),
+    errors: toastsOf("error"),
+    checks: count("/deadline/cloud/status", before),
+    refused: config.refused,
+  };
+  // A job for render, refused because studio was switched to outside the panel, whose news comes
+  // after a check on opening the panel found studio already.
+  let submissionId = null;
+  api.handlers["/deadline/jobs"] = async (body) => {
+    submissionId = body.submissionId;
+    return { submissionId };
+  };
+  const sent = await submitAgain();
+  config.profile = "studio";
+  const close = ui.renderPanel(new NodeStub("div"));
+  await settle();
+  close();
+  const checked = api.calls.length;
+  api.emit("deadline.submitted", {
+    submissionId,
+    name: "fox",
+    status: "FAILED",
+    error: "The AWS profile changed to studio outside the panel. Check the farm and queue it shows now, then try again.",
+    code: "profile-changed",
+  });
+  await settle();
+  result.afterJob = {
+    ...profilePanel(container),
+    sent: jobTarget(sent),
+    errors: toastsOf("error"),
+    checks: count("/deadline/cloud/status", checked),
+  };
+}
+if (scenario === "profile-switch-throws") {
+  // The check after a switch throws, such as from a bug. The select can still be used.
+  installDom();
+  profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const fetchApi = api.fetchApi;
+  api.fetchApi = async (path, init) => {
+    const response = await fetchApi.call(api, path, init);
+    if (path !== "/deadline/cloud/status") {
+      return response;
+    }
+    const answer = await response.json();
+    const broken = Object.defineProperty({ ...answer }, "profiles", {
+      get() {
+        throw new Error("Broken account");
+      },
+    });
+    return { ...response, json: async () => broken };
+  };
+  try {
+    await chooseProfile(container, "render");
+  } catch (error) {
+    result.thrown = error.message;
+  }
+  api.fetchApi = fetchApi;
+  result.switching = state.switchingProfile;
+  result.disabled = profilePanel(container).disabled;
+  await ui.loadAccount();
+  result.recovered = profilePanel(container);
+}
+if (scenario === "profile-stale-loads") {
+  // What was asked for studio before switching to render answers after the switch.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const handlers = { ...api.handlers };
+  // Answers with what the config held when the request came, once released.
+  const slow = (path) => {
+    const release = deferred();
+    api.handlers[path] = async (body) => {
+      const answer = await handlers[path](body);
+      await release.promise;
+      return answer;
+    };
+    return () => {
+      api.handlers[path] = handlers[path];
+      return release;
+    };
+  };
+  const check = slow("/deadline/cloud/status");
+  const checking = ui.loadAccount();
+  await settle();
+  const checkAnswer = check();
+  await chooseProfile(container, "render");
+  checkAnswer.resolve();
+  await checking;
+  await settle();
+  result.afterCheck = profilePanel(container);
+  // Studio's farms.
+  await chooseProfile(container, "studio");
+  const farms = slow("/deadline/cloud/farms");
+  const listing = ui.__loadFarms();
+  await settle();
+  const farmsAnswer = farms();
+  await chooseProfile(container, "render");
+  farmsAnswer.resolve();
+  await listing;
+  result.afterFarms = { ...profilePanel(container), farms: state.farms.map(({ farmId }) => farmId) };
+  // A farm chosen for studio, whose queues answer while render is saved as the profile, before
+  // render's account loads, saves nothing: not studio's farm, nor the empty one shown then.
+  await chooseProfile(container, "studio");
+  const queues = slow("/deadline/cloud/queues");
+  const before = api.calls.length;
+  const choosing = ui.selectFarm("farm-1");
+  await settle();
+  const queuesAnswer = queues();
+  const saving = deferred();
+  const setProfile = api.handlers["/deadline/cloud/set-profile"];
+  api.handlers["/deadline/cloud/set-profile"] = async (body) => {
+    await saving.promise;
+    return setProfile(body);
+  };
+  const switching = chooseProfile(container, "render");
+  await settle();
+  queuesAnswer.resolve();
+  await choosing;
+  saving.resolve();
+  await switching;
+  await settle();
+  result.afterQueues = {
+    ...profilePanel(container),
+    queues: state.queues.map(({ queueId }) => queueId),
+    saves: cloudCalls(before, "/deadline/cloud/set-defaults"),
+    savedDefaults: config.defaults,
+  };
+}
+if (scenario === "profile-recheck-cleared-storage-profile") {
+  // The storage profile saved for render is one its queue doesn't list, so the panel clears it, and
+  // Submit waits for a choice. The checks on opening the panel and the popover again find it
+  // still saved, and Submit still waits.
+  installDom();
+  const config = profileConfig("studio");
+  config.defaults.render.storageProfileId = "sp-gone";
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  await chooseProfile(container, "render");
+  result.switched = profilePanel(container);
+  const before = api.calls.length;
+  await reopen();
+  result.reopened = { ...profilePanel(container), checks: requestCount("/deadline/cloud/status", before) };
+  result.sent = jobTarget(await submitAgain());
+}
+if (scenario === "profile-recheck-unlisted-farm") {
+  // The farm saved for render isn't one it lists, so the panel clears it, and asks for a farm and
+  // a queue. The checks on opening the panel and the popover again find it still saved.
+  installDom();
+  const config = profileConfig("studio");
+  config.defaults.render = { farmId: "farm-gone", queueId: "queue-gone" };
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  await chooseProfile(container, "render");
+  result.switched = profilePanel(container);
+  const before = api.calls.length;
+  const popover = await reopen();
+  result.reopened = {
+    ...profilePanel(container),
+    popover,
+    checks: requestCount("/deadline/cloud/status", before),
+    farmLists: requestCount("/deadline/cloud/farms", before),
+  };
+}
+if (scenario === "profile-recheck-while-listing") {
+  // Opening the popover finds render, switched to outside the panel, and lists its farms. The
+  // panel, and the popover again, open while they load.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const farms = api.handlers["/deadline/cloud/farms"];
+  const release = deferred();
+  api.handlers["/deadline/cloud/farms"] = async (body) => {
+    await release.promise;
+    return farms(body);
+  };
+  config.profile = "render";
+  const before = api.calls.length;
+  ui.togglePopover();
+  await settle();
+  const close = ui.renderPanel(new NodeStub("div"));
+  await settle();
+  ui.togglePopover();
+  ui.togglePopover();
+  await settle();
+  release.resolve();
+  await settle();
+  await settle();
+  close();
+  ui.togglePopover();
+  const counts = (from) =>
+    Object.fromEntries(
+      ["status", "farms", "queues", "queue"].map((command) => [command, requestCount(`/deadline/cloud/${command}`, from)])
+    );
+  result.listed = { ...profilePanel(container), requests: counts(before) };
+  // Once they've loaded, opening the panel checks the account again.
+  const loaded = api.calls.length;
+  await reopen();
+  result.reopened = counts(loaded);
+}
+if (scenario === "profile-recheck-during-last-load") {
+  // Opening the popover finds render, switched to outside the panel, and loads its farms, queues
+  // and queue details. While the queue details load, studio is switched back to outside the panel,
+  // and the panel opens.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const queue = api.handlers["/deadline/cloud/queue"];
+  const release = deferred();
+  api.handlers["/deadline/cloud/queue"] = async (body) => {
+    // The bridge reads the config as it starts, and the answer comes later.
+    const answer = await queue(body);
+    await release.promise;
+    return answer;
+  };
+  config.profile = "render";
+  ui.togglePopover();
+  await settle();
+  ui.togglePopover();
+  config.profile = "studio";
+  const opened = api.calls.length;
+  const close = ui.renderPanel(new NodeStub("div"));
+  await settle();
+  result.whileLoading = { profile: state.profile, checks: requestCount("/deadline/cloud/status", opened) };
+  release.resolve();
+  await settle();
+  await settle();
+  close();
+  result.loaded = {
+    ...profilePanel(container),
+    checks: requestCount("/deadline/cloud/status", opened),
+    farmLists: requestCount("/deadline/cloud/farms", opened),
+    errors: toastsOf("error"),
+    refused: [...config.refused],
+  };
+  result.sent = jobTarget(await submitAgain());
+  result.jobs = config.jobs;
+}
+if (scenario === "profile-changed-during-its-check") {
+  // A refusal starts a check, which finds render. Then (default) is switched to outside the panel,
+  // so render's farms are refused too. A refusal of what was asked for studio before the first
+  // check comes while it's under way.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const queue = api.handlers["/deadline/cloud/queue"];
+  const answerQueue = deferred();
+  api.handlers["/deadline/cloud/queue"] = async (body) => {
+    await answerQueue.promise;
+    return queue(body);
+  };
+  const status = api.handlers["/deadline/cloud/status"];
+  const answerStatus = deferred();
+  api.handlers["/deadline/cloud/status"] = async () => {
+    const answer = await status();
+    await answerStatus.promise;
+    return answer;
+  };
+  const before = api.calls.length;
+  const loadingQueue = ui.__loadQueue();
+  config.profile = "render";
+  await ui.__loadFarms();
+  await settle();
+  // The first check has read the config, which names render, and waits to answer.
+  answerQueue.resolve();
+  await loadingQueue;
+  await settle();
+  result.whileChecking = { errors: toastsOf("error"), refused: [...config.refused] };
+  config.profile = "(default)";
+  answerStatus.resolve();
+  for (let i = 0; i < 4; i++) {
+    await settle();
+  }
+  result.checked = {
+    ...profilePanel(container),
+    errors: toastsOf("error"),
+    refused: config.refused,
+    checks: requestCount("/deadline/cloud/status", before),
+  };
+}
+if (scenario === "profile-refused-during-a-check") {
+  // Opening the popover finds render, switched to outside the panel. While it loads render's
+  // queue, (default) is switched to outside the panel, so the queue is refused, and a newer check
+  // starts as the first one ends. The panel opens while the newer one reads the config.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const queue = api.handlers["/deadline/cloud/queue"];
+  api.handlers["/deadline/cloud/queue"] = async (body) => {
+    if (body.profile === "render") {
+      config.profile = "(default)";
+    }
+    return queue(body);
+  };
+  const status = api.handlers["/deadline/cloud/status"];
+  const answerStatus = deferred();
+  api.handlers["/deadline/cloud/status"] = async () => {
+    const answer = await status();
+    if (config.profile === "(default)") {
+      await answerStatus.promise;
+    }
+    return answer;
+  };
+  config.profile = "render";
+  const before = api.calls.length;
+  ui.togglePopover();
+  await settle();
+  ui.togglePopover();
+  const opened = api.calls.length;
+  const close = ui.renderPanel(new NodeStub("div"));
+  await settle();
+  result.whileChecking = { checking: state.checkingAccount, checks: requestCount("/deadline/cloud/status", opened) };
+  answerStatus.resolve();
+  for (let i = 0; i < 4; i++) {
+    await settle();
+  }
+  close();
+  result.checked = {
+    ...profilePanel(container),
+    errors: toastsOf("error"),
+    refused: config.refused,
+    checks: requestCount("/deadline/cloud/status", before),
+    farmLists: requestCount("/deadline/cloud/farms", before),
+  };
+}
+if (scenario === "profile-relist-while-submitting") {
+  // Check again lists the same farm and queue again while Submit reads the workflow, and loads the
+  // queue's details again. Nothing changed, so the job is sent.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const reading = deferred();
+  const graphToPrompt = app.graphToPrompt;
+  app.graphToPrompt = async () => {
+    await reading.promise;
+    return graphToPrompt.call(app);
+  };
+  const before = api.calls.length;
+  const submitting = ui.submit();
+  await settle();
+  await ui.loadAccount();
+  reading.resolve();
+  await submitting;
+  app.graphToPrompt = graphToPrompt;
+  result.queueLoads = requestCount("/deadline/cloud/queue", before);
+  result.jobs = config.jobs;
+  result.notes = toastsOf("info");
+}
+if (scenario === "profile-queued-saves-refused") {
+  // Saves of the storage profile that wait their turn behind a slow one, and are refused.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const setDefaults = api.handlers["/deadline/cloud/set-defaults"];
+  // What the next save waits for before the config is read.
+  let gate = null;
+  api.handlers["/deadline/cloud/set-defaults"] = async (body) => {
+    const waiting = gate;
+    gate = null;
+    await waiting?.promise;
+    return setDefaults(body);
+  };
+  const refusals = async (slow) => {
+    const from = api.calls.length;
+    slow.resolve();
+    for (let i = 0; i < 5; i++) await settle();
+    return {
+      ...profilePanel(container),
+      errors: toastsOf("error"),
+      warnings: toastsOf("warn"),
+      requests: api.calls.slice(from).map(({ path, body }) => [path.split("/").at(-1), body.profile ?? null]),
+    };
+  };
+  // A save for studio waits behind a slow one. Opening the panel finds render, switched to outside
+  // the panel, and the artist chooses None as render's storage profile. Then both saves for studio
+  // are refused, for the profile the panel has left.
+  const slow = (gate = deferred());
+  ui.chooseStorageProfile("");
+  ui.chooseStorageProfile("sp-1");
+  config.profile = "render";
+  await reopen();
+  result.found = profilePanel(container);
+  ui.chooseStorageProfile("");
+  result.stale = await refusals(slow);
+  result.refused = config.refused.splice(0);
+  result.savedDefaults = structuredClone(config.defaults);
+  // A save for render waits behind a slow one, while studio is switched to outside the panel, which
+  // stays open. The first refusal is news. The second is for the profile the panel has left by then.
+  const slowAgain = (gate = deferred());
+  ui.chooseStorageProfile("sp-2");
+  ui.chooseStorageProfile("");
+  config.profile = "studio";
+  result.current = await refusals(slowAgain);
+  result.refusedAgain = config.refused;
+}
+if (scenario === "profile-changed-during-switch") {
+  // The artist switches to render. Right after the switch's account check reads the config,
+  // (default) is switched to outside the panel, so render's farms are refused.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const status = api.handlers["/deadline/cloud/status"];
+  api.handlers["/deadline/cloud/status"] = async () => {
+    const answer = await status();
+    if (config.profile === "render") {
+      config.profile = "(default)";
+    }
+    return answer;
+  };
+  const before = api.calls.length;
+  await chooseProfile(container, "render");
+  for (let i = 0; i < 3; i++) await settle();
+  result.switched = {
+    ...profilePanel(container),
+    errors: toastsOf("error"),
+    checks: requestCount("/deadline/cloud/status", before),
+    refused: config.refused,
+  };
+}
+if (scenario === "profile-stale-refusal-during-switch") {
+  // Studio's farms are refused while the panel switches to render: the config names render by
+  // then, and the switch is still saving it. The panel is loading render already.
+  installDom();
+  const config = profileConfig("studio");
+  await ui.loadAccount();
+  const { container } = renderedPanel();
+  const farms = api.handlers["/deadline/cloud/farms"];
+  const listed = deferred();
+  api.handlers["/deadline/cloud/farms"] = async (body) => {
+    await listed.promise;
+    return farms(body);
+  };
+  const listing = ui.__loadFarms();
+  await settle();
+  api.handlers["/deadline/cloud/farms"] = farms;
+  const saved = deferred();
+  api.handlers["/deadline/cloud/set-profile"] = async (body) => {
+    config.profile = body.profile;
+    await saved.promise;
+    return { profiles: config.profiles };
+  };
+  const before = api.calls.length;
+  const switching = chooseProfile(container, "render");
+  await settle();
+  listed.resolve();
+  await listing;
+  await settle();
+  result.whileSwitching = { switching: state.switchingProfile, refused: [...config.refused], errors: toastsOf("error") };
+  saved.resolve();
+  await switching;
+  await settle();
+  result.switched = {
+    ...profilePanel(container),
+    errors: toastsOf("error"),
+    checks: requestCount("/deadline/cloud/status", before),
+  };
 }
 // Exits once the result is written. Node writes to a pipe asynchronously on macOS, so exiting
 // straight away would cut off a long result, such as a request with 5,000 files.

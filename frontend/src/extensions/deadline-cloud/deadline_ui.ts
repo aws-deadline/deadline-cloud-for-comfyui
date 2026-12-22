@@ -10,7 +10,14 @@ type ParameterValue = string | number | boolean;
 
 interface Account {
   authenticationStatus: string;
+  // The AWS profile that the Deadline Cloud config names, such as "(default)".
   profile?: string;
+  // This machine's AWS profiles to choose from, "(default)" first and then in the AWS config files'
+  // order, or null when they couldn't be read.
+  profiles?: string[] | null;
+  // Whether this machine has the profile, but its name can't be saved in the config, so it isn't
+  // one of the profiles.
+  profileNameUnusable?: boolean;
   farmId?: string;
   queueId?: string;
   storageProfileId?: string;
@@ -131,6 +138,8 @@ interface Confirmation {
 interface Submission {
   id: string;
   starting: boolean;
+  // The AWS profile's generation the job was sent for. A refusal for an earlier one is old news.
+  generation?: number;
   message?: string;
   name?: string;
   stage?: string;
@@ -157,6 +166,8 @@ interface SubmissionEvent {
   status?: "SUBMITTED" | "FAILED" | "CANCELED";
   jobId?: string;
   error?: string;
+  // PROFILE_CHANGED when nothing was submitted because the config names another AWS profile.
+  code?: string;
   // A job that was created although the submission didn't finish, or may have been.
   warning?: string;
 }
@@ -294,6 +305,19 @@ const SAVED_SETTINGS = ["targetTaskRunStatus", ...Object.keys(NUMBER_SETTINGS)];
 // The most host requirements, and values of them, that a workflow can load.
 const SAVED_HOST_LIMIT = 50;
 const CHECKING_MESSAGE = "Checking your Deadline Cloud credentials…";
+// The AWS profile list's entry for the default credentials, which follow AWS_PROFILE. The config can
+// also name them "" or default.
+const DEFAULT_PROFILE = "(default)";
+const PROFILE_HELP =
+  "The AWS profile to use. The Deadline Cloud CLI and the other submitters on this machine use it too.";
+const PROFILE_SAVED =
+  "Saved as your default. The Deadline Cloud CLI and other submitters on this machine use it too.";
+const PROFILE_WAITS = "You can switch profiles when the submission ends.";
+// The routes' error code when the config names another AWS profile than the panel shows, such as
+// after deadline config gui switched it while the panel was open.
+const PROFILE_CHANGED = "profile-changed";
+const FARM_HELP = "The Deadline Cloud farm to submit to.";
+const QUEUE_HELP = "The queue in this farm that runs the job.";
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -322,6 +346,18 @@ export function toast(severity: ToastMessage["severity"], detail: string, life =
 interface State {
   account: Account | null;
   accountError: string | null;
+  // Whether the account is being checked, or the farms and queues that the check lists are loading.
+  checkingAccount: boolean;
+  // The AWS profile that the last account check found in the config, as the config names it, which
+  // the farm and queue shown are for, and the profiles it listed, or null when they couldn't be
+  // read. Requests for the farm and queue name the profile, and the server refuses them when the
+  // config names another one by then.
+  profile: string | null;
+  profiles: string[] | null;
+  // The AWS profile chosen in the panel, until it's saved and its farms and queues have loaded.
+  switchingProfile: string | null;
+  // Whether the panel saved the AWS profile it switched to, which it says until the next switch.
+  profileSaved: boolean;
   loggingIn: boolean;
   farms: Farm[] | null;
   queues: Queue[] | null;
@@ -358,6 +394,11 @@ interface State {
 const state: State = {
   account: null,
   accountError: null,
+  checkingAccount: false,
+  profile: null,
+  profiles: null,
+  switchingProfile: null,
+  profileSaved: false,
   loggingIn: false,
   farms: null,
   queues: null,
@@ -415,22 +456,24 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// An error from a /deadline route, with its HTTP status.
+// An error from a /deadline route, with its HTTP status, and the code of one the panel acts on.
 class RouteError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    readonly code?: string
   ) {
     super(message);
   }
 }
 
-async function errorMessage(response: Response): Promise<string> {
+async function routeError(response: Response): Promise<RouteError> {
   try {
-    return (await response.json()).error ?? `The server returned ${response.status}.`;
+    const { error, code } = await response.json();
+    return new RouteError(error ?? `The server returned ${response.status}.`, response.status, code);
   } catch {
     // Not JSON, for example a 404 from an older server.
-    return `The server returned ${response.status}.`;
+    return new RouteError(`The server returned ${response.status}.`, response.status);
   }
 }
 
@@ -447,13 +490,39 @@ async function postJson<T>(path: string, body?: object): Promise<T> {
     throw new Error(`Couldn't reach the ComfyUI server: ${messageOf(error)}`);
   }
   if (!response.ok) {
-    throw new RouteError(await errorMessage(response), response.status);
+    throw await routeError(response);
   }
   return response.json() as Promise<T>;
 }
 
 function cloud<T>(command: string, body?: object): Promise<T> {
   return postJson<T>(`/deadline/cloud/${command}`, body);
+}
+
+// A request for the farm and queue of the AWS profile the panel shows, which it names.
+function forProfile(body: object = {}): object {
+  return { ...body, profile: state.profile ?? undefined };
+}
+
+// Runs a bridge command for the AWS profile that body names. When the config names another one by
+// then, the bridge does nothing, and the panel checks the account again to show the new profile.
+// A refusal of a request sent for the profile before a switch, or before a check that already found
+// the change, is ignored: the panel shows the new profile already. generation is the profile's when
+// body was made, such as for a save that waits for the ones before it.
+async function profileCloud<T>(command: string, body: object, generation = profileGeneration): Promise<T> {
+  try {
+    return await cloud<T>(command, body);
+  } catch (error) {
+    if (refusedForProfile(error) && generation === profileGeneration) {
+      profileChanged(messageOf(error));
+    }
+    throw error;
+  }
+}
+
+// Whether a request was refused because the config names another AWS profile.
+function refusedForProfile(error: unknown): boolean {
+  return error instanceof RouteError && error.code === PROFILE_CHANGED;
 }
 
 // The workflow in both formats, as the routes take it.
@@ -493,35 +562,75 @@ function workflowTab(): string {
 // ---------------------------------------------------------------------------------------------
 // Loading
 
-let accountLoad: Promise<void> | null = null;
+// Each account check, so only the latest one's answer shows.
+let accountRequest = 0;
+// Each change of AWS profile, so that the farms and queues listed for the profile before, and its
+// farm and queue chosen while they loaded, don't come back or get saved for the new one.
+let profileGeneration = 0;
 
 // Where the farm, queue, storage profile and queue parameters show: Job submission settings, and
 // Submit.
 const TARGET_SECTIONS: SectionName[] = ["submission", "submit"];
 
-export function loadAccount(force = false) {
-  if (accountLoad && !force) {
-    return accountLoad;
+// Checks the account and lists its farms and queues again, such as for Check again.
+export function loadAccount() {
+  return checkAccount(true);
+}
+
+// Whether the panel or the popover opened while a check was under way, which then checks again.
+let recheckPending = false;
+
+// Each time the panel or the popover opens, the account is checked again: the AWS profile may have
+// changed outside the panel, such as with deadline config gui. The farms are listed again only for
+// another profile, or when they aren't listed yet. Submit doesn't wait for it: the server refuses a
+// job for another profile than the config names.
+function recheckAccount() {
+  // A switch of profile reads the config once it has saved the profile, and lists the farms and
+  // queues.
+  if (state.switchingProfile !== null) {
+    return;
   }
-  accountLoad = (async () => {
+  // A check under way lists the farms and queues if they need it, which can take minutes, and it
+  // may have read the config before it changed. It checks again once they've loaded.
+  if (state.checkingAccount) {
+    recheckPending = true;
+    return;
+  }
+  checkAccount(false);
+}
+
+// relist lists the farms and queues again even when the AWS profile didn't change.
+function checkAccount(relist: boolean): Promise<void> {
+  const request = ++accountRequest;
+  // This check reads the config after the panel or the popover opened.
+  recheckPending = false;
+  return (async () => {
+    state.checkingAccount = true;
     state.accountError = null;
-    refresh("submission");
+    refresh(...TARGET_SECTIONS);
+    let account: Account | null = null;
+    let failure = "";
     try {
-      const account = await cloud<Account>("status");
-      state.account = account;
-      state.farmId ||= account.farmId ?? "";
-      state.queueId ||= account.queueId ?? "";
-      // Only fills in a profile nobody chose. None, which the artist chose, stays None.
-      if (state.storageProfileId === null && account.storageProfileId) {
-        state.storageProfileId = account.storageProfileId;
-      }
-      if (!state.settings.jobAttachmentsFileSystem && account.jobAttachmentsFileSystem) {
-        state.settings.jobAttachmentsFileSystem = account.jobAttachmentsFileSystem;
-      }
+      account = await cloud<Account>("status");
     } catch (error) {
-      // A failed check leaves no account to submit with, rather than the last one that worked.
+      failure = messageOf(error);
+    }
+    // A newer check shows its own account. Switching the AWS profile counts as one, so a check
+    // that started before can't bring back the profile before's farm and queue.
+    if (request !== accountRequest) {
+      return;
+    }
+    if (account) {
+      showAccount(account, relist);
+    } else if (!relist && state.account?.authenticationStatus === "AUTHENTICATED") {
+      // A check on opening that fails, such as one that timed out, keeps the account that was
+      // logged in, so the popover stays. What the artist does next asks the server again, which
+      // says what's wrong.
+    } else {
+      // A failed check leaves no account to submit with, rather than the last one that worked. The
+      // profiles stay, so another one can still be chosen.
       state.account = null;
-      state.accountError = messageOf(error);
+      state.accountError = failure;
     }
     refresh();
     // The popover is for submitting. Logging in, or fixing the credentials, happens in the panel.
@@ -529,17 +638,82 @@ export function loadAccount(force = false) {
       closePopover();
       openPanel();
     }
-    if (state.account?.authenticationStatus === "AUTHENTICATED") {
+    // A profile that isn't on this machine has no farms to choose until another is.
+    const authenticated = state.account?.authenticationStatus === "AUTHENTICATED" && !profileMissing();
+    if (authenticated && (relist || !farmsListed())) {
       await loadFarms();
     }
-  })();
-  return accountLoad;
+  })().finally(() => {
+    // The check lasts until the farms, queues and queue details it lists have loaded too, so that
+    // opening the panel or the popover meanwhile doesn't check and list them all again. It checks
+    // again instead, once they've loaded. A newer check, and a switch, which starts one, end their
+    // own.
+    if (request === accountRequest) {
+      state.checkingAccount = false;
+      if (recheckPending) {
+        recheckPending = false;
+        recheckAccount();
+      }
+    }
+  });
+}
+
+// Shows an account check's answer. When the config names another AWS profile than the last check
+// found, the farm and queue shown were that profile's, so the new profile's own defaults replace
+// them. relist is whether the check lists the farms and queues again.
+function showAccount(account: Account, relist: boolean) {
+  const profile = typeof account.profile === "string" ? account.profile : null;
+  if (profile !== null && state.profile !== null && profile !== state.profile) {
+    forgetTarget();
+    state.profileSaved = false;
+  }
+  state.profile = profile ?? state.profile;
+  state.profiles = Array.isArray(account.profiles) ? account.profiles : null;
+  state.account = account;
+  // The account's farm, queue and storage profile only fill in what's empty when the farms aren't
+  // listed yet, such as on the first check or for another profile, or are listed again: listing
+  // them checks them. A check on opening would otherwise bring back a default that the lists
+  // cleared, such as a farm that isn't listed, or a storage profile that the queue doesn't list.
+  if (relist || !farmsListed()) {
+    state.farmId ||= account.farmId ?? "";
+    state.queueId ||= account.queueId ?? "";
+    // Only fills in a profile nobody chose. None, which the artist chose, stays None.
+    if (state.storageProfileId === null && account.storageProfileId) {
+      state.storageProfileId = account.storageProfileId;
+    }
+  }
+  if (!state.settings.jobAttachmentsFileSystem && account.jobAttachmentsFileSystem) {
+    state.settings.jobAttachmentsFileSystem = account.jobAttachmentsFileSystem;
+  }
+}
+
+// Whether the farms are listed, so a check on opening needn't list them again.
+function farmsListed(): boolean {
+  return state.farms !== null && !state.cloudError;
+}
+
+// Forgets the farm and queue, their lists and what came from them, for another AWS profile. Nothing
+// is saved, so the config keeps them for the profile they were chosen for.
+function forgetTarget() {
+  profileGeneration++;
+  state.farmId = "";
+  state.queueId = "";
+  state.farms = null;
+  state.queues = null;
+  state.cloudError = null;
+  forgetQueue();
 }
 
 async function loadFarms() {
+  const generation = profileGeneration;
   state.cloudError = null;
   try {
-    state.farms = (await cloud<{ farms: Farm[] }>("farms")).farms;
+    const { farms } = await profileCloud<{ farms: Farm[] }>("farms", forProfile());
+    // The farms of the AWS profile before a switch.
+    if (generation !== profileGeneration) {
+      return;
+    }
+    state.farms = farms;
     // A default farm that isn't listed can't be shown as chosen, so it isn't submitted to.
     if (state.farmId && !state.farms.some((farm) => farm.farmId === state.farmId)) {
       state.farmId = "";
@@ -547,6 +721,9 @@ async function loadFarms() {
       forgetQueue();
     }
   } catch (error) {
+    if (generation !== profileGeneration) {
+      return;
+    }
     state.cloudError = messageOf(error);
   }
   refresh(...TARGET_SECTIONS);
@@ -592,6 +769,10 @@ function forgetQueue() {
 
 async function loadQueues() {
   const farmId = state.farmId;
+  const generation = profileGeneration;
+  // Whether the answer is for the chosen farm, of the AWS profile in use. Each request runs its own
+  // bridge, so an earlier farm's answer can come last, and another profile can have the same farm.
+  const current = () => state.farmId === farmId && generation === profileGeneration;
   state.queues = null;
   // The details of a queue from before are no use until this farm's queues are listed again.
   queueRequest++;
@@ -600,9 +781,11 @@ async function loadQueues() {
   state.queueError = null;
   refresh(...TARGET_SECTIONS);
   try {
-    const { queues } = await cloud<{ queues: Queue[] }>("queues", { farmId, region: farmRegion(farmId) });
-    // Each request runs its own bridge, so an earlier farm's answer can come last.
-    if (state.farmId !== farmId) {
+    const { queues } = await profileCloud<{ queues: Queue[] }>(
+      "queues",
+      forProfile({ farmId, region: farmRegion(farmId) })
+    );
+    if (!current()) {
       return;
     }
     state.queues = queues;
@@ -612,7 +795,7 @@ async function loadQueues() {
       forgetQueue();
     }
   } catch (error) {
-    if (state.farmId !== farmId) {
+    if (!current()) {
       return;
     }
     state.cloudError = messageOf(error);
@@ -636,7 +819,10 @@ async function loadQueue() {
   state.queueError = null;
   refresh(...TARGET_SECTIONS);
   try {
-    const queue = await cloud<QueueDetails>("queue", { farmId, queueId, region: farmRegion(farmId) });
+    const queue = await profileCloud<QueueDetails>(
+      "queue",
+      forProfile({ farmId, queueId, region: farmRegion(farmId) })
+    );
     if (!current()) {
       return;
     }
@@ -657,21 +843,28 @@ async function loadQueue() {
   refresh(...TARGET_SECTIONS);
 }
 
-// The artist chose a farm in the Farm select.
+// The artist chose a farm in the Farm select. It's saved as the default once its queues are listed,
+// unless the AWS profile changed meanwhile: the farm would then be saved for the new profile.
 export async function selectFarm(farmId: string) {
+  const generation = profileGeneration;
   state.farmId = farmId;
   state.queueId = "";
   forgetQueue();
   await loadQueues();
-  saveDefaults();
+  if (generation === profileGeneration) {
+    saveDefaults();
+  }
 }
 
 // The artist chose a queue in the Queue select.
 export async function selectQueue(queueId: string) {
+  const generation = profileGeneration;
   state.queueId = queueId;
   forgetQueue();
   await loadQueue();
-  saveDefaults();
+  if (generation === profileGeneration) {
+    saveDefaults();
+  }
 }
 
 // The artist chose a storage profile, or None, which is "" or NO_STORAGE_PROFILE.
@@ -682,16 +875,128 @@ export function chooseStorageProfile(value: string) {
   saveDefaults();
 }
 
+// This tab's changes to the Deadline Cloud config, one after another. Each runs a bridge that reads
+// the whole config and writes all of it back, so two at once could undo each other, such as a farm
+// saved while the AWS profile is switched. Writes from other tabs, the Deadline Cloud CLI or other
+// submitters aren't ordered with these, and the last one wins. The bridge still never saves a farm
+// or queue for another profile than the one it was chosen for.
+let configWrites: Promise<unknown> = Promise.resolve();
+
+function writeConfig<T>(write: () => Promise<T>): Promise<T> {
+  const written = configWrites.then(write);
+  configWrites = written.catch(() => undefined);
+  return written;
+}
+
 async function saveDefaults() {
+  // For the AWS profile shown now, which the server checks the config still names when it saves.
+  // If a check finds another profile while the save waits its turn, its refusal is old news.
+  const generation = profileGeneration;
+  const body = forProfile({
+    farmId: state.farmId,
+    region: farmRegion(state.farmId),
+    queueId: state.queueId,
+    storageProfileId: state.storageProfileId ?? "",
+  });
   try {
-    await cloud("set-defaults", {
-      farmId: state.farmId,
-      region: farmRegion(state.farmId),
-      queueId: state.queueId,
-      storageProfileId: state.storageProfileId ?? "",
-    });
+    await writeConfig(() => profileCloud("set-defaults", body, generation));
   } catch (error) {
-    toast("warn", `Couldn't save the farm and queue as your defaults: ${messageOf(error)}`);
+    // profileChanged says why, and shows the new profile.
+    if (!refusedForProfile(error)) {
+      toast("warn", `Couldn't save the farm and queue as your defaults: ${messageOf(error)}`);
+    }
+  }
+}
+
+// The server refused a request because the config names another AWS profile than the panel shows,
+// such as after deadline config gui switched it. Nothing was listed, saved or submitted. The farm
+// and queue shown are the other profile's, so they're forgotten, and the check shows the new
+// profile's own. During a switch in the panel too: what the switch asks for is refused when the
+// config changed again after it was saved. And during this check: what it lists is refused when
+// the config changed again after it read it. Requests from before are for an earlier generation,
+// which forgetTarget ends, so their refusals, such as others refused at the same time, don't get
+// here.
+function profileChanged(message?: string) {
+  if (message) {
+    toast("error", message, 10000);
+  }
+  forgetTarget();
+  state.profileSaved = false;
+  refresh();
+  loadAccount();
+}
+
+// The AWS profile's entry in the profile list. The config can name the default credentials "",
+// default or (default).
+function profileOption(profile: string): string {
+  return profile === "" || profile === "default" ? DEFAULT_PROFILE : profile;
+}
+
+// Whether the config names an AWS profile that this machine doesn't have, such as one removed from
+// its AWS config file. Not while another is being switched to.
+function profileMissing(): boolean {
+  return (
+    state.account !== null &&
+    state.switchingProfile === null &&
+    state.profile !== null &&
+    state.profiles !== null &&
+    !state.profiles.includes(profileOption(state.profile))
+  );
+}
+
+// Whether the artist can choose another AWS profile: not while one is being switched to, a job is
+// submitted, or Deadline Cloud monitor waits for the login.
+function canSwitchProfile(): boolean {
+  return state.switchingProfile === null && !state.submission && !state.loggingIn;
+}
+
+// Each switch of AWS profile in the panel, so only the latest one ends the switching.
+let profileSwitch = 0;
+
+// The artist chose an AWS profile. It's saved as the default right away, as the farm and queue are,
+// and the panel then shows the farm, queue and storage profile that the config keeps for it.
+// Nothing is saved for the farm and queue shown before, which stay the other profile's.
+export async function selectProfile(profile: string) {
+  const current = state.profile === null ? null : profileOption(state.profile);
+  if (!canSwitchProfile() || !state.profiles?.includes(profile) || profile === current) {
+    // The select goes back to the profile in use.
+    refresh("submission");
+    return;
+  }
+  // An account check under way is the profile before's.
+  accountRequest++;
+  const switching = ++profileSwitch;
+  state.switchingProfile = profile;
+  state.profileSaved = false;
+  forgetTarget();
+  state.account = null;
+  state.accountError = null;
+  refresh();
+  try {
+    let saved: { profiles?: string[] | null };
+    try {
+      saved = await writeConfig(() => cloud<{ profiles?: string[] | null }>("set-profile", { profile }));
+    } catch (error) {
+      state.switchingProfile = null;
+      toast("error", `Couldn't switch to the AWS profile ${profile}: ${messageOf(error)}`, 10000);
+      // The check says which profile the config has, and shows its farm and queue again.
+      await loadAccount();
+      return;
+    }
+    // The profiles as the switch found them, so another can be chosen even if the check fails.
+    if (Array.isArray(saved?.profiles)) {
+      state.profiles = saved.profiles;
+    }
+    state.profile = profile;
+    state.profileSaved = true;
+    await loadAccount();
+  } finally {
+    // Even when the check throws, the select can be used again, unless another switch started
+    // after a failed one, which ends that switch itself.
+    if (switching === profileSwitch) {
+      state.switchingProfile = null;
+      refresh(...TARGET_SECTIONS);
+    }
   }
 }
 
@@ -699,13 +1004,13 @@ async function login() {
   state.loggingIn = true;
   refresh("submission");
   try {
-    await cloud("login");
+    await cloud("login", forProfile());
     toast("success", "Logged in to Deadline Cloud.");
   } catch (error) {
     toast("error", messageOf(error), 10000);
   }
   state.loggingIn = false;
-  await loadAccount(true);
+  await loadAccount();
 }
 
 // Identifies what runs: the API workflow and its name.
@@ -1134,6 +1439,8 @@ function shownStorageProfileId(): string {
 export function canSubmit(): boolean {
   return (
     state.account?.authenticationStatus === "AUTHENTICATED" &&
+    state.switchingProfile === null &&
+    !profileMissing() &&
     targetShown() &&
     queueDetailsLoaded() &&
     !storageProfileUnresolved() &&
@@ -1146,10 +1453,12 @@ export function canSubmit(): boolean {
 }
 
 // Whether the account check ended in anything but logged in: not logged in, logging in,
-// credentials that don't work, or a check that failed. Not while it's checking.
+// credentials that don't work, an AWS profile that isn't on this machine, or a check that failed.
+// Not while it's checking.
 function accountNeedsAttention(): boolean {
   return (
     Boolean(state.accountError) ||
+    profileMissing() ||
     (state.account !== null && state.account.authenticationStatus !== "AUTHENTICATED")
   );
 }
@@ -1159,6 +1468,9 @@ function accountNeedsAttention(): boolean {
 export function submitBlocker(): string | null {
   if (state.submission) {
     return null;
+  }
+  if (profileMissing()) {
+    return "Choose an AWS profile to submit.";
   }
   if (state.account?.authenticationStatus !== "AUTHENTICATED") {
     if (state.accountError || (state.account && state.account.authenticationStatus !== "NEEDS_LOGIN")) {
@@ -1266,24 +1578,54 @@ function newSubmissionId() {
 
 const CREATING_MESSAGE = "Creating the job bundle…";
 
+// What a job goes to, as Submit was clicked: the AWS profile, the farm, its region, the queue, the
+// queue whose details are loaded, and the storage profile. Details loaded again for the same queue
+// are another object, so they're compared by the queue they're for.
+function submitTarget() {
+  return {
+    generation: profileGeneration,
+    profile: state.profile,
+    farmId: state.farmId,
+    region: farmRegion(state.farmId),
+    queueId: state.queueId,
+    queueKey: state.queueKey,
+    storageProfileId: shownStorageProfileId(),
+  };
+}
+
+function sameTarget(a: ReturnType<typeof submitTarget>, b: ReturnType<typeof submitTarget>) {
+  return (Object.keys(a) as (keyof typeof a)[]).every((key) => a[key] === b[key]);
+}
+
 export async function submit() {
   if (!canSubmit()) {
     return;
   }
   const id = newSubmissionId();
-  state.submission = { id, starting: true, message: CREATING_MESSAGE };
+  state.submission = { id, starting: true, message: CREATING_MESSAGE, generation: profileGeneration };
   // A submit that fails or is canceled leaves no row for the job before.
   state.submitted = null;
-  refresh("submit");
+  refresh(...TARGET_SECTIONS);
+  const target = submitTarget();
   let body: WorkflowBody | null = null;
   try {
     body = await plannedWorkflow();
   } catch (error) {
     toast("error", `Couldn't convert the workflow to API format: ${messageOf(error)}`, 10000);
   }
+  // A check of the account that ended meanwhile can show another AWS profile's farm and queue,
+  // whose storage profile and queue parameters haven't loaded yet.
+  if (body && !sameTarget(target, submitTarget())) {
+    toast(
+      "info",
+      "The AWS profile, farm or queue changed while the job was read. Check them, then submit again.",
+      8000
+    );
+    body = null;
+  }
   if (!body) {
     state.submission = null;
-    refresh("submit");
+    refresh(...TARGET_SECTIONS);
     return;
   }
   // Built right after the check, from the plan of this same workflow.
@@ -1296,10 +1638,12 @@ export async function submit() {
       submissionId: id,
       // The server sends this submission's events to this tab only.
       clientId: api.clientId,
-      farmId: state.farmId,
-      region: farmRegion(state.farmId),
-      queueId: state.queueId,
-      storageProfileId: shownStorageProfileId(),
+      // The server submits nothing when the config names another AWS profile by then.
+      profile: target.profile ?? undefined,
+      farmId: target.farmId,
+      region: target.region,
+      queueId: target.queueId,
+      storageProfileId: target.storageProfileId,
       ...request,
     });
     saveInWorkflow(saved, tab);
@@ -1322,7 +1666,7 @@ export async function submit() {
     }
     toast("error", messageOf(error), 10000);
   }
-  refresh("submit");
+  refresh(...TARGET_SECTIONS);
 }
 
 async function answerConfirmation(accept: boolean) {
@@ -1393,6 +1737,7 @@ export function listenForSubmissions() {
   });
   api.addEventListener<SubmissionEvent>("deadline.submitted", ({ detail }) => {
     const ours = detail.submissionId === state.submission?.id;
+    const generation = ours ? state.submission?.generation : undefined;
     if (detail.status === "SUBMITTED") {
       if (detail.warning) {
         toast("warn", `Submitted ${detail.name} as ${detail.jobId}. ${detail.warning}`, 15000);
@@ -1413,7 +1758,12 @@ export function listenForSubmissions() {
     }
     if (ours) {
       state.submission = null;
-      refresh("submit");
+      refresh(...TARGET_SECTIONS);
+    }
+    // Nothing was submitted, and the toast said why. The check shows the new profile's farm and
+    // queue, unless one already did while the job was sent.
+    if (detail.status === "FAILED" && detail.code === PROFILE_CHANGED && generation === profileGeneration) {
+      profileChanged();
     }
   });
   api.addEventListener("graphChanged", schedulePlan);
@@ -1794,25 +2144,49 @@ function renderHeader() {
   );
 }
 
-// The AWS profile, such as " (default)", to follow "Logged in".
+// The AWS profile, such as " (default)", to follow "Logged in". The default credentials show once
+// as (default), however the config names them.
 function profileText() {
-  return state.account?.profile ? ` (${state.account.profile})` : "";
+  const profile = state.account?.profile;
+  if (typeof profile !== "string") {
+    return "";
+  }
+  return profileOption(profile) === DEFAULT_PROFILE ? " (default)" : ` (${profile})`;
+}
+
+// A field that waits for its list, such as Farm before the farms are listed.
+function loadingField(label: string, help: string) {
+  return field(label, h("span", { className: "dl-muted" }, "Loading…"), help);
 }
 
 // The account's state, in Job submission settings: logged in, checking, not logged in, or why its
 // credentials can't be used.
-function renderAccount() {
+function renderAccount(): Children {
   if (state.accountError) {
     return h(
       "div",
       { className: "dl-notice dl-error" },
       state.accountError,
-      h("button", { className: "dl-link", onClick: () => loadAccount(true) }, "Try again")
+      h("button", { className: "dl-link", onClick: () => loadAccount() }, "Try again")
     );
   }
   const account = state.account;
   if (!account) {
-    return h("div", { className: "dl-meta" }, CHECKING_MESSAGE);
+    const checking = h("div", { className: "dl-meta" }, CHECKING_MESSAGE);
+    // While another AWS profile is switched to, Farm and Queue keep their places, so the section
+    // doesn't jump.
+    return state.switchingProfile === null
+      ? checking
+      : [loadingField("Farm", FARM_HELP), loadingField("Queue", QUEUE_HELP), checking];
+  }
+  if (profileMissing()) {
+    return h(
+      "div",
+      { className: "dl-notice dl-error" },
+      account.profileNameUnusable
+        ? `The panel can't use the AWS profile ${state.profile} because of the characters in its name. Choose another AWS profile.`
+        : `The AWS profile ${state.profile} isn't on this machine. Choose another AWS profile.`
+    );
   }
   if (account.authenticationStatus === "AUTHENTICATED") {
     return h("div", { className: "dl-meta" }, h("span", { className: "dl-dot dl-ok" }), `Logged in${profileText()}`);
@@ -1831,7 +2205,7 @@ function renderAccount() {
     { className: "dl-notice dl-error" },
     `The Deadline Cloud credentials${profileText()} don't work (${account.authenticationStatus}). `,
     "Check the AWS profile in Deadline Cloud monitor or the Deadline Cloud configuration.",
-    h("button", { className: "dl-link", onClick: () => loadAccount(true) }, "Check again")
+    h("button", { className: "dl-link", onClick: () => loadAccount() }, "Check again")
   );
 }
 
@@ -1868,17 +2242,11 @@ function renderTarget() {
           h("button", { className: "dl-link", onClick: () => loadQueue() }, "Try again")
         )
       : null,
-    field(
-      "Farm",
-      farmSelect ?? h("span", { className: "dl-muted" }, "Loading…"),
-      "The Deadline Cloud farm to submit to."
-    ),
+    farmSelect ? field("Farm", farmSelect, FARM_HELP) : loadingField("Farm", FARM_HELP),
     state.farmId
-      ? field(
-          "Queue",
-          queueSelect ?? h("span", { className: "dl-muted" }, "Loading…"),
-          "The queue in this farm that runs the job."
-        )
+      ? queueSelect
+        ? field("Queue", queueSelect, QUEUE_HELP)
+        : loadingField("Queue", QUEUE_HELP)
       : null,
     renderAccount(),
     storageProfileField(),
@@ -2068,8 +2436,42 @@ function renderProperties() {
   );
 }
 
-// Job submission settings: the farm, queue, account, storage profile and queue parameters. It opens
-// by itself when the account isn't logged in or Submit needs a choice or a value from it.
+// The AWS profile select, the first field of Job submission settings, logged in or not. It's left
+// out when this machine's profiles couldn't be read; the account line still names the profile then.
+// A profile the config names that this machine doesn't have shows as [NOT VALID], and can't be
+// chosen again once another is.
+function renderProfile() {
+  const profiles = state.profiles;
+  const current = state.switchingProfile ?? state.profile;
+  if (!profiles || current === null) {
+    return null;
+  }
+  const value = profileOption(current);
+  const listed = profiles.includes(value);
+  const control = h(
+    "select",
+    {
+      className: listed ? "dl-input" : "dl-input dl-needs",
+      name: "aws-profile",
+      disabled: !canSwitchProfile(),
+      onChange: (event: Event) => selectProfile(inputValue(event)),
+    },
+    listed ? null : h("option", { value: "", disabled: true, selected: true }, `[NOT VALID] ${current}`),
+    profiles.map((name) => h("option", { value: name, selected: name === value }, name))
+  );
+  const element = field("AWS profile", control, PROFILE_HELP);
+  const note = state.submission ? PROFILE_WAITS : state.profileSaved ? PROFILE_SAVED : null;
+  if (note) {
+    const id = `dl-hint-${++fieldErrors}`;
+    element.append(h("span", { className: "dl-hint", id }, note));
+    control.setAttribute("aria-describedby", id);
+  }
+  return element;
+}
+
+// Job submission settings: the AWS profile, farm, queue, account, storage profile and queue
+// parameters. It opens by itself when the account isn't logged in or Submit needs a choice or a
+// value from it.
 function renderSubmissionSettings() {
   const loggedIn = state.account?.authenticationStatus === "AUTHENTICATED";
   const open =
@@ -2079,7 +2481,12 @@ function renderSubmissionSettings() {
         Boolean(state.queueError) ||
         storageProfileUnresolved() ||
         shownQueueParameters().some((parameter) => queueParameterError(parameter))));
-  return section("Job submission settings", open, loggedIn ? renderTarget() : renderAccount());
+  return section(
+    "Job submission settings",
+    open,
+    renderProfile(),
+    loggedIn ? renderTarget() : renderAccount()
+  );
 }
 
 // Advanced settings, with a drawer for the attachments, the timeouts, the host requirements and any
@@ -3376,10 +3783,12 @@ export function renderPanel(element: HTMLElement): () => void {
   const root = h("div", { className: "dl-root dl-panel" });
   element.append(root);
   const view = createView(root, PANEL_SECTIONS);
-  loadAccount();
+  recheckAccount();
   loadPlan();
   return () => {
     views.delete(view);
+    // The note that the AWS profile was saved lasts while the panel it was chosen in is open.
+    state.profileSaved = false;
   };
 }
 
@@ -3399,8 +3808,12 @@ export function openPopover() {
     closePopover?.();
     openPanel();
     refresh("submission");
+    recheckAccount();
     return;
   }
+  // The AWS profile may have changed outside the panel. This check then shows the new profile's
+  // farm and queue, and until it does, the server refuses a job for the profile before.
+  recheckAccount();
   if (closePopover) {
     loadPlan();
     return;
@@ -3438,7 +3851,6 @@ export function openPopover() {
     document.removeEventListener("pointerdown", onPointer, true);
     closePopover = null;
   };
-  loadAccount();
   loadPlan();
 }
 
@@ -3523,6 +3935,8 @@ select.dl-input.dl-needs { border-color: color-mix(in srgb, var(--dl-warning) 70
 select.dl-input { padding-left: 6px; }
 select.dl-input:has(> option[data-dl-placeholder]:checked) { color: var(--dl-muted); }
 select.dl-input option { color: var(--dl-fg); }
+select.dl-input:disabled { opacity: 0.5; cursor: default; }
+.dl-hint { color: var(--dl-muted); font-size: 12px; line-height: 1.45; }
 .dl-half { width: calc(50% - 5px); }
 textarea.dl-input { height: auto; padding: 8px 10px; resize: vertical; }
 .dl-grid2, .dl-range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }

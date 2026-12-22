@@ -138,7 +138,13 @@ async def post(comfy, body, remote="127.0.0.1", content_type="application/json")
     app.add_routes(comfy.server.routes)
     async with TestClient(TestServer(app)) as client:
         if isinstance(body, dict):
-            body = {"farmId": "farm-1", "queueId": "queue-1", "clientId": "tab-1", **body}
+            body = {
+                **PROFILE,
+                "farmId": "farm-1",
+                "queueId": "queue-1",
+                "clientId": "tab-1",
+                **body,
+            }
         data = json.dumps(body) if not isinstance(body, str) else body
         response = await client.post(
             "/deadline/jobs", data=data, headers={"Content-Type": content_type}
@@ -150,6 +156,18 @@ async def post(comfy, body, remote="127.0.0.1", content_type="application/json")
 
 def run(coro):
     return asyncio.run(coro)
+
+
+# The AWS profile the panel shows, which its requests for the farm and queue name.
+PROFILE = {"profile": "studio"}
+NO_PROFILE = (
+    "The request doesn't name the AWS profile. Reload ComfyUI's page to update the Deadline Cloud "
+    "panel."
+)
+BAD_PROFILE = (
+    "profile must be an AWS profile name of up to 128 characters, without spaces around it, "
+    "control characters, line separators, brackets or %."
+)
 
 
 def fake_tools(monkeypatch, tmp_path: Path) -> Path:
@@ -324,6 +342,7 @@ def test_routes_check_origin_even_without_fetch_metadata(
         "/deadline/jobs/confirm",
         "/deadline/jobs/cancel",
         "/deadline/cloud/farms",
+        "/deadline/cloud/set-profile",
         "/deadline/choose",
     ],
 )
@@ -730,11 +749,11 @@ def test_cloud_runs_the_bridge_with_the_cli_python(comfy, monkeypatch):
     fake_cli(monkeypatch, comfy.tmp_path, "")
     farms = {"farms": [{"farmId": "farm-1", "displayName": "Render"}]}
     requests = fake_bridge(monkeypatch, comfy.tmp_path, {"farms": [result(farms)]})
-    status, body = run(call(comfy, "/deadline/cloud/farms", {"region": "eu-west-2"}))
+    status, body = run(call(comfy, "/deadline/cloud/farms", {"region": "eu-west-2", **PROFILE}))
     assert (status, body) == (200, farms)
     [request] = bridge_requests(requests)
     assert request["argv"] == ["-I", str(comfy.routes.BRIDGE), "farms"]
-    assert request["request"] == {"region": "eu-west-2"}
+    assert request["request"] == {"region": "eu-west-2", **PROFILE}
 
 
 def write_dependencies(comfy, monkeypatch, python_versions: list[str] | None = None) -> Path:
@@ -768,7 +787,7 @@ def installed_dependencies(comfy, monkeypatch, responses: dict) -> tuple[Path, P
 def test_cloud_runs_the_bridge_with_the_installed_dependencies(comfy, monkeypatch):
     farms = {"farms": [{"farmId": "farm-1", "displayName": "Render"}]}
     dependencies, requests = installed_dependencies(comfy, monkeypatch, {"farms": [result(farms)]})
-    status, body = run(call(comfy, "/deadline/cloud/farms", {}))
+    status, body = run(call(comfy, "/deadline/cloud/farms", PROFILE))
     assert (status, body) == (200, farms)
     [request] = bridge_requests(requests)
     assert request["argv"] == [
@@ -795,9 +814,9 @@ def test_cloud_reports_library_errors(comfy, monkeypatch):
     fake_cli(monkeypatch, comfy.tmp_path, "")
     error = {"event": "error", "message": "The security token included in the request is expired"}
     fake_bridge(monkeypatch, comfy.tmp_path, {"farms": [error], "queues": ["crash"]})
-    status, body = run(call(comfy, "/deadline/cloud/farms", {}))
+    status, body = run(call(comfy, "/deadline/cloud/farms", PROFILE))
     assert (status, body["error"]) == (502, error["message"])
-    status, body = run(call(comfy, "/deadline/cloud/queues", {}))
+    status, body = run(call(comfy, "/deadline/cloud/queues", PROFILE))
     assert (status, body["error"]) == (502, "The Deadline Cloud library failed. Traceback: boom")
 
 
@@ -821,6 +840,7 @@ DEFAULTS = {
     "farmId": "farm-" + "a" * 32,
     "queueId": "queue-" + "b" * 32,
     "storageProfileId": "sp-" + "c" * 32,
+    **PROFILE,
 }
 
 
@@ -879,13 +899,154 @@ def test_cloud_refuses_a_malformed_region(comfy, monkeypatch, command, region):
     assert not requests.exists()
 
 
+@pytest.mark.parametrize("profile", ["render", "(default)", "Render Farm (2)", "r" * 128])
+def test_set_profile_sends_only_the_profile(comfy, monkeypatch, profile):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {"set-profile": [result({})]})
+    body = {**DEFAULTS, "region": "eu-west-1", "extra": "ignored", "profile": profile}
+    status, response = run(call(comfy, "/deadline/cloud/set-profile", body))
+    assert (status, response) == (200, {})
+    [request] = bridge_requests(requests)
+    assert request["argv"][-1] == "set-profile"
+    assert request["request"] == {"profile": profile}
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        "",
+        None,
+        7,
+        ["render"],
+        "a]\n[b",
+        "render\nfarm_id = farm-1",
+        "pct%name",
+        "tab\tname",
+        "del\x7fname",
+        " padded ",
+        "render ",
+        "r" * 129,
+        "ls\u2028sep",
+        "ps\u2029sep",
+        "nel\x85sep",
+    ],
+)
+def test_set_profile_refuses_a_malformed_name_before_the_bridge(comfy, monkeypatch, profile):
+    """The CLI config names sections after the AWS profile, so a name can't add sections or keys."""
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {"set-profile": [result({})]})
+    status, body = run(call(comfy, "/deadline/cloud/set-profile", {"profile": profile}))
+    assert status == 400
+    assert body["error"] == (
+        "profile must be an AWS profile name of 1 to 128 characters, without spaces around it, "
+        "control characters, line separators, brackets or %."
+    )
+    assert not requests.exists()
+
+
+def test_the_routes_check_profile_names_as_the_bridge_does(comfy):
+    """The bridge checks them again, in the CLI's Python, which can't import the routes."""
+    from deadline.comfyui_submitter import bridge
+
+    assert comfy.routes._PROFILE_FORBIDDEN.pattern == bridge.PROFILE_FORBIDDEN.pattern
+    assert comfy.routes._PROFILE_NAME_LIMIT == bridge.PROFILE_NAME_LIMIT
+
+
+def test_set_profile_needs_a_profile(comfy, monkeypatch):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {"set-profile": [result({})]})
+    status, body = run(call(comfy, "/deadline/cloud/set-profile", {"region": "eu-west-1"}))
+    assert status == 400
+    assert body["error"].startswith("profile must be an AWS profile name")
+    assert not requests.exists()
+
+
+def test_set_profile_reports_a_profile_this_machine_doesnt_have(comfy, monkeypatch):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    error = {"event": "error", "message": "The AWS profile gone isn't on this machine."}
+    fake_bridge(monkeypatch, comfy.tmp_path, {"set-profile": [error]})
+    status, body = run(call(comfy, "/deadline/cloud/set-profile", {"profile": "gone"}))
+    assert (status, body["error"]) == (502, error["message"])
+
+
+@pytest.mark.parametrize("command", ["login", "farms", "queues", "queue", "set-defaults"])
+@pytest.mark.parametrize("profile", ["studio", "(default)", "default", "", "Render Farm (2)"])
+def test_cloud_sends_the_profile_the_panel_shows(comfy, monkeypatch, command, profile):
+    """The config can name the default credentials "", default or (default), which differ."""
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {command: [result({})]})
+    status, _ = run(call(comfy, f"/deadline/cloud/{command}", {**DEFAULTS, "profile": profile}))
+    assert status == 200
+    [request] = bridge_requests(requests)
+    assert request["request"]["profile"] == profile
+
+
+@pytest.mark.parametrize("command", ["login", "farms", "queues", "queue", "set-defaults"])
+@pytest.mark.parametrize(
+    "profile, error",
+    [
+        (
+            None,
+            NO_PROFILE,
+        ),
+        *[
+            (
+                profile,
+                BAD_PROFILE,
+            )
+            for profile in (
+                None,
+                7,
+                ["studio"],
+                "a]\n[b",
+                "pct%name",
+                " padded",
+                "r" * 129,
+                "ls\u2028sep",
+            )
+        ],
+    ],
+)
+def test_cloud_refuses_a_missing_or_malformed_profile_before_the_bridge(
+    comfy, monkeypatch, command, profile, error
+):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {command: [result({})]})
+    ids = {key: value for key, value in DEFAULTS.items() if key != "profile"}
+    # The first None leaves it out, and the second sends null.
+    missing = error == NO_PROFILE
+    body = ids if missing else {**ids, "profile": profile}
+    status, response = run(call(comfy, f"/deadline/cloud/{command}", body))
+    assert (status, response) == (400, {"error": error})
+    assert not requests.exists()
+
+
+@pytest.mark.parametrize("command", ["login", "farms", "queues", "queue", "set-defaults"])
+def test_cloud_says_when_the_profile_changed_outside_the_panel(comfy, monkeypatch, command):
+    """The bridge refused the request, and the panel checks the account again."""
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    message = "The AWS profile changed to render outside the panel."
+    error = {"event": "error", "message": message, "code": "profile-changed"}
+    fake_bridge(monkeypatch, comfy.tmp_path, {command: [error]})
+    status, body = run(call(comfy, f"/deadline/cloud/{command}", DEFAULTS))
+    assert (status, body) == (409, {"error": message, "code": "profile-changed"})
+
+
+def test_cloud_passes_on_only_the_codes_the_panel_acts_on(comfy, monkeypatch):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    error = {"event": "error", "message": "Denied", "code": "something-else"}
+    fake_bridge(monkeypatch, comfy.tmp_path, {"farms": [error]})
+    status, body = run(call(comfy, "/deadline/cloud/farms", PROFILE))
+    assert (status, body) == (502, {"error": "Denied"})
+
+
 def test_dependencies_for_another_python_fall_back_to_the_cli(comfy, monkeypatch):
     """ComfyUI's Python can't load compiled modules built for other versions, so the CLI's runs."""
     write_dependencies(comfy, monkeypatch, python_versions=["2.7"])
     fake_cli(monkeypatch, comfy.tmp_path, "")
     farms: dict[str, list] = {"farms": []}
     requests = fake_bridge(monkeypatch, comfy.tmp_path, {"farms": [result(farms)]})
-    status, body = run(call(comfy, "/deadline/cloud/farms", {}))
+    status, body = run(call(comfy, "/deadline/cloud/farms", PROFILE))
     assert (status, body) == (200, farms)
     [request] = bridge_requests(requests)
     assert request["argv"] == ["-I", str(comfy.routes.BRIDGE), "farms"]
@@ -896,7 +1057,7 @@ def test_dependencies_for_another_python_without_a_cli_say_why(comfy, monkeypatc
     monkeypatch.delenv(submit.CLI_ENV_VAR, raising=False)
     monkeypatch.setenv("PATH", str(comfy.tmp_path))
     this_python = f"{sys.version_info.major}.{sys.version_info.minor}"
-    status, body = run(call(comfy, "/deadline/cloud/farms", {}))
+    status, body = run(call(comfy, "/deadline/cloud/farms", PROFILE))
     assert status == 502
     assert f"are for Python 2.7 and 2.8 on {platform.machine()}" in body["error"]
     assert f"ComfyUI runs Python {this_python}" in body["error"]
@@ -910,7 +1071,7 @@ def test_dependencies_without_a_description_say_to_reinstall(comfy, monkeypatch)
     dependencies = write_dependencies(comfy, monkeypatch)
     (dependencies / "bundle.json").unlink()
     monkeypatch.setenv(submit.CLI_ENV_VAR, str(comfy.tmp_path / "missing-deadline"))
-    status, body = run(call(comfy, "/deadline/cloud/farms", {}))
+    status, body = run(call(comfy, "/deadline/cloud/farms", PROFILE))
     assert status == 502
     assert "bundle.json is missing or invalid. Run the installer again." in body["error"]
 
@@ -918,12 +1079,13 @@ def test_dependencies_without_a_description_say_to_reinstall(comfy, monkeypatch)
 def test_cloud_needs_the_cli_python(comfy, monkeypatch):
     monkeypatch.setenv(submit.PYTHON_ENV_VAR, str(comfy.tmp_path / "missing"))
     fake_cli(monkeypatch, comfy.tmp_path, "")
-    status, body = run(call(comfy, "/deadline/cloud/farms", {}))
+    status, body = run(call(comfy, "/deadline/cloud/farms", PROFILE))
     assert status == 502
     assert "isn't an executable file" in body["error"]
 
 
 JOB = {
+    **PROFILE,
     "workflow": WORKFLOW,
     "name": "fox",
     "farmId": "farm-1",
@@ -1160,6 +1322,58 @@ def test_jobs_rejects_bad_requests(comfy, monkeypatch, change, error):
     assert (status, body) == (400, {"error": error})
 
 
+@pytest.mark.parametrize(
+    "profile, error",
+    [
+        (
+            None,
+            NO_PROFILE,
+        ),
+        *[
+            (
+                profile,
+                BAD_PROFILE,
+            )
+            for profile in (7, "a]\n[b", "pct%name", "studio ", "r" * 129, "nel\x85sep")
+        ],
+    ],
+)
+def test_jobs_refuse_a_missing_or_malformed_profile_before_the_bundle(
+    comfy, monkeypatch, profile, error
+):
+    requests = fake_tools(monkeypatch, comfy.tmp_path)
+    job = {key: value for key, value in JOB.items() if key != "profile"}
+    if profile is not None:
+        job["profile"] = profile
+    status, body = run(call(comfy, "/deadline/jobs", job))
+    assert (status, body) == (400, {"error": error})
+    assert not requests.exists()
+    assert not (comfy.tmp_path / "user" / "deadline_submissions").exists()
+
+
+@pytest.mark.parametrize("profile", ["studio", ""])
+def test_jobs_send_the_profile_the_panel_shows(comfy, monkeypatch, profile):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    requests = fake_bridge(monkeypatch, comfy.tmp_path, {"submit": [result({"jobId": "job-1"})]})
+    status, _ = run(call(comfy, "/deadline/jobs", {**JOB, "profile": profile}))
+    assert status == 202
+    [request] = bridge_requests(requests)
+    assert request["request"]["profile"] == profile
+
+
+def test_jobs_say_when_the_profile_changed_outside_the_panel(comfy, monkeypatch):
+    """The bridge refused the job before uploading anything, and the panel checks the account."""
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    message = "The AWS profile changed to render outside the panel."
+    error = {"event": "error", "message": message, "code": "profile-changed"}
+    fake_bridge(monkeypatch, comfy.tmp_path, {"submit": [error]})
+    status, _ = run(call(comfy, "/deadline/jobs", JOB))
+    assert status == 202
+    event, data = comfy.server.events[-1]
+    assert event == "deadline.submitted"
+    assert (data["status"], data["error"], data["code"]) == ("FAILED", message, "profile-changed")
+
+
 def test_jobs_reports_a_bridge_crash(comfy, monkeypatch):
     fake_cli(monkeypatch, comfy.tmp_path, "")
     fake_bridge(monkeypatch, comfy.tmp_path, {"submit": ["crash"]})
@@ -1168,6 +1382,7 @@ def test_jobs_reports_a_bridge_crash(comfy, monkeypatch):
     _, data = comfy.server.events[-1]
     assert data["status"] == "FAILED"
     assert data["error"] == "The Deadline Cloud library failed. Traceback: boom"
+    assert "code" not in data
 
 
 @pytest.mark.parametrize(
