@@ -427,6 +427,26 @@ def test_submit_stops_unless_confirmed(deadline_api, monkeypatch, capsys, answer
     assert events[-1] == {"event": "error", "message": "Canceled", "type": "RuntimeError"}
 
 
+@pytest.mark.parametrize(
+    "message, shown",
+    [
+        (
+            "Files will be uploaded.\n\nPress OK to approve.",
+            "Files will be uploaded.\n\nPress Continue to approve.",
+        ),
+        # Any other message is shown as it is, such as the one about hooks.
+        ("Do you want to run these hooks?", "Do you want to run these hooks?"),
+        ("/Press OK to approve./fox.png\nApprove?", "/Press OK to approve./fox.png\nApprove?"),
+    ],
+)
+def test_confirmations_name_the_panels_button(monkeypatch, capsys, message, shown):
+    monkeypatch.setattr(bridge, "_protocol", sys.stdout)
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"accept": true}\n'))
+    assert bridge._confirm(message, False) is True
+    event = json.loads(capsys.readouterr().out)
+    assert event == {"event": "confirm", "message": shown, "default": False}
+
+
 def test_rejects_unknown_commands_and_bad_requests(deadline_api, monkeypatch, capsys):
     code, events = run(monkeypatch, capsys, "delete-farm")
     assert code == 2

@@ -43,6 +43,10 @@ PROGRESS_INTERVAL = 1.0
 CONDA_CHANNELS_PARAMETER = "CondaChannels"
 DEADLINE_CLOUD_CHANNEL = "deadline-cloud"
 DEADLINE_CLOUD_V2_CHANNEL = "deadline-cloud-v2"
+# How the library ends its upload approval for a GUI, whose dialog has an OK button, and the same
+# for the panel, whose button is Continue (renderSubmission in deadline_ui.ts).
+LIBRARY_APPROVAL = "Press OK to approve."
+PANEL_APPROVAL = "Press Continue to approve."
 
 # Where events go. main() sets it to the real stdout, which the library can't print to while it
 # submits.
@@ -253,6 +257,8 @@ def _confirm(message: str, default: bool) -> bool:
     Asks the panel, which answers with a line of stdin. Only {"accept": true} is a yes: no answer,
     or anything else, such as "yes" or 1, counts as no.
     """
+    if message.endswith(LIBRARY_APPROVAL):
+        message = message.removesuffix(LIBRARY_APPROVAL) + PANEL_APPROVAL
     emit("confirm", message=message, default=default)
     line = sys.stdin.readline()
     try:
