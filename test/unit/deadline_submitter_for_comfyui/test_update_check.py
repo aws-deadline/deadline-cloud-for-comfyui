@@ -49,7 +49,7 @@ class FakeBridge:
         self.results = results
         self.calls: list[tuple] = []
 
-    async def __call__(self, command, request, timeout, log_level=logging.ERROR):
+    async def __call__(self, command, request, timeout, quiet=False):
         self.calls.append((command, request, timeout))
         result = self.results[command]
         if callable(result):
@@ -348,10 +348,12 @@ def test_the_update_commands_check_requests_like_the_others(
 
 
 def test_the_update_commands_are_cloud_commands_and_the_bridge_runs_them(comfy):
-    assert set(UPDATE_COMMANDS) <= set(comfy.routes.CLOUD_COMMANDS)
+    assert set(UPDATE_COMMANDS) == set(comfy.routes.UPDATE_COMMANDS)
     # update-dismiss is the server's own, so every other cloud command is the bridge's.
     assert "update-dismiss" not in bridge_script.COMMANDS
-    assert set(comfy.routes.CLOUD_COMMANDS) - {"update-dismiss"} <= set(bridge_script.COMMANDS)
+    assert set(comfy.routes.CLOUD_COMMANDS + comfy.routes.UPDATE_COMMANDS) - {
+        "update-dismiss"
+    } <= set(bridge_script.COMMANDS)
 
 
 @pytest.mark.parametrize(

@@ -228,6 +228,26 @@ def set_defaults(request: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _progress(stage: str) -> Callable[[Any], bool]:
+    last = [float("-inf")]
+
+    def report(metadata: Any) -> bool:
+        progress = getattr(metadata, "progress", None)
+        now = time.monotonic()
+        if now - last[0] < PROGRESS_INTERVAL and progress != 100:
+            return True
+        last[0] = now
+        emit(
+            "progress",
+            stage=stage,
+            progress=progress,
+            message=getattr(metadata, "progressMessage", ""),
+        )
+        return True
+
+    return report
+
+
 # The name the Deadline Cloud submitters' manifest lists this submitter's latest version under.
 INTEGRATION_NAME = "deadline-cloud-for-comfyui"
 # The setting that turns off every Deadline Cloud submitter's update notification on this machine.
@@ -267,26 +287,6 @@ def update_notifications_off(request: dict[str, Any]) -> dict[str, Any]:
     config_file.set_setting(UPDATE_NOTIFICATION_SETTING, "false", config=config)
     config_file.write_config(config)
     return {}
-
-
-def _progress(stage: str) -> Callable[[Any], bool]:
-    last = [float("-inf")]
-
-    def report(metadata: Any) -> bool:
-        progress = getattr(metadata, "progress", None)
-        now = time.monotonic()
-        if now - last[0] < PROGRESS_INTERVAL and progress != 100:
-            return True
-        last[0] = now
-        emit(
-            "progress",
-            stage=stage,
-            progress=progress,
-            message=getattr(metadata, "progressMessage", ""),
-        )
-        return True
-
-    return report
 
 
 def _confirm(message: str, default: bool) -> bool:
@@ -408,9 +408,9 @@ COMMANDS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "queues": queues,
     "queue": queue,
     "set-defaults": set_defaults,
+    "submit": submit,
     "update-check": update_check,
     "update-notifications-off": update_notifications_off,
-    "submit": submit,
 }
 
 

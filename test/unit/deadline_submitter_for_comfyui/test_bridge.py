@@ -342,6 +342,117 @@ def test_set_defaults_saves_nothing_when_an_id_or_the_region_is_malformed(
     assert deadline_api.config_file.written is None
 
 
+SUBMISSION = {
+    "bundleDir": "/bundles/fox",
+    "farmId": "farm-2",
+    "region": "eu-west-1",
+    "queueId": "queue-2",
+    "storageProfileId": "sp-1",
+    "parameters": {"OutputDir": "/out", "SeedItems": "1-4"},
+    "settings": {
+        "name": "ComfyUI - fox",
+        "priority": 70,
+        "targetTaskRunStatus": "suspended",
+        "maxWorkerCount": "",
+        "jobAttachmentsFileSystem": "VIRTUAL",
+        "requirePathsExist": True,
+    },
+}
+
+
+def test_submit_streams_progress_and_asks_to_confirm(deadline_api, monkeypatch, capsys):
+    code, events = run(monkeypatch, capsys, "submit", SUBMISSION, answers=[{"accept": True}])
+    assert code == 0
+    assert [event["event"] for event in events] == [
+        "progress",
+        "progress",
+        "message",
+        "confirm",
+        "creating",
+        "created",
+        "result",
+    ]
+    assert events[5] == {
+        "event": "created",
+        "jobId": "job-1",
+        "farmId": "farm-2",
+        "queueId": "queue-2",
+    }
+    assert events[0] == {
+        "event": "progress",
+        "stage": "hashing",
+        "progress": 50.0,
+        "message": "Uploading 1 of 2",
+    }
+    assert events[3] == {"event": "confirm", "message": "Upload 2 files?", "default": True}
+    assert events[-1]["data"] == {"jobId": "job-1", "farmId": "farm-2", "queueId": "queue-2"}
+
+    _, bundle_dir, kwargs = deadline_api.api.calls[-1]
+    assert bundle_dir == "/bundles/fox"
+    assert kwargs["job_parameters"] == [
+        {"name": "OutputDir", "value": "/out"},
+        {"name": "SeedItems", "value": "1-4"},
+    ]
+    assert kwargs["name"] == "ComfyUI - fox"
+    assert kwargs["priority"] == 70
+    assert kwargs["target_task_run_status"] == "SUSPENDED"
+    assert kwargs["job_attachments_file_system"] == "VIRTUAL"
+    assert kwargs["require_paths_exist"] is True
+    # An empty setting leaves the queue's default.
+    assert "max_worker_count" not in kwargs
+    assert kwargs["submitter_name"] == "ComfyUI"
+    config = kwargs["config"]
+    assert (config["defaults.farm_id"], config["defaults.queue_id"]) == ("farm-2", "queue-2")
+    # The library creates the job, and uploads with the queue's role, in the farm's region.
+    assert config["defaults.farm_region"] == "eu-west-1"
+    assert config["settings.storage_profile_id"] == "sp-1"
+    # The farm and queue are for this job only, not saved as the defaults.
+    assert deadline_api.config_file.written is None
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [{"accept": False}],
+        [],
+        ["not an object"],
+        # Only true is a yes, not other values that are truthy.
+        [{"accept": "yes"}],
+        [{"accept": 1}],
+        [{"accept": "false"}],
+    ],
+)
+def test_submit_stops_unless_confirmed(deadline_api, monkeypatch, capsys, answers):
+    code, events = run(monkeypatch, capsys, "submit", SUBMISSION, answers=answers)
+    assert code == 1
+    assert events[-1] == {"event": "error", "message": "Canceled", "type": "RuntimeError"}
+
+
+def test_rejects_unknown_commands_and_bad_requests(deadline_api, monkeypatch, capsys):
+    code, events = run(monkeypatch, capsys, "delete-farm")
+    assert code == 2
+    assert events[0]["event"] == "error"
+    monkeypatch.setattr(sys, "stdin", io.StringIO("[1]\n"))
+    assert bridge.main(["bridge.py", "farms"]) == 1
+    assert "isn't a JSON object" in capsys.readouterr().out
+
+
+def test_submit_keeps_library_output_off_the_events(deadline_api, monkeypatch, capsys):
+    create = deadline_api.api.create_job_from_job_bundle
+
+    def noisy(job_bundle_dir, **kwargs):
+        print("Submitting to Queue: GPU")
+        return create(job_bundle_dir, **kwargs)
+
+    monkeypatch.setattr(deadline_api.api, "create_job_from_job_bundle", noisy)
+    lines = [json.dumps(SUBMISSION), json.dumps({"accept": True})]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
+    assert bridge.main(["bridge.py", "submit"]) == 0
+    out, err = capsys.readouterr()
+    assert all(json.loads(line)["event"] for line in out.splitlines())
+    assert "Submitting to Queue: GPU" in err
+
+
 INSTALLER_URL = "https://downloads.deadlinecloud.amazonaws.com/submitters/latest/windows/x.exe"
 
 
@@ -470,117 +581,6 @@ def test_update_notifications_off_turns_off_every_submitters_check(monkeypatch, 
     monkeypatch.setattr(_update_checker, "_fetch_manifest", fetch_manifest)
     result = _update_checker.safe_check_for_updates("deadline-cloud-for-comfyui", "0.0.1")
     assert (result.status, result.update_available) == (UpdateCheckStatus.SUCCESS, False)
-
-
-SUBMISSION = {
-    "bundleDir": "/bundles/fox",
-    "farmId": "farm-2",
-    "region": "eu-west-1",
-    "queueId": "queue-2",
-    "storageProfileId": "sp-1",
-    "parameters": {"OutputDir": "/out", "SeedItems": "1-4"},
-    "settings": {
-        "name": "ComfyUI - fox",
-        "priority": 70,
-        "targetTaskRunStatus": "suspended",
-        "maxWorkerCount": "",
-        "jobAttachmentsFileSystem": "VIRTUAL",
-        "requirePathsExist": True,
-    },
-}
-
-
-def test_submit_streams_progress_and_asks_to_confirm(deadline_api, monkeypatch, capsys):
-    code, events = run(monkeypatch, capsys, "submit", SUBMISSION, answers=[{"accept": True}])
-    assert code == 0
-    assert [event["event"] for event in events] == [
-        "progress",
-        "progress",
-        "message",
-        "confirm",
-        "creating",
-        "created",
-        "result",
-    ]
-    assert events[5] == {
-        "event": "created",
-        "jobId": "job-1",
-        "farmId": "farm-2",
-        "queueId": "queue-2",
-    }
-    assert events[0] == {
-        "event": "progress",
-        "stage": "hashing",
-        "progress": 50.0,
-        "message": "Uploading 1 of 2",
-    }
-    assert events[3] == {"event": "confirm", "message": "Upload 2 files?", "default": True}
-    assert events[-1]["data"] == {"jobId": "job-1", "farmId": "farm-2", "queueId": "queue-2"}
-
-    _, bundle_dir, kwargs = deadline_api.api.calls[-1]
-    assert bundle_dir == "/bundles/fox"
-    assert kwargs["job_parameters"] == [
-        {"name": "OutputDir", "value": "/out"},
-        {"name": "SeedItems", "value": "1-4"},
-    ]
-    assert kwargs["name"] == "ComfyUI - fox"
-    assert kwargs["priority"] == 70
-    assert kwargs["target_task_run_status"] == "SUSPENDED"
-    assert kwargs["job_attachments_file_system"] == "VIRTUAL"
-    assert kwargs["require_paths_exist"] is True
-    # An empty setting leaves the queue's default.
-    assert "max_worker_count" not in kwargs
-    assert kwargs["submitter_name"] == "ComfyUI"
-    config = kwargs["config"]
-    assert (config["defaults.farm_id"], config["defaults.queue_id"]) == ("farm-2", "queue-2")
-    # The library creates the job, and uploads with the queue's role, in the farm's region.
-    assert config["defaults.farm_region"] == "eu-west-1"
-    assert config["settings.storage_profile_id"] == "sp-1"
-    # The farm and queue are for this job only, not saved as the defaults.
-    assert deadline_api.config_file.written is None
-
-
-@pytest.mark.parametrize(
-    "answers",
-    [
-        [{"accept": False}],
-        [],
-        ["not an object"],
-        # Only true is a yes, not other values that are truthy.
-        [{"accept": "yes"}],
-        [{"accept": 1}],
-        [{"accept": "false"}],
-    ],
-)
-def test_submit_stops_unless_confirmed(deadline_api, monkeypatch, capsys, answers):
-    code, events = run(monkeypatch, capsys, "submit", SUBMISSION, answers=answers)
-    assert code == 1
-    assert events[-1] == {"event": "error", "message": "Canceled", "type": "RuntimeError"}
-
-
-def test_rejects_unknown_commands_and_bad_requests(deadline_api, monkeypatch, capsys):
-    code, events = run(monkeypatch, capsys, "delete-farm")
-    assert code == 2
-    assert events[0]["event"] == "error"
-    monkeypatch.setattr(sys, "stdin", io.StringIO("[1]\n"))
-    assert bridge.main(["bridge.py", "farms"]) == 1
-    assert "isn't a JSON object" in capsys.readouterr().out
-
-
-def test_submit_keeps_library_output_off_the_events(deadline_api, monkeypatch, capsys):
-    create = deadline_api.api.create_job_from_job_bundle
-
-    def noisy(job_bundle_dir, **kwargs):
-        print("Submitting to Queue: GPU")
-        return create(job_bundle_dir, **kwargs)
-
-    monkeypatch.setattr(deadline_api.api, "create_job_from_job_bundle", noisy)
-    lines = [json.dumps(SUBMISSION), json.dumps({"accept": True})]
-    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
-    assert bridge.main(["bridge.py", "submit"]) == 0
-    out, err = capsys.readouterr()
-    assert all(json.loads(line)["event"] for line in out.splitlines())
-    assert "Submitting to Queue: GPU" in err
 
 
 def test_progress_events_are_throttled(monkeypatch, capsys):

@@ -113,20 +113,11 @@ EXTENSION_ROOT = Path(__file__).resolve().parents[3]
 INSTALLED_DEPENDENCIES = EXTENSION_ROOT / "dependencies"
 # Which Pythons and CPU their compiled modules are for, written by scripts/deps_bundle.py.
 DEPENDENCIES_DESCRIPTION = INSTALLED_DEPENDENCIES / "bundle.json"
-# The commands the panel can run directly: bridge commands, and update-dismiss, which only this
-# server handles.
-CLOUD_COMMANDS = (
-    "status",
-    "login",
-    "farms",
-    "queues",
-    "queue",
-    "set-defaults",
-    "update-check",
-    "update-dismiss",
-    "update-notifications-off",
-)
+# The bridge commands the panel can run directly.
+CLOUD_COMMANDS = ("status", "login", "farms", "queues", "queue", "set-defaults")
 BRIDGE_TIMEOUT = 120
+# The update notice's commands: bridge commands, and update-dismiss, which only this server handles.
+UPDATE_COMMANDS = ("update-check", "update-dismiss", "update-notifications-off")
 # The library gives up on the manifest after 5 seconds, once the bridge has imported it.
 UPDATE_CHECK_TIMEOUT = 30
 # Where the manifest's installers are. The panel doesn't offer a download from anywhere else.
@@ -1187,18 +1178,12 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
     await process.wait()
 
 
-def _bridge_failure(
-    events: list[dict[str, Any]],
-    stderr: bytes,
-    returncode: int | None,
-    log_level: int = logging.ERROR,
-) -> str:
+def _bridge_failure(events: list[dict[str, Any]], stderr: bytes, returncode: int | None) -> str:
     for event in events:
         if event["event"] == "error":
             return str(event.get("message"))
     errors = stderr.decode(errors="replace").strip()
-    logger.log(
-        log_level,
+    logger.error(
         "The Deadline Cloud bridge exited with code %s:\n    %s",
         returncode,
         _log_block(_redact_aws(errors)),
@@ -1208,11 +1193,11 @@ def _bridge_failure(
 
 
 async def _run_bridge(
-    command: str, request: dict[str, Any], timeout: float, log_level: int = logging.ERROR
+    command: str, request: dict[str, Any], timeout: float, quiet: bool = False
 ) -> dict[str, Any]:
     """
-    Runs one bridge command and returns its result. A bridge that exits without an error event
-    is logged at log_level. Raises SubmitError.
+    Runs one bridge command and returns its result. A bridge that exits without a result or an
+    error event is logged as an error, unless quiet. Raises SubmitError, with its stderr if quiet.
     """
     process = await _bridge_process(command)
     try:
@@ -1224,10 +1209,14 @@ async def _run_bridge(
         await process.wait()
         raise SubmitError(f"The Deadline Cloud library took longer than {timeout:g} seconds.")
     events = [event for event in map(_parse_event, stdout.splitlines()) if event]
+    if quiet and not any(event["event"] in ("result", "error") for event in events):
+        raise SubmitError(
+            f"The bridge exited with code {process.returncode}: {stderr.decode(errors='replace')}"
+        )
     for event in events:
         if event["event"] == "result" and isinstance(event.get("data"), dict):
             return event["data"]
-    raise SubmitError(_bridge_failure(events, stderr, process.returncode, log_level))
+    raise SubmitError(_bridge_failure(events, stderr, process.returncode))
 
 
 _NO_UPDATE: dict[str, Any] = {"updateAvailable": False}
@@ -1247,7 +1236,7 @@ async def _check_for_update() -> dict[str, Any]:
             "update-check",
             {"currentVersion": SUBMITTER_VERSION},
             UPDATE_CHECK_TIMEOUT,
-            log_level=logging.DEBUG,
+            quiet=True,
         )
     except Exception as e:  # noqa: BLE001 - like the library's check, it never fails the panel.
         logger.debug(
@@ -1293,7 +1282,7 @@ def _dismiss_update() -> None:
 async def call_deadline_cloud(request: web.Request) -> web.Response:
     """Runs a Deadline Cloud library call for the panel."""
     command = request.match_info["command"]
-    if command not in CLOUD_COMMANDS:
+    if command not in CLOUD_COMMANDS + UPDATE_COMMANDS:
         return _error(404, f"There's no Deadline Cloud command {command!r}.")
     body = await _read_body(request)
     if isinstance(body, web.Response):

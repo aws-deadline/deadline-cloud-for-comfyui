@@ -305,10 +305,6 @@ const SAVED_SETTINGS = ["targetTaskRunStatus", ...Object.keys(NUMBER_SETTINGS)];
 // The most host requirements, and values of them, that a workflow can load.
 const SAVED_HOST_LIMIT = 50;
 const CHECKING_MESSAGE = "Checking your Deadline Cloud credentials…";
-// The update notice's strings, from the deadline-cloud library's UpdateAvailableDialog.
-const RESTART_MESSAGE = "Please run the installer and then restart ComfyUI to use the new version.";
-const UPDATES_OFF_HELP =
-  'Turns off update notifications for every Deadline Cloud submitter on this computer. To turn them back on, select "Show submitter update notifications" in deadline config gui.';
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -727,6 +723,11 @@ async function login() {
   state.loggingIn = false;
   await loadAccount(true);
 }
+
+// The update notice's strings, from the deadline-cloud library's UpdateAvailableDialog.
+const RESTART_MESSAGE = "Please run the installer and then restart ComfyUI to use the new version.";
+const UPDATES_OFF_HELP =
+  'Turns off update notifications for every Deadline Cloud submitter on this computer. To turn them back on, select "Show submitter update notifications" in deadline config gui.';
 
 // The update check runs once a page load, in the background, the first time the panel opens. The
 // popover doesn't run it, and doesn't show its notice.
@@ -1869,17 +1870,6 @@ function warning(className: string, text: string) {
   return h("div", { className }, icon("triangle-alert"), h("span", {}, text));
 }
 
-function renderHeader() {
-  return h(
-    "div",
-    { className: "dl-header" },
-    h("i", { className: "dl-logo" }),
-    h("span", { className: "dl-title" }, "Deadline Cloud"),
-    iconButton("refresh-cw", "Read the workflow again", () => loadPlan(true), state.planning),
-    iconButton("x", "Close", () => app.extensionManager.command.execute(TOGGLE_TAB_COMMAND))
-  );
-}
-
 // The notice that a newer submitter is available, at the top of the panel, grouped as the Qt
 // dialog groups it: its versions with their release notes, then Download installer and Don't
 // remind me again, and ✕. After Download installer, it says to restart ComfyUI. It's a status
@@ -1945,6 +1935,17 @@ function renderUpdate() {
           ]
     ),
     dismiss
+  );
+}
+
+function renderHeader() {
+  return h(
+    "div",
+    { className: "dl-header" },
+    h("i", { className: "dl-logo" }),
+    h("span", { className: "dl-title" }, "Deadline Cloud"),
+    iconButton("refresh-cw", "Read the workflow again", () => loadPlan(true), state.planning),
+    iconButton("x", "Close", () => app.extensionManager.command.execute(TOGGLE_TAB_COMMAND))
   );
 }
 

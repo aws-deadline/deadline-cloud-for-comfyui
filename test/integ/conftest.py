@@ -215,6 +215,12 @@ if command == "submit":
     shutil.copytree(request["bundleDir"], captured / job_id / "bundle")
     (captured / job_id / "request.json").write_text(json.dumps(request), encoding="utf-8")
     result({"jobId": job_id, "farmId": request.get("farmId"), "queueId": request.get("queueId")})
+elif command in ("update-check", "update-notifications-off"):
+    # The real bridge and library, with the server's Deadline Cloud config, which turns the
+    # update notification off, so the check makes no request and finds no newer submitter.
+    from deadline.comfyui_submitter import bridge
+
+    result(bridge.COMMANDS[command](request))
 elif command == "queue":
     # The real bridge's answer, from the fake queue's parameters, so the job gets the values the
     # bridge adds, such as Conda Channels with deadline-cloud-v2.
@@ -233,12 +239,6 @@ elif command == "queue":
     from deadline.comfyui_submitter import bridge
 
     result(bridge.queue(request))
-elif command in ("update-check", "update-notifications-off"):
-    # The real bridge and library, with the server's Deadline Cloud config, which turns the
-    # update notification off, so the check makes no request and finds no newer submitter.
-    from deadline.comfyui_submitter import bridge
-
-    result(bridge.COMMANDS[command](request))
 elif command in config["responses"]:
     result(config["responses"][command])
 else:

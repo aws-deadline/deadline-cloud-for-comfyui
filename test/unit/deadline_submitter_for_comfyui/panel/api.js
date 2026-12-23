@@ -5,7 +5,8 @@ const listeners = {};
 export const api = {
   // ComfyUI's ID for this tab's websocket.
   clientId: "tab-1",
-  handlers: {},
+  // Opening the panel checks for a newer submitter. There's none unless a scenario says so.
+  handlers: { "/deadline/cloud/update-check": async () => ({ updateAvailable: false }) },
   calls: [],
   addEventListener(name, listener) {
     (listeners[name] ??= []).push(listener);

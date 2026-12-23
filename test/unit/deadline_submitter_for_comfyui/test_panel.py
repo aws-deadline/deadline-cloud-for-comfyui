@@ -76,7 +76,7 @@ def _run_scenario(tmp_path: Path, ui_source: str, scenario: str) -> dict:
     completed = subprocess.run(
         [str(NODE), "--no-warnings", str(tmp_path / "harness.mjs"), scenario],
         capture_output=True,
-        # Node writes UTF-8, not the locale's encoding, such as cp1252 on Windows.
+        # Node writes UTF-8, whatever the locale's encoding, such as cp1252 on Windows.
         encoding="utf-8",
         timeout=60,
         cwd=tmp_path,
@@ -854,49 +854,6 @@ UNSAVED: dict[str, object] = {
 }
 
 
-def test_a_workflows_saved_settings_load_without_what_no_longer_applies(run_scenario):
-    result = run_scenario("saved-settings-loaded")
-    assert result["loaded"] == {
-        "jobName": "Saved name",
-        "description": "Saved description",
-        # A maximum worker count of 0 and a string for maximum retries per task are dropped.
-        "settings": {"priority": 80, "targetTaskRunStatus": "SUSPENDED"},
-        # Steps is over its max, Prompt is text, WorkflowFile is a path, the panel hides Attach
-        # Custom Nodes now, and the template has no Gone.
-        "edits": {"Mode": "b", "Upscale": "false", "OutputDir": "/tmp/out"},
-        # Its min is more than its max.
-        "hostRequirements": None,
-    }
-    assert result["sent"]["priority"] == 80
-    assert result["sent"]["status"] == "SUSPENDED"
-    assert result["sent"]["parameters"]["Mode"] == "b"
-    assert result["sent"]["parameters"]["Steps"] == 20
-    assert result["sent"]["parameters"]["OutputDir"] == "/tmp/out"
-    # The job attaches the custom nodes, as the template's default says.
-    assert result["sent"]["parameters"]["AttachCustomNodes"] == "true"
-    # The artist couldn't set a relative one.
-    assert result["relativeOutputDir"] == {}
-    assert result["globalPriority"] == 50
-    assert result["hosts"]["hostRequirements"] == {
-        "attributes": [{"name": "attr.worker.os.family", "anyOf": ["linux"]}],
-        "amounts": [{"name": "amount.worker.gpu", "min": 1}],
-    }
-    # More than 50 host requirements aren't loaded. Keys the form doesn't have are left out.
-    assert result["tooMany"] is None
-    assert result["otherShape"] == {
-        "attributes": [],
-        "amounts": [{"name": "amount.worker.gpu", "min": 1}],
-    }
-    for case in ("templateText", "unknownVersion", "malformed", "unsaved"):
-        assert result[case] == UNSAVED
-    # A tab keeps what the artist set, rather than what its file saved, when it's opened again.
-    assert result["backAgain"] == "Edited"
-    # A workflow closed and opened again starts afresh.
-    assert result["reopened"] == "From the file"
-    # A name typed while the first plan loads stays.
-    assert result["typed"] == {"jobName": "Typed", "settings": {"priority": 90}}
-
-
 UPDATE_HEADLINE = "Version 0.3.0 of Deadline Cloud for ComfyUI submitter is now available."
 UPDATE_VERSIONS = "Current: 0.2.0 \u2192 New: 0.3.0"
 UPDATES_OFF_HELP = (
@@ -1045,3 +1002,46 @@ def test_dont_remind_me_again_turns_update_notifications_off(run_scenario):
 
 def test_the_update_notice_only_shows_https_links(run_scenario):
     assert run_scenario("update-links")["notice"] == {**UPDATE_NOTICE, "actions": [DONT_REMIND]}
+
+
+def test_a_workflows_saved_settings_load_without_what_no_longer_applies(run_scenario):
+    result = run_scenario("saved-settings-loaded")
+    assert result["loaded"] == {
+        "jobName": "Saved name",
+        "description": "Saved description",
+        # A maximum worker count of 0 and a string for maximum retries per task are dropped.
+        "settings": {"priority": 80, "targetTaskRunStatus": "SUSPENDED"},
+        # Steps is over its max, Prompt is text, WorkflowFile is a path, the panel hides Attach
+        # Custom Nodes now, and the template has no Gone.
+        "edits": {"Mode": "b", "Upscale": "false", "OutputDir": "/tmp/out"},
+        # Its min is more than its max.
+        "hostRequirements": None,
+    }
+    assert result["sent"]["priority"] == 80
+    assert result["sent"]["status"] == "SUSPENDED"
+    assert result["sent"]["parameters"]["Mode"] == "b"
+    assert result["sent"]["parameters"]["Steps"] == 20
+    assert result["sent"]["parameters"]["OutputDir"] == "/tmp/out"
+    # The job attaches the custom nodes, as the template's default says.
+    assert result["sent"]["parameters"]["AttachCustomNodes"] == "true"
+    # The artist couldn't set a relative one.
+    assert result["relativeOutputDir"] == {}
+    assert result["globalPriority"] == 50
+    assert result["hosts"]["hostRequirements"] == {
+        "attributes": [{"name": "attr.worker.os.family", "anyOf": ["linux"]}],
+        "amounts": [{"name": "amount.worker.gpu", "min": 1}],
+    }
+    # More than 50 host requirements aren't loaded. Keys the form doesn't have are left out.
+    assert result["tooMany"] is None
+    assert result["otherShape"] == {
+        "attributes": [],
+        "amounts": [{"name": "amount.worker.gpu", "min": 1}],
+    }
+    for case in ("templateText", "unknownVersion", "malformed", "unsaved"):
+        assert result[case] == UNSAVED
+    # A tab keeps what the artist set, rather than what its file saved, when it's opened again.
+    assert result["backAgain"] == "Edited"
+    # A workflow closed and opened again starts afresh.
+    assert result["reopened"] == "From the file"
+    # A name typed while the first plan loads stays.
+    assert result["typed"] == {"jobName": "Typed", "settings": {"priority": 90}}

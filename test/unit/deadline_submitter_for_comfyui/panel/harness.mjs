@@ -1482,37 +1482,6 @@ if (scenario === "drawers-across-workflows") {
   await ui.loadPlan(true);
   result.open = openDrawers(container);
 }
-if (scenario === "host-form") {
-  // The host requirements form, which starts from our template's, so empty, and sends nothing until
-  // it's edited.
-  installDom();
-  state.plan.hostRequirements = {};
-  const container = new NodeStub("div");
-  document.body.append(container);
-  ui.__createView(container, ["advanced"]);
-  const form = () => drawer(container, "Host requirements").children[1];
-  const reset = () => buttonsIn(form()).find((node) => node.getAttribute("data-role") === "host-reset");
-  const inputs = () => descendants(form()).filter((node) => node.tag === "input");
-  const shown = () => ({
-    checked: inputs().filter((node) => node.checked).length,
-    values: inputs().filter((node) => node.attributes.type === "number" && node.value !== "").map((node) => node.value),
-    resetHidden: reset().hidden,
-  });
-  const sent = async () => (await submitAgain()).hostRequirements ?? null;
-  result.empty = {
-    ...shown(),
-    labels: withClass(form(), "dl-label").map(text),
-    options: descendants(form()).filter((node) => node.tag === "label").map(text),
-    buttons: buttonsIn(form()).map(text),
-    sent: await sent(),
-  };
-  const gpuMemory = inputs().find((node) => node.attributes["aria-label"] === "GPU memory (GiB) minimum");
-  gpuMemory.value = "16";
-  gpuMemory.listeners.input({ target: { value: "16", validity: { badInput: false } } });
-  result.edited = { resetHidden: reset().hidden, sent: await sent() };
-  reset().listeners.click();
-  result.reset = { ...shown(), sent: await sent() };
-}
 // The update notice. The check runs once a page load, so each of these scenarios is a page load.
 const UPDATE = {
   updateAvailable: true,
@@ -1698,6 +1667,37 @@ if (scenario === "update-links") {
   const { element } = openedPanel();
   await settle();
   result.notice = updateNotice(element);
+}
+if (scenario === "host-form") {
+  // The host requirements form, which starts from our template's, so empty, and sends nothing until
+  // it's edited.
+  installDom();
+  state.plan.hostRequirements = {};
+  const container = new NodeStub("div");
+  document.body.append(container);
+  ui.__createView(container, ["advanced"]);
+  const form = () => drawer(container, "Host requirements").children[1];
+  const reset = () => buttonsIn(form()).find((node) => node.getAttribute("data-role") === "host-reset");
+  const inputs = () => descendants(form()).filter((node) => node.tag === "input");
+  const shown = () => ({
+    checked: inputs().filter((node) => node.checked).length,
+    values: inputs().filter((node) => node.attributes.type === "number" && node.value !== "").map((node) => node.value),
+    resetHidden: reset().hidden,
+  });
+  const sent = async () => (await submitAgain()).hostRequirements ?? null;
+  result.empty = {
+    ...shown(),
+    labels: withClass(form(), "dl-label").map(text),
+    options: descendants(form()).filter((node) => node.tag === "label").map(text),
+    buttons: buttonsIn(form()).map(text),
+    sent: await sent(),
+  };
+  const gpuMemory = inputs().find((node) => node.attributes["aria-label"] === "GPU memory (GiB) minimum");
+  gpuMemory.value = "16";
+  gpuMemory.listeners.input({ target: { value: "16", validity: { badInput: false } } });
+  result.edited = { resetHidden: reset().hidden, sent: await sent() };
+  reset().listeners.click();
+  result.reset = { ...shown(), sent: await sent() };
 }
 // Exits once the result is written. Node writes to a pipe asynchronously on macOS, so exiting
 // straight away would cut off a long result, such as a request with 5,000 files.
