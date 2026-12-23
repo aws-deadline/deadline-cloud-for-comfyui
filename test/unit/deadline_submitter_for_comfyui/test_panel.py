@@ -458,6 +458,18 @@ def test_a_workflow_that_cant_be_planned_doesnt_count_the_last_ones_warnings(run
     assert result["failed"] == ["This job is over Deadline Cloud's limits.", BUTTONS]
 
 
+def test_a_workflow_that_saves_nothing_cant_be_submitted_and_both_views_say_why(run_scenario):
+    result = run_scenario("nothing-saved")
+    reason = "Add a Save node, such as Save Image."
+    assert result["refused"] == {
+        "popover": [reason, BUTTONS],
+        "panel": [reason],
+        "disabled": [True, True],
+    }
+    assert result["submits"] == 0
+    assert result["fixed"] == {"popover": [BUTTONS], "panel": [], "disabled": [False, False]}
+
+
 def test_the_popover_shows_the_pairing_warning_in_full_and_counts_the_others(run_scenario):
     """Lists matched one to one are easy to miss, so the popover says so, not just a count."""
     result = run_scenario("pairing-warning")

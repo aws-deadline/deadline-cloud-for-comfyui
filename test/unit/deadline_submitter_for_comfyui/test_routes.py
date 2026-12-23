@@ -4199,8 +4199,8 @@ def _output_nodes(monkeypatch) -> None:
 
 
 NOTHING_SAVED = (
-    "None of this workflow's outputs save files to ComfyUI's output folder, so the job fails after "
-    "it renders. Its only output is {}. Add a Save node, such as Save Image{}."
+    "None of this workflow's outputs save files to ComfyUI's output folder, so the job would fail "
+    "after it renders. Its only output is {}. Add a Save node, such as Save Image{}."
 )
 _TURN_ON = ", or turn on the save option of {}"
 _PREVIEW = {
@@ -4250,7 +4250,7 @@ def _rendered(**outputs: dict) -> dict:
 
 
 @pytest.mark.parametrize(
-    "outputs, warning",
+    "outputs, refusal",
     [
         ({"n9": _PREVIEW}, NOTHING_SAVED.format("Preview Image #9", "")),
         (
@@ -4289,8 +4289,8 @@ def _rendered(**outputs: dict) -> dict:
         "custom output node",
     ],
 )
-def test_the_plan_warns_when_nothing_saves_into_the_output_folder(
-    comfy, monkeypatch, outputs, warning
+def test_the_plan_is_refused_when_nothing_saves_into_the_output_folder(
+    comfy, monkeypatch, outputs, refusal
 ):
     """
     The job template fails a task that saves no files into ComfyUI's output folder, after it has
@@ -4300,13 +4300,15 @@ def test_the_plan_warns_when_nothing_saves_into_the_output_folder(
     status, plan = run(
         call(comfy, "/deadline/plan", {"workflow": _rendered(**outputs), "name": "fox"})
     )
+    if refusal is not None:
+        assert (status, plan) == (400, {"error": refusal})
+        return
     assert status == 200, plan
-    # The only other warning is the missing checkpoint's.
-    others = [w for w in plan["warnings"] if "m.safetensors" not in w]
-    assert others == ([] if warning is None else [warning])
+    # The only warning is the missing checkpoint's.
+    assert [w for w in plan["warnings"] if "m.safetensors" not in w] == []
 
 
-def test_the_plan_warns_when_the_only_save_node_is_bypassed(comfy, monkeypatch):
+def test_the_plan_is_refused_when_the_only_save_node_is_bypassed(comfy, monkeypatch):
     """
     ComfyUI leaves a bypassed or muted node out of the API workflow, as it doesn't run, so the
     plan reads the API workflow, not the UI one.
@@ -4321,27 +4323,40 @@ def test_the_plan_warns_when_the_only_save_node_is_bypassed(comfy, monkeypatch):
     }
     body = {"workflow": _rendered(n9=_PREVIEW), "ui_workflow": ui_workflow, "name": "fox"}
     status, plan = run(call(comfy, "/deadline/plan", body))
-    assert status == 200, plan
-    others = [w for w in plan["warnings"] if "m.safetensors" not in w]
-    assert others == [NOTHING_SAVED.format("Preview Image #9", "")]
+    assert (status, plan) == (400, {"error": NOTHING_SAVED.format("Preview Image #9", "")})
 
 
-@pytest.mark.parametrize("path, status", [("/deadline/bundle", 200), ("/deadline/jobs", 202)])
-def test_submissions_warn_when_nothing_saves_into_the_output_folder(
-    comfy, monkeypatch, path, status
+@pytest.mark.parametrize("path", ["/deadline/bundle", "/deadline/jobs"])
+def test_submissions_are_refused_when_nothing_saves_into_the_output_folder(
+    comfy, monkeypatch, path
 ):
-    """
-    Writing a bundle and submitting, as the panel does through /deadline/jobs, return the warning
-    too, once, and still go ahead.
-    """
+    """The server refuses them too, before it writes a job bundle, not only the panel."""
     _output_nodes(monkeypatch)
     fake_tools(monkeypatch, comfy.tmp_path)
     body = {**JOB, "workflow": _rendered(n9=_video_combine(False))}
-    returned, response = run(call(comfy, path, body))
+    status, response = run(call(comfy, path, body))
+    refusal = NOTHING_SAVED.format(
+        "Video Combine #9 (save_output is off)", _TURN_ON.format("Video Combine #9")
+    )
+    assert (status, response) == (400, {"error": refusal})
+    submissions = comfy.routes._submissions_dir()
+    assert not submissions.exists() or list(submissions.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "path, status",
+    [("/deadline/plan", 200), ("/deadline/bundle", 200), ("/deadline/jobs", 202)],
+)
+def test_a_template_that_may_not_need_outputs_only_warns(comfy, monkeypatch, path, status):
+    """A studio template without the extension's check may succeed without output files."""
+    _output_nodes(monkeypatch)
+    use_basic_template(comfy, monkeypatch)
+    fake_tools(monkeypatch, comfy.tmp_path)
+    returned, response = run(call(comfy, path, {**JOB, "workflow": _rendered(n9=_PREVIEW)}))
     assert returned == status, response
-    others = [w for w in response["warnings"] if "m.safetensors" not in w]
-    assert others == [
-        NOTHING_SAVED.format(
-            "Video Combine #9 (save_output is off)", _TURN_ON.format("Video Combine #9")
-        )
-    ]
+    warning = (
+        "None of this workflow's outputs save files to ComfyUI's output folder, so the job may "
+        "return no files. Its only output is Preview Image #9. Add a Save node, such as Save "
+        "Image."
+    )
+    assert [w for w in response["warnings"] if "m.safetensors" not in w] == [warning]

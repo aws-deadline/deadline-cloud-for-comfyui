@@ -51,8 +51,9 @@ through job attachments.
 to that folder.
 
 Previews aren't returned: ComfyUI saves them in its temp folder. A task whose workflow saves no
-files into the output folder fails after it renders, and the panel warns when it can tell. See
-[A warning that nothing saves files](troubleshooting.md#a-warning-that-nothing-saves-files).
+files into the output folder fails after it renders, so **Submit** stays off when the panel can
+tell. See
+[A message that nothing saves files](troubleshooting.md#a-message-that-nothing-saves-files).
 
 ## Models
 

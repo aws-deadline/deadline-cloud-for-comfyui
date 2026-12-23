@@ -81,6 +81,7 @@ from .tasks import (
     TaskPlan,
     add_task_parameters,
     name_local_outputs,
+    needs_outputs,
     plan_tasks,
     supports_tasks,
     unsaved_outputs_warning,
@@ -737,8 +738,10 @@ def _prepare(
     # The job runs the workflow's values as this ComfyUI reads them, as a local run does.
     _check_prompt(prepared)
     prepared.warnings.extend(tasks.warnings)
-    # The job fails a task that saves nothing into the output folder, but only after it renders.
-    if unsaved := unsaved_outputs_warning(tasks, _is_output_node):
+    # The job fails a task that saves nothing into the output folder, but only after it renders, so
+    # a job that's known to save nothing is refused.
+    refuse = needs_outputs(job_template)
+    if unsaved := unsaved_outputs_warning(tasks, _is_output_node, refuse=refuse):
         prepared.warnings.append(unsaved)
     prepared.values["OutputDir"] = folder_paths.get_output_directory()
     prepared.values["InputDir"] = str(input_dir)

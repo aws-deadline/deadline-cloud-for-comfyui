@@ -807,6 +807,41 @@ if (scenario === "stale-warnings") {
   result.failed = parts();
   api.fetchApi = fetchApi;
 }
+if (scenario === "nothing-saved") {
+  // A workflow that saves nothing can't be submitted: the panel and the popover show why.
+  installDom();
+  const fetchApi = api.fetchApi;
+  let submits = 0;
+  api.handlers["/deadline/jobs"] = async () => {
+    submits++;
+    return {};
+  };
+  api.fetchApi = async (path, init) =>
+    path === "/deadline/plan"
+      ? { ok: false, status: 400, json: async () => ({ error: "Add a Save node, such as Save Image." }) }
+      : fetchApi.call(api, path, init);
+  const views = () => {
+    const container = new NodeStub("div");
+    ui.__createView(container, ui.__popoverSections);
+    const { container: panel } = renderedPanel();
+    const submitButtons = [container, panel].map((view) =>
+      buttonsIn(view).find((button) => text(button).startsWith("Submit"))
+    );
+    return {
+      popover: container.children.at(-1).children.map(text),
+      panel: descendants(panel).filter((node) => node.classList.contains("dl-error")).map(text),
+      disabled: submitButtons.map((button) => button.getAttribute("disabled") !== null),
+    };
+  };
+  await ui.loadPlan(true);
+  result.refused = views();
+  await ui.submit();
+  result.submits = submits;
+  // With a Save node, Submit is on again.
+  api.fetchApi = fetchApi;
+  await ui.loadPlan(true);
+  result.fixed = views();
+}
 if (scenario === "pairing-warning") {
   // The popover shows the warning that lists run in pairs in full, and counts the others.
   installDom();

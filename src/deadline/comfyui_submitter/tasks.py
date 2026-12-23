@@ -132,14 +132,19 @@ PAIRING_WARNING = (
     "combination. To run every combination, connect them through a Combine Values custom node."
 )
 # The job template fails a task that saves no files into ComfyUI's output folder, after it has
-# rendered. The panel warns when every output the job runs is known not to save there, such as a
-# Preview Image, or only the job's first task saves there. The submitter fills in the outputs, as
+# rendered. A job is refused when every output it runs is known not to save there, such as a
+# Preview Image, and the panel warns when it may still succeed (NOTHING_RETURNED), or when only the
+# job's first task saves there. The submitter fills in the outputs, as
 # "only output is Preview Image #9" or "outputs are Preview Image #9 and Video Combine #3
 # (save_output is off)", and for outputs with a save option that another node feeds, ", or turn on
 # the save option of Video Combine #3".
 NOTHING_SAVED = (
-    "None of this workflow's outputs save files to ComfyUI's output folder, so the job fails after "
-    "it renders. Its {outputs}. Add a Save node, such as Save Image{option}."
+    "None of this workflow's outputs save files to ComfyUI's output folder, so the job would fail "
+    "after it renders. Its {outputs}. Add a Save node, such as Save Image{option}."
+)
+NOTHING_RETURNED = (
+    "None of this workflow's outputs save files to ComfyUI's output folder, so the job may return "
+    "no files. Its {outputs}. Add a Save node, such as Save Image{option}."
 )
 FIRST_TASK_SAVES = (
     "Only the job's first task saves files to ComfyUI's output folder, since no list reaches "
@@ -177,6 +182,9 @@ _SAVES_NOTHING = {
 # The inputs with which a node may save files, whatever its type, as a later version of one of
 # those types might.
 _SAVE_INPUTS = ("filename_prefix", "save_prefix", "save_output", "image_output")
+# What the type or an input of a node that isn't an output is named when the node may save files as
+# it runs, such as a custom node that writes a 3D model and returns its path.
+_MAY_SAVE = re.compile(r"save|export|write|file_?name|output_?(path|dir|folder)", re.IGNORECASE)
 
 
 def unattached_warning(folder: str, images: Sequence[str]) -> str:
@@ -247,6 +255,11 @@ LOCAL_META = "deadline_added"
 # NAME=VALUE arguments. A template without it runs the workflow as one task.
 TASK_VALUES_PLACEHOLDER = "TASK_VALUES = {}"
 _PLACEHOLDER_LINE = re.compile(rf"^[ \t]*{re.escape(TASK_VALUES_PLACEHOLDER)}[ \t]*$", re.MULTILINE)
+# The job template's check that fails a task without output files.
+_OUTPUTS_CHECK = re.compile(
+    r"^[ \t]*if not outputs:[ \t]*\r?\n[ \t]*fail\([\"']The workflow produced no output files\.",
+    re.MULTILINE,
+)
 
 # An INT task parameter holds integers written as OpenJD writes them. A worker runs them as 64-bit
 # signed integers, and a service could keep them as 64-bit floats, so bigger ones are STRING.
@@ -1160,19 +1173,22 @@ def _outputs(unsaved: Sequence[tuple[str, str | None]]) -> dict[str, str]:
     }
 
 
-def unsaved_outputs_warning(plan: TaskPlan, is_output: IsOutput) -> str | None:
+def unsaved_outputs_warning(plan: TaskPlan, is_output: IsOutput, *, refuse: bool) -> str | None:
     """
-    NOTHING_SAVED when none of the planned workflow's outputs save files into ComfyUI's output
-    folder, or, in a job of more than one task, FIRST_TASK_SAVES when only Save nodes that no list
-    reaches do, which the other tasks skip. Otherwise None, also for a workflow without outputs,
-    which ComfyUI doesn't run. An output node, as is_output says, a node type it doesn't know, and
-    any node with a file name prefix may save, unless _unsaved knows it doesn't, so a custom node
-    pack's preview that _SAVES_NOTHING doesn't list gets no warning.
+    Raises SubmitError with NOTHING_SAVED when none of the planned workflow's outputs save files
+    into ComfyUI's output folder. It returns NOTHING_RETURNED instead without refuse, for a job
+    template that may not fail without them, or when a node that isn't an output may save some, as
+    _MAY_SAVE says. In a job of more than one task, it returns FIRST_TASK_SAVES when only Save
+    nodes that no list reaches save, which the other tasks skip. Otherwise None, also for a
+    workflow without outputs, which ComfyUI doesn't run. An output node, as is_output says, a node
+    type it doesn't know, and any node with a file name prefix may save, unless _unsaved knows it
+    doesn't, so a custom node pack's preview that _SAVES_NOTHING doesn't list isn't refused.
     """
     # The outputs that may save, by name, and those that don't, as _unsaved names them, each with
     # whether only the job's first task runs it.
     savers: list[tuple[str, bool]] = []
     unsaved: list[tuple[tuple[str, str | None], bool]] = []
+    may_save = False
     for node_id, node in plan.workflow.items():
         if not isinstance(node, dict):
             continue
@@ -1184,6 +1200,7 @@ def unsaved_outputs_warning(plan: TaskPlan, is_output: IsOutput) -> str | None:
         inputs = node.get("inputs") or {}
         prefixed = "filename_prefix" in inputs or "save_prefix" in inputs
         if is_output(class_type) is False and not prefixed:
+            may_save = may_save or any(_MAY_SAVE.search(name) for name in (class_type, *inputs))
             continue
         found = _unsaved(node_id, node)
         once = meta.get(ONCE_META) is True
@@ -1194,7 +1211,10 @@ def unsaved_outputs_warning(plan: TaskPlan, is_output: IsOutput) -> str | None:
     if not savers and not unsaved:
         return None
     if not savers:
-        return NOTHING_SAVED.format(**_outputs([found for found, _ in unsaved]))
+        outputs = _outputs([found for found, _ in unsaved])
+        if refuse and not may_save:
+            raise SubmitError(NOTHING_SAVED.format(**outputs))
+        return NOTHING_RETURNED.format(**outputs)
     # The job's other tasks skip the Save nodes that no list reaches.
     several = any(
         isinstance(parameter.range, str) or len(parameter.range) > 1
@@ -1509,18 +1529,29 @@ def name_local_outputs(
 # The job template
 
 
-def task_values_step(job_template: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The step whose task script has the line that reads each task's values, if any."""
+def _step_with(job_template: Mapping[str, Any], line: re.Pattern[str]) -> dict[str, Any] | None:
+    """The first step whose task script has what line matches, if any."""
     for step in job_template.get("steps") or []:
         if not isinstance(step, dict):
             continue
         files = (step.get("script") or {}).get("embeddedFiles") or []
-        if any(
-            isinstance(file, dict) and _PLACEHOLDER_LINE.search(str(file.get("data", "")))
-            for file in files
-        ):
+        if any(isinstance(file, dict) and line.search(str(file.get("data", ""))) for file in files):
             return step
     return None
+
+
+def task_values_step(job_template: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The step whose task script has the line that reads each task's values, if any."""
+    return _step_with(job_template, _PLACEHOLDER_LINE)
+
+
+def needs_outputs(job_template: Mapping[str, Any]) -> bool:
+    """
+    Whether a job template is known to fail a task that saves no files: a task script has the
+    extension's check, as it's written there. A studio template without it, or with a changed one,
+    may not fail.
+    """
+    return _step_with(job_template, _OUTPUTS_CHECK) is not None
 
 
 def _has_task_parameters(step: Mapping[str, Any]) -> bool:
