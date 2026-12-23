@@ -3191,7 +3191,7 @@ function renderSubmission(submission: Submission) {
           h(
             "div",
             { className: "dl-row" },
-            h("button", { className: "dl-button dl-primary", onClick: () => answerConfirmation(true) }, "Continue"),
+            h("button", { className: "dl-button dl-primary", onClick: () => answerConfirmation(true) }, "OK"),
             h("button", { className: "dl-button", onClick: () => answerConfirmation(false) }, "Don't submit")
           )
         )

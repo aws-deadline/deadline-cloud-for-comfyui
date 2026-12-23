@@ -253,8 +253,6 @@ def _confirm(message: str, default: bool) -> bool:
     Asks the panel, which answers with a line of stdin. Only {"accept": true} is a yes: no answer,
     or anything else, such as "yes" or 1, counts as no.
     """
-    # The library's upload approval names its own dialog's OK button. The panel's is Continue.
-    message = message.replace("Press OK to approve.", "Press Continue to approve.")
     emit("confirm", message=message, default=default)
     line = sys.stdin.readline()
     try:

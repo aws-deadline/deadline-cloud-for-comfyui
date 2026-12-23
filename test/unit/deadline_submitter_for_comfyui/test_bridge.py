@@ -96,7 +96,7 @@ class FakeApi:
         kwargs["hashing_progress_callback"](metadata)
         kwargs["upload_progress_callback"](metadata)
         kwargs["print_function_callback"]("Submitting")
-        if not kwargs["interactive_confirmation_callback"]("Press OK to approve.", True):
+        if not kwargs["interactive_confirmation_callback"]("Upload 2 files?", True):
             raise RuntimeError("Canceled")
         # As the library calls CreateJob, through a client from api.get_boto3_client.
         events = self.get_boto3_client("deadline", config=kwargs["config"]).meta.events
@@ -383,12 +383,7 @@ def test_submit_streams_progress_and_asks_to_confirm(deadline_api, monkeypatch, 
         "progress": 50.0,
         "message": "Uploading 1 of 2",
     }
-    # The library's message, naming the panel's button.
-    assert events[3] == {
-        "event": "confirm",
-        "message": "Press Continue to approve.",
-        "default": True,
-    }
+    assert events[3] == {"event": "confirm", "message": "Upload 2 files?", "default": True}
     assert events[-1]["data"] == {"jobId": "job-1", "farmId": "farm-2", "queueId": "queue-2"}
 
     _, bundle_dir, kwargs = deadline_api.api.calls[-1]
