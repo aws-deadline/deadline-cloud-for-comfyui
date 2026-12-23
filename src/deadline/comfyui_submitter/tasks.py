@@ -177,6 +177,9 @@ _SAVES_NOTHING = {
 # The inputs with which a node may save files, whatever its type, as a later version of one of
 # those types might.
 _SAVE_INPUTS = ("filename_prefix", "save_prefix", "save_output", "image_output")
+# In the type or an input's name of a node that isn't an output, a hint that it saves files as it
+# runs, such as a custom node that exports a mesh and returns its path.
+_MAY_SAVE = re.compile(r"save|export|write|output_?(path|dir|folder)", re.IGNORECASE)
 
 
 def unattached_warning(folder: str, images: Sequence[str]) -> str:
@@ -1170,7 +1173,7 @@ def unsaved_outputs_warning(
     which ComfyUI doesn't run. An output node, as is_output says, a node type it doesn't know, and
     any node with a file name prefix may save, unless _unsaved knows it doesn't, so a custom node
     pack's preview that _SAVES_NOTHING doesn't list gets no warning. With refuse, NOTHING_SAVED is
-    raised as a SubmitError instead.
+    raised as a SubmitError instead, unless a node that isn't an output may save, by _MAY_SAVE.
     """
     # The outputs that may save, by name, and those that don't, as _unsaved names them, each with
     # whether only the job's first task runs it.
@@ -1187,6 +1190,8 @@ def unsaved_outputs_warning(
         inputs = node.get("inputs") or {}
         prefixed = "filename_prefix" in inputs or "save_prefix" in inputs
         if is_output(class_type) is False and not prefixed:
+            if any(_MAY_SAVE.search(name) for name in (class_type, *inputs)):
+                refuse = False
             continue
         found = _unsaved(node_id, node)
         once = meta.get(ONCE_META) is True

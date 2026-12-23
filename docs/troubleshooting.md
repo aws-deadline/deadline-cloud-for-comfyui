@@ -109,9 +109,10 @@ The warning suggests turning on a save option only for a node that another node 
 such as Easy-Use's **Load Image (Base64)**, would save the image it loads, not what the job
 renders, so the warning names it but suggests only a Save node.
 
-**Submit** stays off until the workflow saves something. With a
-[custom job template](configuration.md#custom-job-templates), which may not need output files, you
-can still submit. The warning only shows when the panel knows that none of the outputs save files.
+**Submit** stays off until the workflow saves something. You can still submit with a
+[custom job template](configuration.md#custom-job-templates), which may not need output files, or
+when a node before the outputs may save files itself, going by its type's or inputs' names, such as
+`save_path`. The warning only shows when the panel knows that none of the outputs save files.
 Other previews and text displays, including other nodes of these packs, such as Crystools'
 **Preview from metadata** and rgthree's **Display Any**, get no warning, but a workflow that ends
 only in previews and text displays fails the same way.

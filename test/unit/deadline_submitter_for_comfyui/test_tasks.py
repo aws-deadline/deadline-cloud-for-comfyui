@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -1964,6 +1965,27 @@ def test_a_node_of_a_type_that_saves_nothing_may_save_with_a_save_input(save_inp
     inputs = {"images": ["3", 0], "fps": 8.0, **save_input}
     node = {"class_type": "PreviewAnimation", "inputs": inputs}
     assert unsaved_warning(workflow(n3=sampler(), n9=node)) is None
+
+
+@pytest.mark.parametrize(
+    "class_type, inputs, refused",
+    [
+        ("MyMesh", {"images": ["3", 0]}, True),
+        ("MyMesh", {"images": ["3", 0], "save_path": "meshes"}, False),
+        ("ExportMesh", {"images": ["3", 0]}, False),
+    ],
+)
+def test_a_node_that_isnt_an_output_but_may_save_isnt_refused(class_type, inputs, refused):
+    """ComfyUI runs it for the preview after it, and the job returns the files it saves."""
+    node = {"class_type": class_type, "inputs": inputs}
+    prompt = workflow(n3=sampler(), n8=node, n9=preview(["8", 0]))
+    plan = tasks.plan_tasks(prompt, is_output=_is_output_type)
+    warning = nothing_saved("only output is Preview Image #9")
+    if refused:
+        with pytest.raises(SubmitError, match=re.escape(warning)):
+            tasks.unsaved_outputs_warning(plan, _is_output_type, refuse=True)
+    else:
+        assert tasks.unsaved_outputs_warning(plan, _is_output_type, refuse=True) == warning
 
 
 def test_the_warning_that_nothing_saves_says_what_to_do():
