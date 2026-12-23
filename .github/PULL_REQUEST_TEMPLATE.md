@@ -14,8 +14,9 @@ Describe the change and why you chose it.
 
 ## Before and after
 
-Describe what a customer sees before and after this change. Add screenshots for UI changes. Write
-"No visible change" if there is none.
+Describe what a customer sees before and after this change. Add screenshots for UI changes, and a
+Mermaid diagram when the steps between components change. Write "No visible change" if there is
+none.
 
 | Before | After |
 |---|---|
