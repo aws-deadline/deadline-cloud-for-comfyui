@@ -53,7 +53,7 @@ to that folder.
 Previews aren't returned: ComfyUI saves them in its temp folder. A task whose workflow saves no
 files into the output folder fails after it renders, so **Submit** stays off when the panel can
 tell. See
-[A message that nothing saves files](troubleshooting.md#a-message-that-nothing-saves-files).
+[A warning that nothing saves files](troubleshooting.md#a-warning-that-nothing-saves-files).
 
 ## Models
 

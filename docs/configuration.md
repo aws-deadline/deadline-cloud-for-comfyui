@@ -97,7 +97,3 @@ the lists run whole, in one task, or in each task of a step with task parameters
 the panel warns about it. A workflow with a **Combine Values** that a Save node uses can't be
 submitted with such a template. See
 [When the job runs as one task](tasks.md#when-the-job-runs-as-one-task).
-
-A workflow that [saves no files](troubleshooting.md#a-message-that-nothing-saves-files) can't be
-submitted when a step's task script has the extension's `if not outputs:` check, which fails the
-task, unchanged. With any other template, the panel only warns about it.

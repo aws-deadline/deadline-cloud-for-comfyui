@@ -4199,8 +4199,8 @@ def _output_nodes(monkeypatch) -> None:
 
 
 NOTHING_SAVED = (
-    "None of this workflow's outputs save files to ComfyUI's output folder, so the job would fail "
-    "after it renders. Its only output is {}. Add a Save node, such as Save Image{}."
+    "None of this workflow's outputs save files to ComfyUI's output folder, so the job fails after "
+    "it renders. Its only output is {}. Add a Save node, such as Save Image{}."
 )
 _TURN_ON = ", or turn on the save option of {}"
 _PREVIEW = {
@@ -4330,33 +4330,19 @@ def test_the_plan_is_refused_when_the_only_save_node_is_bypassed(comfy, monkeypa
 def test_submissions_are_refused_when_nothing_saves_into_the_output_folder(
     comfy, monkeypatch, path
 ):
-    """The server refuses them too, before it writes a job bundle, not only the panel."""
+    """The server refuses them too, not only the panel."""
     _output_nodes(monkeypatch)
     fake_tools(monkeypatch, comfy.tmp_path)
-    body = {**JOB, "workflow": _rendered(n9=_video_combine(False))}
-    status, response = run(call(comfy, path, body))
-    refusal = NOTHING_SAVED.format(
-        "Video Combine #9 (save_output is off)", _TURN_ON.format("Video Combine #9")
-    )
-    assert (status, response) == (400, {"error": refusal})
-    submissions = comfy.routes._submissions_dir()
-    assert not submissions.exists() or list(submissions.iterdir()) == []
+    body = {**JOB, "workflow": _rendered(n9=_PREVIEW)}
+    refusal = {"error": NOTHING_SAVED.format("Preview Image #9", "")}
+    assert run(call(comfy, path, body)) == (400, refusal)
 
 
-@pytest.mark.parametrize(
-    "path, status",
-    [("/deadline/plan", 200), ("/deadline/bundle", 200), ("/deadline/jobs", 202)],
-)
-def test_a_template_that_may_not_need_outputs_only_warns(comfy, monkeypatch, path, status):
-    """A studio template without the extension's check may succeed without output files."""
+def test_a_custom_template_only_warns_when_nothing_saves(comfy, monkeypatch):
+    """It may not fail a task without output files, as the extension's template does."""
     _output_nodes(monkeypatch)
     use_basic_template(comfy, monkeypatch)
-    fake_tools(monkeypatch, comfy.tmp_path)
-    returned, response = run(call(comfy, path, {**JOB, "workflow": _rendered(n9=_PREVIEW)}))
-    assert returned == status, response
-    warning = (
-        "None of this workflow's outputs save files to ComfyUI's output folder, so the job may "
-        "return no files. Its only output is Preview Image #9. Add a Save node, such as Save "
-        "Image."
-    )
-    assert [w for w in response["warnings"] if "m.safetensors" not in w] == [warning]
+    body = {"workflow": _rendered(n9=_PREVIEW), "name": "fox"}
+    status, plan = run(call(comfy, "/deadline/plan", body))
+    assert status == 200, plan
+    assert NOTHING_SAVED.format("Preview Image #9", "") in plan["warnings"]

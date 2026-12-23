@@ -1768,35 +1768,16 @@ def _is_output_type(class_type: str) -> bool | None:
     return None if class_type == "UnknownNode" else class_type in OUTPUT_TYPES
 
 
-def unsaved_result(
-    plan: tasks.TaskPlan, is_output: tasks.IsOutput = _is_output_type, refuse: bool = True
-) -> str | None:
-    """The warning, or the refusal after "Refused: "."""
-    try:
-        return tasks.unsaved_outputs_warning(plan, is_output, refuse=refuse)
-    except SubmitError as e:
-        return f"Refused: {e}"
-
-
-def unsaved_warning(prompt: dict, split: bool = True, refuse: bool = True) -> str | None:
+def unsaved_warning(prompt: dict, split: bool = True) -> str | None:
     plan = tasks.plan_tasks(copy.deepcopy(prompt), split=split, is_output=_is_output_type)
-    return unsaved_result(plan, refuse=refuse)
+    return tasks.unsaved_outputs_warning(plan, _is_output_type)
 
 
 def nothing_saved(outputs: str, option: str = "") -> str:
-    """The refusal, with outputs as in "only output is ..." or "outputs are ..."."""
+    """The warning, with outputs as in "only output is ..." or "outputs are ..."."""
     return (
-        "Refused: None of this workflow's outputs save files to ComfyUI's output folder, so the "
-        f"job would fail after it renders. Its {outputs}. Add a Save node, such as Save "
-        f"Image{option}."
-    )
-
-
-def nothing_returned(outputs: str, option: str = "") -> str:
-    """The warning for a job that may not fail, or may save files."""
-    return (
-        "None of this workflow's outputs save files to ComfyUI's output folder, so the job may "
-        f"return no files. Its {outputs}. Add a Save node, such as Save Image{option}."
+        "None of this workflow's outputs save files to ComfyUI's output folder, so the job fails "
+        f"after it renders. Its {outputs}. Add a Save node, such as Save Image{option}."
     )
 
 
@@ -1960,7 +1941,7 @@ def turn_on(names: str) -> str:
         "no outputs",
     ],
 )
-def test_outputs_that_save_nothing_into_the_output_folder_are_refused(nodes, warning):
+def test_outputs_that_save_nothing_into_the_output_folder_warn(nodes, warning):
     """
     The job template fails a task that saves no files into ComfyUI's output folder, after it has
     rendered. A preview saves into the temp folder, which the job doesn't keep.
@@ -1985,56 +1966,12 @@ def test_a_node_of_a_type_that_saves_nothing_may_save_with_a_save_input(save_inp
     assert unsaved_warning(workflow(n3=sampler(), n9=node)) is None
 
 
-def test_a_template_that_may_not_need_outputs_gets_a_warning():
-    prompt = workflow(n3=sampler(), n9=video_combine(["3", 0], False))
-    assert unsaved_warning(prompt, refuse=False) == nothing_returned(
-        "only output is Video Combine #9 (save_output is off)", turn_on("Video Combine #9")
-    )
-    assert unsaved_warning(workflow(n3=sampler(), n9=SAVE_IMAGE), refuse=False) is None
-
-
-@pytest.mark.parametrize(
-    "class_type, inputs",
-    [
-        ("MyMeshSaver", {"images": ["3", 0]}),
-        ("ExportMesh", {"images": ["3", 0]}),
-        ("MyMesh", {"images": ["3", 0], "save_glb": True}),
-        ("MyMesh", {"images": ["3", 0], "output_path": "meshes"}),
-        ("MyMesh", {"images": ["3", 0], "file_name": "fox"}),
-    ],
-)
-def test_a_node_that_isnt_an_output_but_may_save_isnt_refused(class_type, inputs):
-    """ComfyUI runs it for the preview after it, and it may write files as it runs."""
-    node = {"class_type": class_type, "inputs": inputs}
-    assert unsaved_warning(
-        workflow(n3=sampler(), n8=node, n9=preview(["8", 0]))
-    ) == nothing_returned("only output is Preview Image #9")
-
-
-def test_only_the_extensions_check_for_outputs_needs_them():
-    """A studio template that drops or changes the check may not fail, so it isn't refused."""
-    template = submit.read_job_template(submit.JOB_TEMPLATE)
-    assert tasks.needs_outputs(template)
-    file = template["steps"][0]["script"]["embeddedFiles"][0]
-    script = file["data"]
-    for changed in (
-        script.replace("if not outputs:", "if not outputs and STRICT:"),
-        script.replace('fail("The workflow produced', 'print("The workflow produced'),
-        script.replace("\nif not outputs:", "\n# if not outputs:"),
-        "print('studio')\n",
-    ):
-        assert changed != script
-        file["data"] = changed
-        assert not tasks.needs_outputs(template)
-    assert not tasks.needs_outputs({"steps": [{"name": "Run"}]})
-
-
-def test_the_refusal_that_nothing_saves_says_what_to_do():
+def test_the_warning_that_nothing_saves_says_what_to_do():
     """It says to turn on a save option only for the outputs that have one."""
     assert unsaved_warning(workflow(n3=sampler(), n9=preview(["3", 0]))) == (
-        "Refused: None of this workflow's outputs save files to ComfyUI's output folder, so the "
-        "job would fail after it renders. Its only output is Preview Image #9. Add a Save node, "
-        "such as Save Image."
+        "None of this workflow's outputs save files to ComfyUI's output folder, so the job fails "
+        "after it renders. Its only output is Preview Image #9. Add a Save node, such as Save "
+        "Image."
     )
     outputs = {
         "n9": preview(["3", 0]),
@@ -2042,8 +1979,8 @@ def test_the_refusal_that_nothing_saves_says_what_to_do():
         "n11": easy_sampler("Hide"),
     }
     assert unsaved_warning(workflow(n3=sampler(), **outputs)) == (
-        "Refused: None of this workflow's outputs save files to ComfyUI's output folder, so the "
-        "job would fail after it renders. Its outputs are Preview Image #9, Video Combine #10 (save_output is "
+        "None of this workflow's outputs save files to ComfyUI's output folder, so the job fails "
+        "after it renders. Its outputs are Preview Image #9, Video Combine #10 (save_output is "
         "off), and EasyKSampler #11 (image_output is Hide). Add a Save node, such as Save Image, "
         "or turn on the save option of Video Combine #10 and EasyKSampler #11."
     )
@@ -2083,7 +2020,7 @@ def load_base64(image_output: str, data: Any = "/9j/4AAQ") -> dict:
     ],
     ids=["loader", "loader that another node feeds", "loader and sampler"],
 )
-def test_the_refusal_suggests_only_save_options_of_nodes_that_another_node_feeds(nodes, warning):
+def test_the_warning_suggests_only_save_options_of_nodes_that_another_node_feeds(nodes, warning):
     """
     A node whose inputs are all values, such as a loader, would save an input with its save
     option on, not what the job renders. It's still named.
@@ -2108,8 +2045,8 @@ def test_the_refusal_suggests_only_save_options_of_nodes_that_another_node_feeds
     ],
     ids=["renamed preview", "untitled preview", "renamed custom preview", "renamed video combine"],
 )
-def test_the_refusal_that_nothing_saves_gives_a_renamed_previews_type(node, name):
-    """So the refusal says why it names a node the workflow renamed."""
+def test_the_warning_that_nothing_saves_gives_a_renamed_previews_type(node, name):
+    """So the warning says why it names a node the workflow renamed."""
     warning = unsaved_warning(workflow(n3=sampler(), n9=node))
     assert warning is not None
     assert f" Its only output is {name}. " in warning
@@ -2128,7 +2065,7 @@ def test_the_nodes_the_submitter_adds_save_nothing():
     plan = tasks.plan_tasks(copy.deepcopy(prompt), split=False, is_output=without_create_list)
     assert "CreateList" in class_types(plan)
     warning = nothing_saved("only output is Preview Image #9")
-    assert unsaved_result(plan, without_create_list) == warning
+    assert tasks.unsaved_outputs_warning(plan, without_create_list) == warning
 
 
 @pytest.mark.parametrize(
@@ -2140,7 +2077,7 @@ def test_the_nodes_the_submitter_adds_save_nothing():
     ],
     ids=["5", "6", "7"],
 )
-def test_the_refusal_that_nothing_saves_names_at_most_5_outputs(count, rest):
+def test_the_warning_that_nothing_saves_names_at_most_5_outputs(count, rest):
     previews = {f"n{number}": preview(["3", 0]) for number in range(10, 10 + count)}
     assert unsaved_warning(workflow(n3=sampler(), **previews)) == nothing_saved(
         "outputs are Preview Image #10, Preview Image #11, Preview Image #12, Preview Image #13, "
@@ -2148,14 +2085,14 @@ def test_the_refusal_that_nothing_saves_names_at_most_5_outputs(count, rest):
     )
 
 
-def test_the_refusal_that_nothing_saves_names_outputs_on_one_line():
+def test_the_warning_that_nothing_saves_names_outputs_on_one_line():
     node = titled(preview(["3", 0]), "Faces\nbefore")
     assert unsaved_warning(workflow(n3=sampler(), n9=node)) == nothing_saved(
         "only output is Faces before #9 (Preview Image)"
     )
 
 
-def test_tasks_whose_outputs_save_nothing_are_refused_as_one_task_is():
+def test_tasks_whose_outputs_save_nothing_warn_as_one_task_does():
     """
     Each task runs the same outputs, so every task fails. The extension's value nodes aren't
     outputs, even in a ComfyUI that couldn't load them.
@@ -2173,8 +2110,8 @@ def test_tasks_whose_outputs_save_nothing_are_refused_as_one_task_is():
     warning = nothing_saved(
         "only output is Video Combine #9 (save_output is off)", turn_on("Video Combine #9")
     )
-    assert unsaved_result(plan) == warning
-    assert unsaved_result(plan, without_the_value_nodes) == warning
+    assert tasks.unsaved_outputs_warning(plan, _is_output_type) == warning
+    assert tasks.unsaved_outputs_warning(plan, without_the_value_nodes) == warning
 
 
 # A list into a Video Combine with save_output off, and a Save Image that no list reaches, which

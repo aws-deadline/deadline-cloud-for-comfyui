@@ -46,6 +46,7 @@ from .model_paths import attach_model_paths
 from .prompt_check import Conversion, InputTypes, check_prompt, declared_input_types
 from .submit import (
     DEFAULT_WORKFLOW_NAME,
+    JOB_TEMPLATE,
     PICKER_KINDS,
     SubmitError,
     check_cli_version,
@@ -81,7 +82,6 @@ from .tasks import (
     TaskPlan,
     add_task_parameters,
     name_local_outputs,
-    needs_outputs,
     plan_tasks,
     supports_tasks,
     unsaved_outputs_warning,
@@ -738,10 +738,10 @@ def _prepare(
     # The job runs the workflow's values as this ComfyUI reads them, as a local run does.
     _check_prompt(prepared)
     prepared.warnings.extend(tasks.warnings)
-    # The job fails a task that saves nothing into the output folder, but only after it renders, so
-    # a job that's known to save nothing is refused.
-    refuse = needs_outputs(job_template)
-    if unsaved := unsaved_outputs_warning(tasks, _is_output_node, refuse=refuse):
+    # The job fails a task that saves nothing into the output folder, but only after it renders. A
+    # custom job template may not, so it only gets a warning.
+    refuse = template == JOB_TEMPLATE
+    if unsaved := unsaved_outputs_warning(tasks, _is_output_node, refuse):
         prepared.warnings.append(unsaved)
     prepared.values["OutputDir"] = folder_paths.get_output_directory()
     prepared.values["InputDir"] = str(input_dir)
