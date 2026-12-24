@@ -187,6 +187,7 @@ def _wait_for_extension(url: str, process: subprocess.Popen[bytes], log: Path) -
 # "result" or "error" event on stdout. fake_bridge.json next to it has the answers and where to
 # copy submitted bundles.
 FAKE_BRIDGE = """\
+import io
 import json
 import shutil
 import sys
@@ -217,9 +218,14 @@ elif command == "queue":
         get_queue_parameter_definitions=lambda **kwargs: config["queueParameters"],
         list_storage_profiles_for_queue=lambda **kwargs: {"storageProfiles": []},
     )
-    # The bridge sets the request's farm and its region in the config it calls the library with.
+    # The config names the AWS profile that the fake status does, which the panel's requests name
+    # and the bridge checks. The bridge sets the request's farm and its region in the config it
+    # calls the library with.
+    profile = config["responses"]["status"]["profile"]
     settings = types.SimpleNamespace(
-        read_config=dict, set_setting=lambda name, value, config: config.update({name: value})
+        read_config=lambda: {"defaults.aws_profile_name": profile},
+        get_setting=lambda name, config: config[name],
+        set_setting=lambda name, value, config: config.update({name: value}),
     )
     sys.modules["deadline.client"] = types.SimpleNamespace(api=library)
     sys.modules["deadline.client.api"] = library
@@ -227,7 +233,10 @@ elif command == "queue":
     sys.modules["deadline.client.config.config_file"] = settings
     from deadline.comfyui_submitter import bridge
 
-    result(bridge.queue(request))
+    # Through the real bridge's main, so an error, such as a refusal for another AWS profile, comes
+    # back as the real one's does.
+    sys.stdin = io.StringIO(json.dumps(request))
+    sys.exit(bridge.main(["bridge.py", "queue"]))
 elif command in config["responses"]:
     result(config["responses"][command])
 else:
@@ -249,6 +258,7 @@ def _fake_tools(directory: Path, submitted: Path) -> dict[str, str]:
         "status": {
             "authenticationStatus": "AUTHENTICATED",
             "profile": "default",
+            "profiles": ["(default)"],
             "farmId": FARM_ID,
             "queueId": QUEUE_ID,
         },
@@ -257,6 +267,7 @@ def _fake_tools(directory: Path, submitted: Path) -> dict[str, str]:
         },
         "queues": {"queues": [{"queueId": QUEUE_ID, "displayName": "Test Queue"}]},
         "set-defaults": {},
+        "set-profile": {},
     }
     bridge = directory / "fake_bridge.py"
     bridge.write_text(FAKE_BRIDGE, encoding="utf-8")

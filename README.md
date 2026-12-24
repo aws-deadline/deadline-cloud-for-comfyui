@@ -105,7 +105,7 @@ names have the item in them. There's nothing to set up: see
   [When the job runs as one task](docs/tasks.md#when-the-job-runs-as-one-task).
 - A value node's own fields, such as **start** or **values**, can't come from another node. See
   [Workers don't need the nodes](docs/tasks.md#workers-dont-need-the-nodes).
-- The panel can't log out or switch the AWS profile it uses. Use `deadline config gui` from the
+- The panel can't log out. Use `deadline config gui` from the
   [Deadline Cloud CLI](https://github.com/aws-deadline/deadline-cloud).
 - Custom nodes are attached from your machine. See [Custom nodes](docs/attachments.md#custom-nodes).
 

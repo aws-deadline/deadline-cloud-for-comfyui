@@ -39,7 +39,18 @@ their tasks, see [Run lists as tasks](tasks.md#troubleshooting).
   and a desktop.
 - When the panel says "The Deadline Cloud credentials (…) don't work (…)", check the AWS profile in
   Deadline Cloud monitor or in your Deadline Cloud configuration, then click **Check again**.
-- To switch profile, see [Limitations](../README.md#limitations).
+- To use another AWS profile, choose it in **AWS profile** under
+  [Job submission settings](panel.md#job-submission-settings). When it doesn't list one, the panel
+  can't save that profile's name. See [The AWS profile](configuration.md#the-aws-profile).
+- "The config profile (…) could not be found" or "Unable to parse config file: …":
+  `AWS_PROFILE` or `AWS_DEFAULT_PROFILE` names a profile that isn't in your AWS files, or your AWS
+  config or credentials file can't be parsed. See
+  [The AWS profile](configuration.md#the-aws-profile).
+- "The AWS profile changed to … outside the panel." The profile was switched while the panel was
+  open, such as with `deadline config gui`, so nothing was saved or submitted. Check the farm and
+  queue the panel shows now, then try again. "The Deadline Cloud configuration changed outside the
+  panel." is the same for a configuration that now names the default credentials another way,
+  such as `default` rather than `(default)`, which keeps its own farm and queue.
 
 ### A request is refused with HTTP 403
 

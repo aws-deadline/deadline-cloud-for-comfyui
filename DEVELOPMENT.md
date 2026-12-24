@@ -158,6 +158,14 @@ a running ComfyUI, so test them by hand:
    to `ComfyUI_seed-4_cfg-8.0_00001_.png`. Quick submit, and check that Deadline Cloud monitor lists
    12 tasks, from `seed=1, cfg=5.0` to `seed=4, cfg=8.0`, and that the downloaded outputs have the
    same file names as the local ones.
+10. With two named AWS profiles that can use Deadline Cloud, choose the other in **AWS profile**
+    under **Job submission settings**. Check that the panel shows that profile's saved farm, queue
+    and storage profile, that `deadline config get defaults.aws_profile_name` names it, and that
+    switching back brings the first profile's farm and queue back. Then close the panel, switch
+    with `deadline config gui`, open the panel again, and check that it shows the new profile with
+    its farm and queue. Switch with `deadline config gui` again while the panel stays open, choose
+    a farm, and check that the panel says the profile changed, then shows the new profile's farm
+    and queue, and that `deadline config get defaults.farm_id` still names that profile's farm.
 
 To exercise the routes without the frontend:
 
@@ -172,6 +180,9 @@ To run a bridge command by hand, with the CLI's Python:
 ```
 echo '{}' | /path/to/deadline-cli-python -I src/deadline/comfyui_submitter/bridge.py status
 ```
+
+The other commands, and their routes, except `set-profile`, also need `"profile"`: the AWS profile
+that `status` returns. They refuse a request for another one.
 
 ## Integration tests
 

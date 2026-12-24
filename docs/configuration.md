@@ -5,6 +5,7 @@ for pipeline TDs who set up the extension for a studio.
 
 - [The config file](#the-config-file)
 - [Environment variables](#environment-variables)
+- [The AWS profile](#the-aws-profile)
 - [Conda channels](#conda-channels)
 - [Custom job templates](#custom-job-templates)
 
@@ -47,6 +48,26 @@ These override the config file. Set them in the environment that starts ComfyUI.
 
 The extension uses the CLI only in a [source installation](installation.md#installing-from-source),
 or [when the installer needs it](installation.md#when-the-installer-needs-the-deadline-cloud-cli).
+
+## The AWS profile
+
+The panel's **AWS profile** lists the profiles in your AWS config and credentials files, and saves
+the one you choose in your Deadline Cloud configuration. See
+[Job submission settings](panel.md#job-submission-settings).
+
+- **(default)** uses the credentials that `AWS_DEFAULT_PROFILE` or `AWS_PROFILE` names in the
+  environment that starts ComfyUI, or the `default` profile without them. When they name a profile
+  that isn't in your AWS files, or your AWS config or credentials file can't be parsed, the
+  Deadline Cloud library fails as it loads. The panel then shows its error, such as "The config
+  profile (…) could not be found" or "Unable to parse config file: …", and can't list farms,
+  switch profiles or submit until you fix it.
+- A profile whose name has `%`, `[`, `]`, a control character or line separator, or a space at the
+  start or end, or is over 128 characters, isn't listed. The Deadline Cloud configuration names
+  sections after the profile, so the panel can't save such a name. When your configuration names
+  one already, the panel says it can't use it, and you choose another.
+- The extension reads `AWS_PROFILE`, `AWS_DEFAULT_PROFILE`, `AWS_CONFIG_FILE`,
+  `AWS_SHARED_CREDENTIALS_FILE` and `DEADLINE_CONFIG_FILE_PATH` from the environment that starts
+  ComfyUI. Restart ComfyUI after you change them.
 
 ## Conda channels
 

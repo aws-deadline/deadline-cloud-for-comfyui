@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import folder_paths
 import yaml
@@ -114,7 +114,13 @@ INSTALLED_DEPENDENCIES = Path(__file__).resolve().parents[3] / "dependencies"
 # Which Pythons and CPU their compiled modules are for, written by scripts/deps_bundle.py.
 DEPENDENCIES_DESCRIPTION = INSTALLED_DEPENDENCIES / "bundle.json"
 # The bridge commands the panel can run directly.
-CLOUD_COMMANDS = ("status", "login", "farms", "queues", "queue", "set-defaults")
+CLOUD_COMMANDS = ("status", "login", "farms", "queues", "queue", "set-defaults", "set-profile")
+# The commands for the AWS profile the panel shows, which the bridge checks the config still names
+# before it logs in, lists or saves anything.
+PROFILE_COMMANDS = ("login", "farms", "queues", "queue", "set-defaults")
+# The bridge's error code when the config names another AWS profile, such as after the profile was
+# switched outside the panel.
+PROFILE_CHANGED = "profile-changed"
 BRIDGE_TIMEOUT = 120
 # A first run of deadline --version can be slow, but it shouldn't hang.
 CLI_VERSION_TIMEOUT = 60
@@ -1234,6 +1240,16 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
     await process.wait()
 
 
+class ProfileChanged(SubmitError):
+    """The bridge refused a request for another AWS profile than the config names."""
+
+
+def _failure_code(events: list[dict[str, Any]]) -> str | None:
+    """The code of the bridge's error that the panel acts on, if it has one."""
+    error = next((event for event in events if event["event"] == "error"), None)
+    return PROFILE_CHANGED if error and error.get("code") == PROFILE_CHANGED else None
+
+
 def _bridge_failure(events: list[dict[str, Any]], stderr: bytes, returncode: int | None) -> str:
     for event in events:
         if event["event"] == "error":
@@ -1263,7 +1279,8 @@ async def _run_bridge(command: str, request: dict[str, Any], timeout: float) -> 
     for event in events:
         if event["event"] == "result" and isinstance(event.get("data"), dict):
             return event["data"]
-    raise SubmitError(_bridge_failure(events, stderr, process.returncode))
+    error = _bridge_failure(events, stderr, process.returncode)
+    raise ProfileChanged(error) if _failure_code(events) else SubmitError(error)
 
 
 @PromptServer.instance.routes.post("/deadline/cloud/{command}")
@@ -1276,17 +1293,27 @@ async def call_deadline_cloud(request: web.Request) -> web.Response:
     if isinstance(body, web.Response):
         return body
     try:
-        region = _farm_region(body)
-        if command == "set-defaults":
-            # Only the checked IDs and region reach the CLI config, which the IDs also name
-            # sections of.
-            body = {**_default_ids(body), **({"region": region} if region else {})}
+        if command == "set-profile":
+            # Only the checked name reaches the CLI config, which names sections after it too.
+            body = {"profile": _profile_name(body)}
+        else:
+            region = _farm_region(body)
+            profile = _expected_profile(body) if command in PROFILE_COMMANDS else None
+            if command == "set-defaults":
+                # Only the checked IDs and region reach the CLI config, which the IDs also name
+                # sections of.
+                body = {**_default_ids(body), **({"region": region} if region else {})}
+            if profile is not None:
+                body = {**body, "profile": profile}
     except SubmitError as e:
         return _error(400, str(e))
     try:
         result = await _run_bridge(
             command, body, LOGIN_TIMEOUT if command == "login" else BRIDGE_TIMEOUT
         )
+    except ProfileChanged as e:
+        # The panel checks the account again, and shows the new profile's farm and queue.
+        return web.json_response({"error": str(e), "code": PROFILE_CHANGED}, status=409)
     except SubmitError as e:
         return _error(502, str(e))
     return web.json_response(result)
@@ -1334,6 +1361,57 @@ def _farm_region(body: dict[str, Any]) -> str | None:
     if not isinstance(region, str) or not _REGION.fullmatch(region):
         raise SubmitError("region must be an AWS region name, such as us-west-2.")
     return region
+
+
+# What an AWS profile name can't have, as the bridge checks it. The CLI config names sections after
+# it, so a control character, or a line separator that str.splitlines() breaks at, would end its
+# line and a bracket its section's name, and the config reads % as interpolation. The bridge also
+# checks that this machine has the profile.
+_PROFILE_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029\[\]%]")
+_PROFILE_NAME_LIMIT = 128
+
+
+def _is_profile_name(name: Any, empty: bool = False) -> TypeGuard[str]:
+    """Whether name is an AWS profile name the CLI config can name sections after, or "" if empty."""
+    return isinstance(name, str) and (
+        (empty and name == "")
+        or (
+            0 < len(name) <= _PROFILE_NAME_LIMIT
+            and name == name.strip()
+            and not _PROFILE_FORBIDDEN.search(name)
+        )
+    )
+
+
+def _profile_name(body: dict[str, Any]) -> str:
+    """The AWS profile to save as the default, such as "(default)". Raises SubmitError."""
+    name = body.get("profile")
+    if not _is_profile_name(name):
+        raise SubmitError(
+            f"profile must be an AWS profile name of 1 to {_PROFILE_NAME_LIMIT} characters, without "
+            "spaces around it, control characters, line separators, brackets or %."
+        )
+    return name
+
+
+def _expected_profile(body: dict[str, Any]) -> str:
+    """
+    The AWS profile that the panel shows the farm and queue of, as the config named it: "" when
+    the config leaves it empty. The bridge lists, saves and submits nothing when the config names
+    another one. Raises SubmitError.
+    """
+    if "profile" not in body:
+        raise SubmitError(
+            "The request doesn't name the AWS profile. Reload ComfyUI's page to update the "
+            "Deadline Cloud panel."
+        )
+    name = body["profile"]
+    if not _is_profile_name(name, empty=True):
+        raise SubmitError(
+            f"profile must be an AWS profile name of up to {_PROFILE_NAME_LIMIT} characters, "
+            "without spaces around it, control characters, line separators, brackets or %."
+        )
+    return name
 
 
 def _model_ids(value: Any) -> set[str]:
@@ -1555,6 +1633,7 @@ async def submit_job(request: web.Request) -> web.Response:
         settings = _string_map(body.get("settings"), "settings")
         check_job_settings(settings)
         region = _farm_region(body)
+        profile = _expected_profile(body)
     except SubmitError as e:
         return _error(400, str(e))
     # The installer's dependencies submit without the Deadline Cloud CLI.
@@ -1577,6 +1656,8 @@ async def submit_job(request: web.Request) -> web.Response:
         "queueId": queue_id,
         "parameters": {key: str(value) for key, value in bundle.values.items()},
         "settings": settings,
+        # The bridge submits nothing, before uploading, when the config names another profile.
+        "profile": profile,
     }
     storage_profile = body.get("storageProfileId")
     if isinstance(storage_profile, str):
@@ -1732,7 +1813,12 @@ async def _watch_submission(submission_id: str) -> None:
             _log_value(submission.name),
             _log_block(_redact_aws(str(error))),
         )
-        _send(SUBMITTED_EVENT, {**base, "status": "FAILED", "error": error}, submission.client_id)
+        failed = {**base, "status": "FAILED", "error": error}
+        code = _failure_code(events)
+        if code:
+            # The panel checks the account again, and shows the new profile's farm and queue.
+            failed["code"] = code
+        _send(SUBMITTED_EVENT, failed, submission.client_id)
 
 
 async def _write_line(process: asyncio.subprocess.Process, data: dict[str, Any]) -> bool:
