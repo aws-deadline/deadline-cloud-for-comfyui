@@ -24,12 +24,12 @@ you change in one is the other's too.
 <img src="images/quick-submit-needs-queue.png" width="626" alt="The quick submit popover with a warning to choose a farm and queue in Additional settings first, and Submit turned off.">
 
 When Deadline Cloud asks you to confirm something, such as uploading files outside the storage
-profile's locations, the popover, or the panel's footer, shows the question with **Continue** and
+profile's locations, the popover, or the panel's footer, shows the question with **OK** and
 **Don't submit**. A question that nobody answers is declined after 10 minutes. Once the job is being
 created, **Cancel** can't stop it. The popover then shows the job's name and ID until you submit
 again; the panel shows them in a notification.
 
-<img src="images/quick-submit-confirmation.png" width="626" alt="The popover asking for confirmation because files are outside known asset paths, with Continue and Don't submit buttons.">
+<img src="images/quick-submit-confirmation.png" width="626" alt="The popover asking for approval to upload files, ending in Press OK to approve, with OK and Don't submit buttons.">
 
 ## The panel
 
