@@ -79,6 +79,9 @@ CONFIG_ENV_VAR = "COMFYUI_DEADLINE_CONFIG"
 # add a notice to the panel the tests drive, and the update check makes no request.
 DEADLINE_CONFIG_ENV_VAR = "DEADLINE_CONFIG_FILE_PATH"
 DEADLINE_CONFIG = "[settings]\nsubmitter_update_notification = false\n"
+# ComfyUI's user settings that the tests start with. When ComfyUI is its newest release, it shows its
+# "What's New" popup over the bottom of the sidebar, which covers the panel's submit button.
+COMFYUI_SETTINGS = {"Comfy.Notification.ShowVersionUpdates": False}
 # Where the installers unpack the Deadline Cloud library. The server runs the bridge with it
 # instead of the fake CLI's Python when it's there, so the tests refuse to run with it.
 INSTALLED_DEPENDENCIES = REPO_ROOT / "dependencies"
@@ -337,6 +340,9 @@ def comfy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ComfyUI]:
     checkpoint = work / "models" / "checkpoints" / MOCK_MODEL_NAME
     checkpoint.parent.mkdir(parents=True)
     checkpoint.write_bytes(MOCK_MODEL_BYTES)
+    comfyui_settings = work / "user" / "default" / "comfy.settings.json"
+    comfyui_settings.parent.mkdir(parents=True)
+    comfyui_settings.write_text(json.dumps(COMFYUI_SETTINGS), encoding="utf-8")
 
     command = [
         python,
