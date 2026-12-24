@@ -148,10 +148,10 @@ as in `comfy<0.47`. To add packages, keep the `comfy` spec in the list, as in
 
 The job attaches the files, models and custom node packs the workflow uses: see
 [Attachments](attachments.md) for how they're found and what's left out. **✕** leaves one out of
-the job, and the job then fails unless the workers already have it; **Add back** restores it. A
-folder loader's folder is one row: open it to leave out single files. What you add and remove
-belongs to the workflow tab you changed it in. For **Job attachments**, **Default** uses your
-Deadline Cloud setting.
+the job, and the job then fails, or for a model can render without it, unless the workers already
+have it; **Add back** restores it. A folder loader's folder is one row: open it to leave out single
+files. What you add and remove belongs to the workflow tab you changed it in. For **Job
+attachments**, **Default** uses your Deadline Cloud setting.
 
 ### Timeouts and host requirements
 

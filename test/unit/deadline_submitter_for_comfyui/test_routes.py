@@ -28,6 +28,10 @@ from deadline.comfyui_submitter.prompt_check import check_prompt
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="The fake CLI is a POSIX shell script")
 
+# How a warning about a model that isn't attached ends. A node such as Power Lora Loader skips a
+# LoRA it can't find, rather than failing.
+WITHOUT_THE_MODEL = "The job fails, or renders without it, unless the workers already have it."
+
 WORKFLOW = {
     "3": {"class_type": "KSampler", "inputs": {"seed": 5, "model": ["4", 0]}},
     "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
@@ -1992,6 +1996,7 @@ def test_jobs_submits_when_local_model_staging_fails(comfy, monkeypatch):
     assert "m.safetensors won't be attached" in body["warnings"][0]
     # The model is in the models folder, so the warning gives the real reason.
     assert "couldn't be copied into the job bundle" in body["warnings"][0]
+    assert body["warnings"][0].endswith(WITHOUT_THE_MODEL)
     assert "models folder" not in body["warnings"][0]
 
 
@@ -2195,6 +2200,154 @@ def test_bundles_name_windows_models_as_the_workers_list_them(comfy, monkeypatch
     assert values["ComfyModelRoot0"] == str(checkpoint.parents[2])
 
 
+def _local_lora(comfy, name):
+    lora = comfy.tmp_path / "models" / "loras" / name
+    lora.parent.mkdir(parents=True, exist_ok=True)
+    lora.write_bytes(b"lora")
+    return lora
+
+
+# rgthree's Power Lora Loader holds each LoRA in a dict, and loads it only while "on" is true.
+def _power_lora_loader(**loras: dict) -> dict:
+    return {"class_type": "Power Lora Loader (rgthree)", "inputs": {"model": ["4", 0], **loras}}
+
+
+def test_plan_attaches_models_in_nested_inputs_and_warns_about_missing_ones(comfy, monkeypatch):
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    lora = _local_lora(comfy, "pastel/detail.safetensors")
+    workflow = {
+        **WORKFLOW,
+        # With /, so that this tests the nesting on every OS, not the \\ of a Windows name.
+        "25": _power_lora_loader(
+            lora_1={"on": True, "lora": "pastel/detail.safetensors", "strength": 1},
+            lora_2={"on": True, "lora": "gone.safetensors", "strength": 1},
+            # Switched off, so the job doesn't need it.
+            lora_3={"on": False, "lora": "off.safetensors", "strength": 1},
+        ),
+    }
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow, "name": "fox"}))
+    assert status == 200, plan
+    assert plan["localModels"] == [
+        {
+            "id": "loras/pastel/detail.safetensors",
+            "name": "pastel/detail.safetensors",
+            "directory": "loras",
+            "path": str(lora),
+        }
+    ]
+    # The LoRA that's switched off isn't loaded, so it doesn't get a warning.
+    assert plan["warnings"] == [
+        (
+            "gone.safetensors, m.safetensors won't be attached. Put it in this machine's ComfyUI "
+            "models folder so that the job attaches it. Otherwise, the job fails, or renders "
+            "without it, unless the workers already have it."
+        )
+    ]
+
+
+@pytest.mark.parametrize("combined", [False, True], ids=["Text Values", "through Combine Values"])
+def test_plan_attaches_and_warns_about_each_model_of_a_text_values_list(
+    comfy, monkeypatch, combined
+):
+    """
+    Each task loads one of the list's lines, so each LoRA in it is attached, or warned about. A
+    stack node's None isn't a model.
+    """
+    fake_cli(monkeypatch, comfy.tmp_path, "")
+    lora = _local_lora(comfy, "pastel/detail.safetensors")
+    workflow: dict[str, Any] = copy.deepcopy(WORKFLOW)
+    workflow.update(
+        {
+            "5": {
+                "class_type": "DeadlineTextValues",
+                # With /, so that this tests the list on every OS, not the \\ of a Windows name.
+                "inputs": {"values": "None\npastel/detail.safetensors\ngone/b.safetensors"},
+            },
+            "6": {
+                "class_type": "LoraLoader",
+                "inputs": {
+                    "model": ["4", 0],
+                    "clip": ["4", 1],
+                    "lora_name": ["7" if combined else "5", 0],
+                    "strength_model": 1.0,
+                    "strength_clip": 1.0,
+                },
+            },
+        }
+    )
+    if combined:
+        workflow["7"] = {"class_type": "DeadlineCombineValues", "inputs": {"a": ["5", 0]}}
+    workflow["3"]["inputs"]["model"] = ["6", 0]
+    workflow["9"]["inputs"]["images"] = ["3", 0]
+    status, plan = run(call(comfy, "/deadline/plan", {"workflow": workflow, "name": "fox"}))
+    assert status == 200, plan
+    assert plan["localModels"] == [
+        {
+            "id": "loras/pastel/detail.safetensors",
+            "name": "pastel/detail.safetensors",
+            "directory": "loras",
+            "path": str(lora),
+        }
+    ]
+    assert [w for w in plan["warnings"] if "won't be attached" in w] == [
+        (
+            "gone/b.safetensors, m.safetensors won't be attached. Put it in this machine's ComfyUI "
+            "models folder so that the job attaches it. Otherwise, the job fails, or renders "
+            "without it, unless the workers already have it."
+        )
+    ]
+
+
+def test_bundles_attach_nested_models_by_the_name_the_job_loads_on_windows(comfy, monkeypatch):
+    """
+    The job's workflow names the LoRA pastel/detail.safetensors, and the loras folder it's attached
+    from is the root the worker finds that name in.
+    """
+    monkeypatch.setattr(
+        comfy.routes,
+        "with_forward_slash_model_names",
+        lambda workflow: submit.with_forward_slash_model_names(workflow, "win32"),
+    )
+    lora = _local_lora(comfy, "pastel/detail.safetensors")
+    _local_lora(comfy, "pastel/off.safetensors")
+    workflow = {
+        **WORKFLOW,
+        "19": _power_lora_loader(
+            lora_1={"on": False, "lora": "pastel\\off.safetensors", "strength": 0.25}
+        ),
+        "25": _power_lora_loader(
+            lora_1={"on": True, "lora": "pastel\\detail.safetensors", "strength": 1}
+        ),
+    }
+    status, response = run(call(comfy, "/deadline/bundle", {"workflow": workflow, "name": "fox"}))
+    assert status == 200, response
+    bundle = Path(response["job_bundle"])
+    written = json.loads((bundle / "fox_api.json").read_text())
+    assert written["25"]["inputs"]["lora_1"]["lora"] == "pastel/detail.safetensors"
+    assert written["19"]["inputs"]["lora_1"]["lora"] == "pastel/off.safetensors"
+    # The LoRA that's switched off isn't attached, even though this machine has it.
+    references = yaml.safe_load((bundle / "asset_references.yaml").read_text())
+    assert references["assetReferences"]["inputs"]["filenames"] == [str(lora)]
+    template = yaml.safe_load((bundle / "template.yaml").read_text())
+    [roots] = [
+        environment["variables"]["COMFYUI_MODEL_ROOTS"]
+        for environment in template["jobEnvironments"]
+        if "COMFYUI_MODEL_ROOTS" in (environment.get("variables") or {})
+    ]
+    assert json.loads(roots) == [["loras", "COMFYUI_MODEL_ROOT_0"]]
+    saved = yaml.safe_load((bundle / "parameter_values.yaml").read_text())["parameterValues"]
+    values = {item["name"]: item["value"] for item in saved}
+    assert values["ComfyModelRoot0"] == str(lora.parents[1])
+    # Only WORKFLOW's own checkpoint, which this machine doesn't have.
+    assert [w for w in response["warnings"] if "won't be attached" in w] == [
+        (
+            "m.safetensors won't be attached. Put it in this machine's ComfyUI models folder so "
+            "that the job attaches it. Otherwise, the job fails, or renders without it, unless the "
+            "workers already have it."
+        )
+    ]
+
+
 def test_old_templates_still_stage_models_in_the_bundle(comfy, monkeypatch):
     _use_legacy_model_template(comfy, monkeypatch)
     fake_tools(monkeypatch, comfy.tmp_path)
@@ -2309,6 +2462,7 @@ def test_jobs_doesnt_attach_a_local_model_the_artist_removed(comfy, monkeypatch)
     assert "m.safetensors won't be attached" in response["warnings"][0]
     # It's in the models folder: the artist removed it, as the panel's own warning says.
     assert "since you removed it under Attachments" in response["warnings"][0]
+    assert response["warnings"][0].endswith(WITHOUT_THE_MODEL)
     assert "models folder" not in response["warnings"][0]
     bundle = Path(response["job_bundle"])
     assert not (bundle / "local_models").exists()
@@ -2436,6 +2590,7 @@ def test_templates_without_model_directory_dont_attach_local_models(comfy, monke
     assert "m.safetensors won't be attached" in body["warnings"][0]
     # The file is on this machine; it's the template that can't attach it.
     assert "the job template has no ModelDirectory parameter" in body["warnings"][0]
+    assert body["warnings"][0].endswith(WITHOUT_THE_MODEL)
     assert "models folder" not in body["warnings"][0]
     assert not (Path(body["job_bundle"]) / "local_models").exists()
     assert "ModelDirectory" not in sent_parameters(requests)

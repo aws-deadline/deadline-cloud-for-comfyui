@@ -2448,7 +2448,7 @@ function planWarnings(): string[] {
   const excluded = excludedModels();
   if (excluded.length) {
     warnings.push(
-      `Not attaching ${excluded.join(", ")}. The job fails unless the workers already have it.`
+      `Not attaching ${excluded.join(", ")}. The job fails, or renders without it, unless the workers already have it.`
     );
   }
   const largePacks = attachesNodes()

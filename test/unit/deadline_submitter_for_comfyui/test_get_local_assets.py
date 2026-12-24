@@ -1056,6 +1056,75 @@ def test_find_workflow_local_models_searches_every_folder_when_an_unsure_hint_mi
     assert _search_local_models(folders, "m.safetensors", [hint]) == [(path, "vae")]
 
 
+# rgthree's Power Lora Loader, as ComfyUI on Windows saves it. Its widgets hold each LoRA in a dict.
+def _power_lora_loader(node_id: int, *loras: dict) -> dict:
+    return {
+        "id": node_id,
+        "type": "Power Lora Loader (rgthree)",
+        "mode": 0,
+        "properties": {"cnr_id": "rgthree-comfy", "Show Strengths": "Single Strength"},
+        "widgets_values": [{}, {"type": "PowerLoraLoaderHeaderWidget"}, *loras, {}, ""],
+    }
+
+
+def test_find_workflow_local_models_attaches_models_in_nested_inputs(tmp_path):
+    """
+    Each LoRA that Power Lora Loader loads is attached under the name the job's workflow gives
+    it on Windows. A LoRA that's switched off isn't loaded on the worker, so it isn't attached.
+    """
+    lora = touch(tmp_path / "loras" / "pastel" / "detail.safetensors")
+    touch(tmp_path / "loras" / "pastel" / "off.safetensors")
+    folders = {
+        "checkpoints": ([str(tmp_path / "checkpoints")], {".safetensors"}),
+        "loras": ([str(tmp_path / "loras")], {".safetensors"}),
+    }
+    api = {
+        "25": node(
+            "Power Lora Loader (rgthree)",
+            PowerLoraLoaderHeaderWidget={"type": "PowerLoraLoaderHeaderWidget"},
+            lora_1={"on": True, "lora": "pastel\\detail.safetensors", "strength": 1},
+            lora_2={"on": False, "lora": "pastel\\off.safetensors", "strength": 1},
+            model=["4", 0],
+        )
+    }
+    assert find_workflow_local_models({}, api, folders) == (
+        {"loras/pastel/detail.safetensors": lora},
+        {"loras/pastel/detail.safetensors": "loras"},
+    )
+
+
+def test_find_workflow_local_models_reads_the_folder_declared_for_a_nested_name(tmp_path):
+    """
+    The folder that the UI node declares for a LoRA in its widgets is the one searched, as for a
+    top-level name, so a file of the same name in another folder isn't attached too.
+    """
+    lora = touch(tmp_path / "loras" / "pastel" / "detail.safetensors")
+    touch(tmp_path / "checkpoints" / "pastel" / "detail.safetensors")
+    folders = {
+        "checkpoints": ([str(tmp_path / "checkpoints")], {".safetensors"}),
+        "loras": ([str(tmp_path / "loras")], {".safetensors"}),
+    }
+    on = {"on": True, "lora": "pastel\\detail.safetensors", "strength": 1}
+    api = {"25": node("Power Lora Loader (rgthree)", lora_1=on, model=["4", 0])}
+    # Without a folder, every folder is searched.
+    assert sorted(find_workflow_local_models({}, api, folders)[0]) == [
+        "checkpoints/pastel/detail.safetensors",
+        "loras/pastel/detail.safetensors",
+    ]
+    ui_node = _power_lora_loader(25, on)
+    ui_node["properties"]["models"] = [
+        {
+            "name": "pastel\\detail.safetensors",
+            "url": "https://example.com/pastel/detail.safetensors",
+            "directory": "loras",
+        }
+    ]
+    assert find_workflow_local_models({"nodes": [ui_node]}, api, folders) == (
+        {"loras/pastel/detail.safetensors": lora},
+        {"loras/pastel/detail.safetensors": "loras"},
+    )
+
+
 def test_stage_local_models_warns_when_it_copies_a_model(comfy, tmp_path, monkeypatch, caplog):
     """A copy, such as of a model on another drive, takes time and space, so it's logged."""
     source = touch(comfy["checkpoints"] / "m.safetensors")

@@ -81,7 +81,8 @@ The warnings are under **Job name** in the panel. The popover says how many ther
 - "… won't be attached. Put it in this machine's ComfyUI models folder …": the workflow loads a
   model that isn't in ComfyUI's model folders on this machine. Put the model in the right folder
   in ComfyUI's `models` folder, such as `models/diffusion_models` or `models/vae`, and click
-  **Read the workflow again**. Otherwise, the job fails unless the workers already have it.
+  **Read the workflow again**. Otherwise, the job fails, or renders without it, unless the workers
+  already have it.
 - "Not attaching …", or "… won't be attached, since you removed it under Attachments …": you
   removed the model under **Advanced settings > Attachments**. **Add back** attaches it again.
 - "… won't be attached, since it couldn't be copied into the job bundle …": the model is on this
