@@ -1447,6 +1447,8 @@ steps:
 
         # The comfy command that's running, which a canceled task stops.
         running = None
+        # How many seconds after comfy exits a task's log that's slow can hold up reading its result.
+        RESULT_WAIT = 60
 
 
         class Comfy:
@@ -1525,16 +1527,19 @@ steps:
                 Waits for the rest of what comfy printed. A process that comfy started could keep its
                 pipes open, so this waits at most timeout seconds for them to close. When patient, it
                 also waits as long as the task's log takes what comfy printed, however slowly, until
-                comfy's result is read, so it isn't lost. No longer than that: a process that keeps
-                printing would hold the task. Not patiently after stop_server_log(): a reader that's
-                waiting for OUTPUT to print a line would be waited for forever.
+                comfy's result is read, so it isn't lost, for at most RESULT_WAIT seconds, as comfy can
+                exit without one. No longer than that: a process that keeps printing would hold the
+                task. Not patiently after stop_server_log(): a reader that's waiting for OUTPUT to print
+                a line would be waited for until then.
                 """
-                end = time.monotonic() + timeout
+                now = time.monotonic()
+                end, patient_end = now + timeout, now + (RESULT_WAIT if patient else 0)
                 for reader in self.readers:
                     while reader.is_alive():
-                        if patient and self.envelope is None and reader in self.printing:
-                            end = time.monotonic() + timeout
-                        elif time.monotonic() >= end:
+                        now = time.monotonic()
+                        if now < patient_end and self.envelope is None and reader in self.printing:
+                            end = now + timeout
+                        elif now >= end:
                             break
                         reader.join(0.1)
 

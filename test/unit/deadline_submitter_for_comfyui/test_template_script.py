@@ -171,7 +171,7 @@ def task_command(
     and logs its arguments to calls.jsonl. When it runs a workflow, it also writes folders.json:
     what each Load Image (from Folder) node's folder, in the session's input folder, holds then,
     by node ID. mode changes what it does: "no-envelope" prints no envelope, "hang" never
-    finishes the run, "progress-hang" reports progress and then never finishes, and
+    finishes the run, "no-result" runs without printing an envelope, "progress-hang" reports progress and then never finishes, and
     "preview-hang" never finishes printing the workflow. Those that never finish write their
     process ID to comfy.pid. input_dir is the job's mapped input directory.
 
@@ -240,6 +240,8 @@ def task_command(
         elif "--print-prompt" in args:
             emit({{"type": "prompt_preview", "prompt": workflow}})
             emit({{"type": "envelope", "ok": True, "data": {{"prompt": workflow}}}})
+        elif {mode!r} == "no-result":
+            print("not json")
         elif {mode!r} == "hang":
             log_to_comfyui()
             hang()
@@ -2622,9 +2624,11 @@ def test_a_process_that_keeps_comfy_runs_output_open_doesnt_hold_the_task(tmp_pa
     assert took < 10, output
 
 
-def test_a_process_that_keeps_printing_to_a_slow_task_log_doesnt_hold_the_task(tmp_path):
+@pytest.mark.parametrize("mode", ["", "no-result"])
+def test_a_process_that_keeps_printing_to_a_slow_task_log_doesnt_hold_the_task(tmp_path, mode):
     """The process prints faster than the task's log takes its lines, so the task is always printing
-    one. Once comfy run's result is read, the task doesn't wait for them all."""
+    one. The task doesn't wait for them all: only until comfy run's result is read, or, when comfy
+    run printed none, for RESULT_WAIT seconds, fewer here."""
     slow_log = textwrap.dedent("""
         task_log_takes = diagnostic
 
@@ -2637,14 +2641,22 @@ def test_a_process_that_keeps_printing_to_a_slow_task_log_doesnt_hold_the_task(t
     started = time.monotonic()
     try:
         code, output, _ = run_task(
-            tmp_path, _prompt("fox"), lingering_child="noise", patches={BEFORE_COMFY: slow_log}
+            tmp_path,
+            _prompt("fox"),
+            mode=mode,
+            lingering_child="noise",
+            patches={BEFORE_COMFY: slow_log, BEFORE_CANCELS: "RESULT_WAIT = 3\n"},
         )
     finally:
         end_child(tmp_path)
     took = time.monotonic() - started
-    assert code == 0, output
     assert "comfy: noise" in output
-    assert "Finished the workflow" in output
+    if mode == "no-result":
+        assert code == 1, output
+        assert "openjd_fail: comfy run printed no result (exit code 0)." in output
+    else:
+        assert code == 0, output
+        assert "Finished the workflow" in output
     # The process prints for 60 s, and its lines take the log longer than that.
     assert took < 20, output
 
