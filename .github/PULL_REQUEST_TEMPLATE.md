@@ -1,10 +1,31 @@
-## Change and reason
+<!-- Keep it short: a small change needs only a sentence or two in each section. -->
 
-Describe the problem and the resulting behavior. Link an issue if applicable.
+## What was the issue?
+
+Describe the problem or requirement, and what caused it. Link an issue if applicable.
+
+## What is the customer impact?
+
+Describe who is affected, when, and what it costs them.
+
+## What is the fix?
+
+Describe the change and why you chose it.
+
+## Before and after
+
+Describe what a customer sees before and after this change. Add screenshots for UI changes, and a
+Mermaid diagram when the steps between components change. Write "No visible change" if there is
+none.
+
+| Before | After |
+|---|---|
+| | |
 
 ## Validation
 
-Describe the automated checks and manual verification relevant to this change.
+Describe the automated checks and manual verification relevant to this change, and what wasn't
+tested.
 
 ## Compatibility, security, and documentation
 

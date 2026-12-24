@@ -20,6 +20,8 @@ as `feat: add workflow submission`, `fix: validate workflow inputs`, or
 `chore: update repository policies`. The Semantic PR app validates both the
 pull request title and commit messages.
 
+Fill in every section of the pull request template, and keep it short.
+
 DCO and Semantic PR are required merge checks. Pull requests also need the
 configured owner review and approval of the latest push.
 
