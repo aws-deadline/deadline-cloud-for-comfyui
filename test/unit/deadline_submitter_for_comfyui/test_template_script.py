@@ -2622,6 +2622,33 @@ def test_a_process_that_keeps_comfy_runs_output_open_doesnt_hold_the_task(tmp_pa
     assert took < 10, output
 
 
+def test_a_process_that_keeps_printing_to_a_slow_task_log_doesnt_hold_the_task(tmp_path):
+    """The process prints faster than the task's log takes its lines, so the task is always printing
+    one. Once comfy run's result is read, the task doesn't wait for them all."""
+    slow_log = textwrap.dedent("""
+        task_log_takes = diagnostic
+
+
+        def diagnostic(text, **kwargs):
+            if str(text) == "noise":
+                time.sleep(0.5)
+            task_log_takes(text, **kwargs)
+        """)
+    started = time.monotonic()
+    try:
+        code, output, _ = run_task(
+            tmp_path, _prompt("fox"), lingering_child="noise", patches={BEFORE_COMFY: slow_log}
+        )
+    finally:
+        end_child(tmp_path)
+    took = time.monotonic() - started
+    assert code == 0, output
+    assert "comfy: noise" in output
+    assert "Finished the workflow" in output
+    # The process prints for 60 s, and its lines take the log longer than that.
+    assert took < 20, output
+
+
 # In the task script: after say() and diagnostic(), and after the cancel handler.
 BEFORE_COMFY = "\n# The task's values or workflow aren't the ones"
 BEFORE_CANCELS = "# From before the workflow's preview, which runs comfy too.\n"
@@ -3072,7 +3099,7 @@ def test_enter_shows_comfyuis_log_when_it_stops_as_it_starts(tmp_path):
     assert "comfy: Execution error: failed to launch ComfyUI" in result.stdout
     assert "comfyui: RuntimeError: Found no GPU driver on your system." in result.stdout
     assert result.stdout.splitlines()[-1] == (
-        "openjd_fail: ComfyUI stopped before it was ready. See the log above."
+        "openjd_fail: ComfyUI didn't start. See the log above."
     )
     # No port for the session's tasks, which don't run.
     assert_bounded_diagnostics(result.stdout + result.stderr, failures=1)

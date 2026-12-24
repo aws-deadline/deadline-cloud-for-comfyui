@@ -516,10 +516,11 @@ jobEnvironments:
         sys.exit(3 if process.wait() else 0)
         PY
         if [ "$LAUNCHED" -eq 3 ]; then
-            # What ComfyUI printed before it stopped, such as a custom node's error.
+            # What ComfyUI printed before it stopped, such as a custom node's error. Nothing when comfy
+            # didn't start it, such as for a port in use: comfy's own output says why.
             show_server_log || true
             remove_server_log || true
-            echo "openjd_fail: ComfyUI stopped before it was ready. See the log above."
+            echo "openjd_fail: ComfyUI didn't start. See the log above."
             exit 1
         elif [ "$LAUNCHED" -ne 0 ]; then
             exit "$LAUNCHED"
@@ -1523,14 +1524,15 @@ steps:
                 """
                 Waits for the rest of what comfy printed. A process that comfy started could keep its
                 pipes open, so this waits at most timeout seconds for them to close. When patient, it
-                also waits as long as the task's log takes what comfy printed, however slowly, so
-                comfy's result isn't lost. Not patiently after stop_server_log(): a reader that's
+                also waits as long as the task's log takes what comfy printed, however slowly, until
+                comfy's result is read, so it isn't lost. No longer than that: a process that keeps
+                printing would hold the task. Not patiently after stop_server_log(): a reader that's
                 waiting for OUTPUT to print a line would be waited for forever.
                 """
                 end = time.monotonic() + timeout
                 for reader in self.readers:
                     while reader.is_alive():
-                        if patient and reader in self.printing:
+                        if patient and self.envelope is None and reader in self.printing:
                             end = time.monotonic() + timeout
                         elif time.monotonic() >= end:
                             break
