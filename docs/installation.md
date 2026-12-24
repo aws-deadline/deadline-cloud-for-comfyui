@@ -94,7 +94,9 @@ To set one up:
 
 ### Upgrading
 
-Run a newer Deadline Cloud submitter installer with the same installation folder, and select
+The panel tells you when the Deadline Cloud submitter installer has a newer version of the
+extension; see [Update notification](panel.md#update-notification). Run a newer Deadline Cloud
+submitter installer with the same installation folder, and select
 **Deadline Cloud for ComfyUI** again. It replaces the extension and its dependencies, keeps
 `deadline_cloud_submitter.json`, and suggests the ComfyUI folder you chose before. Restart ComfyUI
 afterwards.
@@ -151,7 +153,9 @@ Then restart ComfyUI.
 | `--link` | Symlink this checkout into `custom_nodes` instead of copying it, for development. |
 | `--force` | Replace a `custom_nodes/deadline-cloud-for-comfyui` folder that this script didn't make, such as another folder or a git checkout of the extension. Its files, including a checkout's history and uncommitted changes, are deleted. |
 
-Run the script again to update the extension and the CLI. An update keeps the private CLI in
+Run the script again to update the extension and the CLI. The panel's
+[update notification](panel.md#update-notification) is for installer installations, so an
+installation from source doesn't show it. An update keeps the private CLI in
 `.deadline-cli` and the `deadline_cloud_submitter.json` settings. The script doesn't prompt, so it
 can run from configuration management such as Ansible. To uninstall, delete the extension folder
 from `custom_nodes`.

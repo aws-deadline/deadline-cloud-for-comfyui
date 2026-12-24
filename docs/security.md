@@ -8,6 +8,7 @@ To report a suspected vulnerability, see [SECURITY.md](../SECURITY.md).
 - [Submissions and confirmations](#submissions-and-confirmations)
 - [What the job shares](#what-the-job-shares)
 - [Job bundles and the config file](#job-bundles-and-the-config-file)
+- [The update check](#the-update-check)
 - [Logs](#logs)
 
 ## The supported setup
@@ -102,6 +103,25 @@ reached through the bundle. On Windows, bundles inherit the permissions of Comfy
 
 The setup script writes `deadline_cloud_submitter.json` with mode `0600`, since it can name your
 studio's conda channel.
+
+## The update check
+
+To find out whether a newer submitter is available, the panel asks the ComfyUI server through
+`/deadline/cloud/update-check`, which has the same checks as the other routes. The server's bridge
+then makes one HTTPS GET, through the Deadline Cloud library, of the Deadline Cloud submitters'
+manifest at `https://downloads.deadlinecloud.amazonaws.com/submitters/manifest.json`. The request
+carries no AWS credentials and nothing about your workflows, and the library compares the versions
+on this machine.
+
+- When `settings.submitter_update_notification` is `false` in the Deadline Cloud config, the
+  library makes no request. **Don't remind me again** sets it, which turns off the update
+  notification of every Deadline Cloud submitter on this machine.
+- Only an installation from the installers checks, since they include the submitter's version
+  file. An installation from source never does: the setup script doesn't copy the file, and a
+  git checkout, used in place or through a link, ignores it. Nor does a ComfyUI server check
+  after the notice is dismissed, until it restarts.
+- The panel only offers an installer from `https://downloads.deadlinecloud.amazonaws.com/`. The
+  browser downloads it, and you run it: the extension doesn't download or run the installer.
 
 ## Logs
 

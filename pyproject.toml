@@ -51,6 +51,13 @@ source = "vcs"
 [tool.hatch.version.raw-options]
 version_scheme = "post-release"
 
+# The submitter's version, which the panel's update check compares with the latest release. A build
+# writes it, and scripts/build_installer.py writes it for the installers, which don't build the
+# wheel. An installation from source doesn't check for updates: install_submitter.py doesn't copy
+# it, and routes.py ignores it in a git checkout, where a Hatch environment writes it only once.
+[tool.hatch.build.hooks.vcs]
+version-file = "src/deadline/comfyui_submitter/_version.py"
+
 [tool.hatch.build.targets.sdist]
 include = [
   "src/*",

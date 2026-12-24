@@ -44,6 +44,39 @@ While the panel or the popover is open, the panel reads the workflow again a sec
 change it, or when you click **Read the workflow again**. If you submit before it has read your
 latest change, a notification asks you to check the job again.
 
+### Update notification
+
+When the Deadline Cloud submitter installer has a newer version of Deadline Cloud for ComfyUI, a
+notice at the top of the panel says so. The panel checks the first time you open it after loading
+ComfyUI. The notice doesn't appear in the quick submit popover, and it doesn't stop you
+submitting.
+
+<img src="images/panel-update-notification.png" width="439" alt="The Deadline Cloud panel with a notice at the top: Version 0.2.0 of Deadline Cloud for ComfyUI submitter is now available. Current: 0.1.0, New: 0.2.0, and View release notes, then Download installer and Don't remind me again, and a close button.">
+
+- **Download installer** downloads the Deadline Cloud submitter installer for your operating
+  system. Run it as described in [Upgrading](installation.md#upgrading), then restart ComfyUI.
+  The notice then reminds you to:
+
+  <img src="images/panel-update-notification-restart.png" width="439" alt="The notice after Download installer: Please run the installer and then restart ComfyUI to use the new version.">
+
+- **View release notes** opens the extension's releases on GitHub.
+- **Don't remind me again** turns off update notifications for every Deadline Cloud submitter on
+  the computer, such as the Maya or Cinema 4D submitter, because they share the setting.
+- The close button hides the notice until ComfyUI restarts.
+
+To check, the extension downloads the list of the installer's versions from
+`downloads.deadlinecloud.amazonaws.com`, which doesn't need AWS credentials. If the check fails,
+for example when the computer is offline, the panel shows no notice. To turn update notifications
+off or back on, clear or select **Show submitter update notifications** in `deadline config gui`,
+or run:
+
+```sh
+deadline config set settings.submitter_update_notification false
+```
+
+An installation from source doesn't show the notice. Update it as described in
+[Installing from source](installation.md#installing-from-source).
+
 ### Job name
 
 `ComfyUI - <workflow name>` until you change it. The workflow name is the workflow tab's file name,

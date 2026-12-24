@@ -855,6 +855,156 @@ UNSAVED: dict[str, object] = {
 }
 
 
+UPDATE_HEADLINE = "Version 0.3.0 of Deadline Cloud for ComfyUI submitter is now available."
+UPDATE_VERSIONS = "Current: 0.2.0 \u2192 New: 0.3.0"
+UPDATES_OFF_HELP = (
+    "Turns off update notifications for every Deadline Cloud submitter on this computer. To turn"
+    ' them back on, select "Show submitter update notifications" in deadline config gui.'
+)
+DONT_REMIND = {
+    "text": "Don't remind me again",
+    "className": "dl-link",
+    "tip": UPDATES_OFF_HELP,
+    "description": UPDATES_OFF_HELP,
+}
+DISMISS = {"title": "Dismiss", "label": "Dismiss", "icon": "icon-[lucide--x] dl-icon "}
+# As the Qt dialog groups them: the versions with their release notes, then Download installer and
+# Don't remind me again. Download installer isn't a primary button, which would rival Submit.
+UPDATE_NOTICE = {
+    "className": "dl-notice dl-update",
+    # Announced when it arrives after the panel, and when it changes.
+    "role": "status",
+    "icon": "icon-[lucide--info] dl-icon ",
+    "lines": [UPDATE_HEADLINE, UPDATE_VERSIONS],
+    "actions": [
+        {"text": "View release notes", "className": "dl-link", "tip": None, "description": None},
+        {
+            "text": "Download installer",
+            "className": "dl-button dl-small",
+            "tip": None,
+            "description": None,
+        },
+        DONT_REMIND,
+    ],
+    "dismiss": DISMISS,
+}
+DOWNLOAD_URL = (
+    "https://downloads.deadlinecloud.amazonaws.com/latest/windows/"
+    "DeadlineCloudSubmitter-windows-x64-installer.exe"
+)
+RELEASE_NOTES_URL = "https://github.com/aws-deadline/deadline-cloud-for-comfyui/releases"
+# A new tab that can't reach back into ComfyUI's.
+NEW_TAB = ["_blank", "noopener,noreferrer"]
+PANEL_SECTIONS = ["header", "status", "properties", "submission", "advanced", "submit"]
+UPDATE_CHECK = "/deadline/cloud/update-check"
+
+
+def test_the_panel_checks_for_a_newer_submitter_once_without_waiting(run_scenario):
+    """The first time the panel opens after a page load. The popover doesn't check."""
+    result = run_scenario("update-check")
+    assert result["requestsAfterPopover"] == []
+    assert result["requestsWhenOpened"] == [UPDATE_CHECK]
+    # The panel renders before the check answers.
+    assert result["whileChecking"] == {"sections": PANEL_SECTIONS, "notice": None}
+    # Then the notice shows below the header, above Job name.
+    assert result["checked"] == {
+        "sections": ["header", "update", *PANEL_SECTIONS[1:]],
+        "notice": UPDATE_NOTICE,
+    }
+    # Opened again, the panel shows what the check found, and doesn't check again.
+    assert result["reopened"] == {"requests": [UPDATE_CHECK], "notice": UPDATE_NOTICE}
+    assert result["popover"] == {
+        "requests": [UPDATE_CHECK],
+        "notice": None,
+        "text": "Job nameAdditional settingsSubmit",
+    }
+    assert result["toasts"] == []
+    assert result["debugged"] == []
+
+
+@pytest.mark.parametrize(
+    "answer, logged",
+    [
+        ("false", None),
+        ("404", "The server returned 404."),
+        ("502", "Couldn't reach the manifest."),
+        ("unreachable", "Couldn't reach the ComfyUI server: Failed to fetch"),
+    ],
+)
+def test_no_update_notice_without_a_newer_version_or_when_the_check_fails(
+    run_scenario, answer, logged
+):
+    """An older server without the command answers 404. A failed check is only logged."""
+    result = run_scenario(f"update-none-{answer}")
+    assert result["requests"] == [UPDATE_CHECK]
+    assert result["sections"] == PANEL_SECTIONS
+    assert result["notice"] is None
+    assert result["toasts"] == []
+    assert result["debugged"] == (
+        [f"Deadline Cloud: couldn't check for a newer submitter: {logged}"] if logged else []
+    )
+
+
+def test_download_installer_opens_it_and_says_to_restart_and_dismiss_hides_the_notice(
+    run_scenario,
+):
+    result = run_scenario("update-actions")
+    assert result["releaseNotesOpened"] == [[RELEASE_NOTES_URL, *NEW_TAB]]
+    assert result["downloadOpened"] == [[DOWNLOAD_URL, *NEW_TAB]]
+    # Downloading isn't a dismissal: the notice stays, with Dismiss.
+    assert result["downloaded"] == {
+        "notice": {
+            **UPDATE_NOTICE,
+            "lines": ["Please run the installer and then restart ComfyUI to use the new version."],
+            "actions": [],
+        },
+        "sections": ["header", "update", *PANEL_SECTIONS[1:]],
+        "requests": [UPDATE_CHECK],
+    }
+    # Dismiss hides it straight away, and the server remembers that until ComfyUI restarts.
+    assert result["dismissed"] == {
+        "notice": None,
+        "sections": PANEL_SECTIONS,
+        "requests": [UPDATE_CHECK, "/deadline/cloud/update-dismiss"],
+    }
+    # When the server can't, the notice stays hidden, and nothing more than a debug log says so.
+    logged = (
+        "Deadline Cloud: couldn't dismiss the update notice: Couldn't reach the ComfyUI server:"
+        " The server stopped."
+    )
+    assert result["failedDismissal"] == {"notice": None, "toasts": [], "debugged": [logged]}
+
+
+def test_dont_remind_me_again_turns_update_notifications_off(run_scenario):
+    result = run_scenario("update-off")
+    turn_off = "/deadline/cloud/update-notifications-off"
+    assert result["hidden"] is None
+    assert result["turnedOff"] == {
+        "notice": None,
+        "requests": [UPDATE_CHECK, turn_off],
+        "toasts": [],
+    }
+    # When the setting can't be written, the notice is back, and a toast gives the server's reason.
+    assert result["hiddenAgain"] is None
+    assert result["failed"] == {
+        "notice": UPDATE_NOTICE,
+        "requests": [UPDATE_CHECK, turn_off, turn_off],
+        "toasts": [
+            {
+                "severity": "error",
+                "summary": "Deadline Cloud",
+                "detail": "Couldn't turn off update notifications: Couldn't save the Deadline"
+                " Cloud configuration.",
+                "life": 10000,
+            }
+        ],
+    }
+
+
+def test_the_update_notice_only_shows_https_links(run_scenario):
+    assert run_scenario("update-links")["notice"] == {**UPDATE_NOTICE, "actions": [DONT_REMIND]}
+
+
 def test_a_workflows_saved_settings_load_without_what_no_longer_applies(run_scenario):
     result = run_scenario("saved-settings-loaded")
     assert result["loaded"] == {

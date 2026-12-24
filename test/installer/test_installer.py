@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import re
+import runpy
 import shutil
 import stat
 import subprocess
@@ -144,8 +145,16 @@ def _validate_files(installation: Installation) -> None:
         "src/deadline/comfyui_submitter/routes.py",
         "src/deadline/comfyui_submitter/bridge.py",
         "src/deadline/comfyui_submitter/web/deadline_submit.js",
+        "src/deadline/comfyui_submitter/_version.py",
     ):
         assert (installation.extension / name).is_file(), f"the extension is missing {name}"
+
+    # The panel's update check compares the release in the version file that hatch-vcs wrote, such
+    # as (0, 2, 0), with the latest in the Deadline Cloud submitters' manifest.
+    version_file = installation.extension / "src/deadline/comfyui_submitter/_version.py"
+    version = runpy.run_path(str(version_file))
+    release = version["version_tuple"][:3]
+    assert len(release) == 3 and all(type(part) is int for part in release), version_file
 
     # Just check that we have dependencies in this folder
     dependencies = installation.extension / "dependencies"

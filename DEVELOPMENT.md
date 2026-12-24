@@ -26,8 +26,9 @@ npm ci
 | `src/deadline/comfyui_submitter/value_nodes.py` | The **Int Values**, **Float Values**, **Text Values** and **Combine Values** nodes (`DeadlineIntValues`, `DeadlineFloatValues`, `DeadlineTextValues` and `DeadlineCombineValues`), on ComfyUI's `comfy_api.latest` node API. The root `__init__.py` adds them to its `NODE_CLASS_MAPPINGS`, which the installer's loader forwards. |
 | `src/deadline/comfyui_submitter/values.py` | The values each node makes, Combine Values' combinations, the nodes' own messages, and how floats are written. It doesn't import ComfyUI, so the nodes, the task planning and the tests share it. |
 | `src/deadline/comfyui_submitter/tasks.py` | Plans how a workflow's lists run as tasks: the value nodes, Combine Values, core Create List and Load Image (from Folder). It works out the task parameters and their combination, their names (the field each list connects to, through Combine Values) and the file name suffixes, the limits, the Save nodes that only the first task saves, the one-task fallback, and the panel's messages: `OVER_THE_LIMITS`, `CONNECTED_FIELD`, `UNNAMED_SAVER`, `UNCONNECTED_OUTPUT`, `CANT_SPLIT`, `TEMPLATE_REFUSAL`, `ONE_TASK_WARNING`, `TEMPLATE_WARNING` and `PAIRING_WARNING`, which `_runs_in_pairs` alone decides. It marks the workflow with `deadline_*` `_meta` keys for the job template's task script, replaces the value nodes it doesn't split with core Create List nodes that hold the same values, replaces a Combine Values that no Save node uses with its inputs, leaves out the value nodes and Combine Values that no output node uses, with the nodes after them, and names a local run's outputs with core Create List nodes. It doesn't import ComfyUI. |
-| `src/deadline/comfyui_submitter/routes.py` | The `/deadline/...` routes on the ComfyUI server: `plan`, `cloud/<command>`, `bundle`, `jobs`, `jobs/confirm`, `jobs/cancel` and `choose`. It reads which nodes take whole lists or make them, and which are output nodes, from ComfyUI's node classes, leaves the extension's own nodes out of the attached custom node packs, and registers the prompt handler that adds each run's values to a local **Run**'s file names. |
-| `src/deadline/comfyui_submitter/bridge.py` | Calls `deadline.client.api` for the routes. It runs in the Deadline Cloud CLI's Python (`python -I bridge.py <command>`), or, in an installer's installation, in ComfyUI's Python with the extension's `dependencies` folder (`python -I -S bridge.py --dependencies <folder> <command>`). It speaks JSON lines, so it only imports the standard library and `deadline`. |
+| `src/deadline/comfyui_submitter/routes.py` | The `/deadline/...` routes on the ComfyUI server: `plan`, `cloud/<command>`, `bundle`, `jobs`, `jobs/confirm`, `jobs/cancel` and `choose`. `cloud/<command>` runs the bridge commands in `CLOUD_COMMANDS`: `status`, `login`, `farms`, `queues`, `queue`, `set-defaults`, `update-check` and `update-notifications-off`, and handles `update-dismiss` itself. `update-check` sends the bridge the version in `_version.py`, or answers `{"updateAvailable": false}` without running it when the extension runs from a git checkout, there's no `_version.py` or it can't be read, or the artist dismissed the notice, which the server keeps in memory until it restarts. It only offers an installer under `https://downloads.deadlinecloud.amazonaws.com/`. It reads which nodes take whole lists or make them, and which are output nodes, from ComfyUI's node classes, leaves the extension's own nodes out of the attached custom node packs, and registers the prompt handler that adds each run's values to a local **Run**'s file names. |
+| `src/deadline/comfyui_submitter/bridge.py` | Calls `deadline.client.api` for the routes. It runs in the Deadline Cloud CLI's Python (`python -I bridge.py <command>`), or, in an installer's installation, in ComfyUI's Python with the extension's `dependencies` folder (`python -I -S bridge.py --dependencies <folder> <command>`). It speaks JSON lines, so it only imports the standard library and `deadline`. Its `update-check` command calls the library's `safe_check_for_updates`, which makes one GET of the Deadline Cloud submitters' manifest from `downloads.deadlinecloud.amazonaws.com`, without AWS credentials, or no request when `settings.submitter_update_notification` is `false`, which `update-notifications-off` sets. |
+| `src/deadline/comfyui_submitter/_version.py` | The submitter's version, which hatch-vcs writes when the package or the installer is built, and a Hatch environment when it's created. git ignores it. Only the installers include it: `install_submitter.py` doesn't copy it, and `routes.py` ignores it when the extension's folder has a `.git`, as a checkout used in place or with `--link` does, so an installation from source never shows the update notice. |
 | `frontend/src/extensions/deadline-cloud/` | The frontend extension's TypeScript. `deadline_submit.ts` registers the commands, the action bar button and the sidebar tab; `deadline_ui.ts` is the panel and the quick submit popover, in plain DOM with ComfyUI's theme variables; `deadline_values.ts` is the value nodes' frontend: the fields of each mode, the preview line and Combine Values' slots; `value_preview.ts` has the preview's value rules, which follow `values.py`, and imports nothing, so its tests run it in Node. The folder mirrors where ComfyUI serves the extension. Imports such as `../../scripts/app.js` load ComfyUI's runtime modules; their ambient types are declared in `frontend/src/comfy_app.d.ts` and `frontend/src/comfy_api.d.ts`. |
 | `src/deadline/comfyui_submitter/web/` | The compiled JavaScript that ComfyUI serves, built from `frontend/`. It isn't committed. |
 | `src/deadline/comfyui_submitter/comfy_cli_job_template.yaml` | The job template. Each submission copies it into a new job bundle in `deadline_submissions/` in ComfyUI's user directory, with the workflow, the models and custom nodes it attaches and the list of input files, and with a task parameter for each list that `tasks.py` splits. See [The job bundle](docs/job-reference.md#the-job-bundle). Its `RunWorkflow` task script reads each task's values (the `TASK_VALUES = {}` line marks it), replaces each value node it splits with a one-item core Create List that holds the task's value, so the value reaches its field through a link as in a local run, connects the fields after Combine Values to what its inputs then are, keeps only the task's item of each Create List, loads each Load Image (from Folder) from a folder that holds only the task's image, adds the values to the Save nodes' file name prefixes, lets only the first task save a Save node that no list reaches, fails if a value node or Combine Values is left for a worker that doesn't have it, and stops the workflow when the task is canceled. Its server environment starts ComfyUI with **Input Directory** as its input folder, or, for a job that splits a Load Image (from Folder) or whose **Input Directory** isn't on the worker, with a session-local one, `<session>/comfyui/input`, that holds a hard link to, or a copy of, each input file the workflow names, so a job only reads the input folder; the folder that holds a Load Image (from Folder) task's image is made there. |
@@ -48,7 +49,7 @@ npm ci
 | `hatch run all:test` | Run the unit tests on Python 3.13 and 3.14. |
 | `hatch run lint` | Run ruff, black and mypy. |
 | `hatch run fmt` | Format with black, then run ruff. |
-| `hatch build` | Build the sdist and the wheel into `dist/`. |
+| `hatch build` | Build the sdist and the wheel into `dist/`, and write `src/deadline/comfyui_submitter/_version.py`. |
 | `hatch version` | Print the version that hatch-vcs derives from git. |
 | `hatch run integ:test` | Run the integration tests, which drive the panel in the ComfyUI that `COMFYUI_PATH` names. |
 | `npm run build` | In `frontend/`: type-check the TypeScript and compile it into `src/deadline/comfyui_submitter/web/`. |
@@ -75,10 +76,12 @@ hatch run installer:build-installer --local-dev --install-builder-path /path/to/
 The build:
 
 1. Builds the panel, so the installer includes it.
-2. Builds `dependency_bundle/deadline_cloud_for_comfyui_submitter-deps.zip` from the `installer`
+2. Writes `src/deadline/comfyui_submitter/_version.py` from git with `hatch build --hooks-only`,
+   so the installer includes it and the panel can check for a newer submitter.
+3. Builds `dependency_bundle/deadline_cloud_for_comfyui_submitter-deps.zip` from the `installer`
    dependency group in `pyproject.toml`. Packages with compiled modules are installed for Python
    3.13 and 3.14 and flattened into one folder.
-3. Runs InstallBuilder on `installer/DeadlineCloudForComfyUISubmitter.xml`.
+4. Runs InstallBuilder on `installer/DeadlineCloudForComfyUISubmitter.xml`.
 
 Without a license, InstallBuilder builds an evaluation installer, which `--local-dev` allows.
 Release builds use `--dev` or `--install-builder-license-path`, with `--install-builder-s3-bucket`
@@ -105,9 +108,11 @@ run on Linux in CI; packaged installer lifecycle tests are separate manual check
 ## Testing in ComfyUI
 
 The route tests in `test/unit` stub ComfyUI's `server` and `folder_paths` modules, and use a fake
-`deadline` CLI and a fake CLI Python (`COMFYUI_DEADLINE_PYTHON`) in place of the bridge. The bridge
-tests use a stand-in for `deadline.client.api`. The frontend extension and the real library need
-a running ComfyUI, so test them by hand:
+`deadline` CLI and a fake CLI Python (`COMFYUI_DEADLINE_PYTHON`) in place of the bridge. The fake
+CLI is a shell script, so `test_routes.py` skips on Windows; `test_update_check.py` replaces the
+bridge in Python instead, so it runs there too. The bridge tests use a stand-in for
+`deadline.client.api`. The frontend extension and the real library need a running ComfyUI, so test
+them by hand:
 
 1. Install ComfyUI 0.45 or later, then install this checkout into it
    [from source](docs/installation.md#installing-from-source) with `--link`, so that it loads your
@@ -171,6 +176,7 @@ To exercise the routes without the frontend:
 
 ```
 curl -s -X POST -H 'Content-Type: application/json' http://127.0.0.1:8188/deadline/cloud/status --data '{}'
+curl -s -X POST -H 'Content-Type: application/json' http://127.0.0.1:8188/deadline/cloud/update-check --data '{}'
 curl -s -X POST -H 'Content-Type: application/json' http://127.0.0.1:8188/deadline/plan \
   --data '{"name": "curl test", "workflow": {"1": {"class_type": "SaveImage", "inputs": {}}}}'
 ```
@@ -179,6 +185,7 @@ To run a bridge command by hand, with the CLI's Python:
 
 ```
 echo '{}' | /path/to/deadline-cli-python -I src/deadline/comfyui_submitter/bridge.py status
+echo '{"currentVersion": "0.0.1"}' | /path/to/deadline-cli-python -I src/deadline/comfyui_submitter/bridge.py update-check
 ```
 
 The other commands, and their routes, except `set-profile`, also need `"profile"`: the AWS profile

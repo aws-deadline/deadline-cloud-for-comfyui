@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from deadline.client.api import UpdateCheckResult, UpdateCheckStatus
 from deadline.comfyui_submitter import bridge
 
 
@@ -862,6 +863,136 @@ def test_submit_keeps_library_output_off_the_events(deadline_api, monkeypatch, c
     out, err = capsys.readouterr()
     assert all(json.loads(line)["event"] for line in out.splitlines())
     assert "Submitting to Queue: GPU" in err
+
+
+INSTALLER_URL = "https://downloads.deadlinecloud.amazonaws.com/submitters/latest/windows/x.exe"
+
+
+def fake_update_check(deadline_api, monkeypatch, result: UpdateCheckResult) -> list[dict]:
+    """The library's update check, returning result. Returns the arguments of each call."""
+    calls: list[dict] = []
+
+    def safe_check_for_updates(**kwargs):
+        calls.append(kwargs)
+        return result
+
+    monkeypatch.setattr(
+        deadline_api.api, "safe_check_for_updates", safe_check_for_updates, raising=False
+    )
+    return calls
+
+
+def test_update_check_asks_the_library_about_this_submitter(deadline_api, monkeypatch, capsys):
+    newer = UpdateCheckResult(
+        status=UpdateCheckStatus.SUCCESS,
+        current_version="0.2.0",
+        update_available=True,
+        latest_version="0.3.0",
+        download_url=INSTALLER_URL,
+    )
+    calls = fake_update_check(deadline_api, monkeypatch, newer)
+    code, events = run(monkeypatch, capsys, "update-check", {"currentVersion": "0.2.0"})
+    assert code == 0
+    assert events == [
+        {
+            "event": "result",
+            "data": {
+                "status": "success",
+                "updateAvailable": True,
+                "currentVersion": "0.2.0",
+                "latestVersion": "0.3.0",
+                "downloadUrl": INSTALLER_URL,
+            },
+        }
+    ]
+    # The name the Deadline Cloud submitters' manifest lists it by.
+    assert calls == [{"integration_name": "deadline-cloud-for-comfyui", "current_version": "0.2.0"}]
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        UpdateCheckStatus.NETWORK_ERROR,
+        UpdateCheckStatus.TIMEOUT_ERROR,
+        UpdateCheckStatus.PARSE_ERROR,
+        UpdateCheckStatus.INVALID_VERSION,
+        UpdateCheckStatus.INTEGRATION_NOT_FOUND,
+        UpdateCheckStatus.UNEXPECTED_ERROR,
+    ],
+)
+def test_update_check_reports_the_librarys_status(deadline_api, monkeypatch, capsys, status):
+    """The library returns a failure rather than raising, and routes.py shows nothing for it."""
+    failed = UpdateCheckResult(status=status, current_version="0.2.0", error_message="Offline")
+    fake_update_check(deadline_api, monkeypatch, failed)
+    code, events = run(monkeypatch, capsys, "update-check", {"currentVersion": "0.2.0"})
+    assert code == 0
+    assert events[-1]["data"] == {
+        "status": status.value,
+        "updateAvailable": False,
+        "currentVersion": "0.2.0",
+        "latestVersion": None,
+        "downloadUrl": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "request_version",
+    [{}, {"currentVersion": None}, {"currentVersion": 2}, {"currentVersion": ""}]
+    + [
+        {"currentVersion": version}
+        for version in ("latest", "0.2.0\n", " 0.2.0", "0.2.0.post1+g1234", "1.2.3.4.5", "0..2")
+    ],
+)
+def test_update_check_needs_a_release_version(deadline_api, monkeypatch, capsys, request_version):
+    calls = fake_update_check(
+        deadline_api,
+        monkeypatch,
+        UpdateCheckResult(status=UpdateCheckStatus.SUCCESS, current_version=""),
+    )
+    code, events = run(monkeypatch, capsys, "update-check", request_version)
+    assert code == 1
+    assert events[-1]["event"] == "error"
+    assert "currentVersion" in events[-1]["message"]
+    assert calls == []
+
+
+def test_update_notifications_off_saves_the_setting(deadline_api, monkeypatch, capsys):
+    code, events = run(monkeypatch, capsys, "update-notifications-off")
+    assert code == 0
+    assert events == [{"event": "result", "data": {}}]
+    written = deadline_api.config_file.written
+    assert written["settings.submitter_update_notification"] == "false"
+    # The rest of the config stays as it was.
+    assert written["defaults.farm_id"] == "farm-1"
+
+
+def test_update_notifications_off_turns_off_every_submitters_check(monkeypatch, capsys):
+    """
+    In the library's own config, the setting is in [settings], not a profile's section, and
+    the library's check then makes no request.
+    """
+    from configparser import ConfigParser
+
+    from deadline.client.api import _update_checker
+    from deadline.client.config import config_file
+
+    config = ConfigParser()
+    config["defaults"] = {"aws_profile_name": "studio"}
+    written: list[ConfigParser] = []
+    monkeypatch.setattr(config_file, "read_config", lambda: config)
+    monkeypatch.setattr(config_file, "write_config", written.append)
+    code, _ = run(monkeypatch, capsys, "update-notifications-off")
+    assert code == 0
+    assert written == [config]
+    assert config.get("settings", "submitter_update_notification") == "false"
+    assert dict(config["defaults"]) == {"aws_profile_name": "studio"}
+
+    def fetch_manifest():
+        raise AssertionError("The update check got the manifest after it was turned off.")
+
+    monkeypatch.setattr(_update_checker, "_fetch_manifest", fetch_manifest)
+    result = _update_checker.safe_check_for_updates("deadline-cloud-for-comfyui", "0.0.1")
+    assert (result.status, result.update_available) == (UpdateCheckStatus.SUCCESS, False)
 
 
 def test_progress_events_are_throttled(monkeypatch, capsys):

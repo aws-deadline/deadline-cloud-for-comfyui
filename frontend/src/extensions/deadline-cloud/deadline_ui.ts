@@ -172,6 +172,17 @@ interface SubmissionEvent {
   warning?: string;
 }
 
+// What the update-check command finds: a newer version of this submitter, or updateAvailable
+// false, which it also returns once the notice is dismissed or update notifications are off.
+interface UpdateCheck {
+  updateAvailable: boolean;
+  currentVersion?: string;
+  latestVersion?: string;
+  // The Deadline Cloud submitter installer for the server's operating system, and the release notes.
+  downloadUrl?: string;
+  releaseNotesUrl?: string;
+}
+
 // What the artist changed in one workflow's attachments: the files the job doesn't attach, by
 // path, and the ones they added with the file dialog.
 interface AttachmentEdits {
@@ -389,6 +400,9 @@ interface State {
   submission: Submission | null;
   // Kept in memory only, so a reload clears it.
   submitted: Submitted | null;
+  // The newer submitter the update check found, until its notice is dismissed. downloaded is set
+  // once the artist downloads the installer, and the notice then says to restart ComfyUI.
+  update: (UpdateCheck & { downloaded?: boolean }) | null;
 }
 
 const state: State = {
@@ -420,11 +434,13 @@ const state: State = {
   openFolders: new Set(),
   submission: null,
   submitted: null,
+  update: null,
 };
 
 type SectionName =
   // The panel's
   | "header"
+  | "update"
   | "status"
   | "properties"
   | "submission"
@@ -1011,6 +1027,77 @@ async function login() {
   }
   state.loggingIn = false;
   await loadAccount();
+}
+
+// The update notice's strings, from the deadline-cloud library's UpdateAvailableDialog.
+const RESTART_MESSAGE = "Please run the installer and then restart ComfyUI to use the new version.";
+const UPDATES_OFF_HELP =
+  'Turns off update notifications for every Deadline Cloud submitter on this computer. To turn them back on, select "Show submitter update notifications" in deadline config gui.';
+
+// The update check runs once a page load, in the background, the first time the panel opens. The
+// popover doesn't run it, and doesn't show its notice.
+let updateChecked = false;
+
+async function checkForUpdate() {
+  if (updateChecked) {
+    return;
+  }
+  updateChecked = true;
+  try {
+    const update = await cloud<UpdateCheck>("update-check");
+    if (update.updateAvailable) {
+      state.update = update;
+      refresh("update");
+    }
+  } catch (error) {
+    // Such as an older server without the command. The panel works the same without the notice.
+    console.debug(`${SUMMARY}: couldn't check for a newer submitter: ${messageOf(error)}`);
+  }
+}
+
+// A link the server sent, which only shows when it's https.
+function isHttps(url: string | undefined): url is string {
+  return typeof url === "string" && url.startsWith("https://");
+}
+
+// Opens a link in a new tab that can't reach back into ComfyUI's.
+function openLink(url: string) {
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+// Download installer doesn't dismiss the notice. It stays, and says to restart ComfyUI.
+function downloadUpdate(url: string) {
+  openLink(url);
+  if (state.update) {
+    state.update.downloaded = true;
+  }
+  refresh("update");
+}
+
+// ✕ hides the notice. The server remembers that until ComfyUI restarts, for every tab.
+async function dismissUpdate() {
+  state.update = null;
+  refresh("update");
+  try {
+    await cloud("update-dismiss");
+  } catch (error) {
+    console.debug(`${SUMMARY}: couldn't dismiss the update notice: ${messageOf(error)}`);
+  }
+}
+
+// Don't remind me again turns update notifications off in the Deadline Cloud configuration, which
+// every submitter on this computer shares. The notice is back if that fails.
+async function turnOffUpdates() {
+  const update = state.update;
+  state.update = null;
+  refresh("update");
+  try {
+    await cloud("update-notifications-off");
+  } catch (error) {
+    state.update = update;
+    refresh("update");
+    toast("error", `Couldn't turn off update notifications: ${messageOf(error)}`, 10000);
+  }
 }
 
 // Identifies what runs: the API workflow and its name.
@@ -2131,6 +2218,74 @@ function subheading(text: string, tip?: string) {
 
 function warning(className: string, text: string) {
   return h("div", { className }, icon("triangle-alert"), h("span", {}, text));
+}
+
+// The notice that a newer submitter is available, at the top of the panel, grouped as the Qt
+// dialog groups it: its versions with their release notes, then Download installer and Don't
+// remind me again, and ✕. After Download installer, it says to restart ComfyUI. It's a status
+// region, so a screen reader announces it when it arrives after the panel, and when it changes.
+function renderUpdate() {
+  const update = state.update;
+  if (!update) {
+    return null;
+  }
+  const { currentVersion, latestVersion, downloadUrl, releaseNotesUrl } = update;
+  const dismiss = iconButton("x", "Dismiss", dismissUpdate);
+  dismiss.setAttribute("aria-label", "Dismiss");
+  return h(
+    "div",
+    { className: "dl-notice dl-update", "data-role": "update", role: "status" },
+    icon("info"),
+    h(
+      "div",
+      { className: "dl-grow dl-update-text" },
+      update.downloaded
+        ? h("div", {}, RESTART_MESSAGE)
+        : [
+            h(
+              "div",
+              { className: "dl-update-headline" },
+              `Version ${latestVersion} of Deadline Cloud for ComfyUI submitter is now available.`
+            ),
+            h(
+              "div",
+              { className: "dl-update-meta" },
+              // The Qt dialog bolds the new version.
+              h("span", {}, `Current: ${currentVersion} → New: `, h("b", {}, latestVersion)),
+              isHttps(releaseNotesUrl)
+                ? h(
+                    "button",
+                    { className: "dl-link", onClick: () => openLink(releaseNotesUrl) },
+                    "View release notes",
+                    icon("arrow-up-right")
+                  )
+                : null
+            ),
+            h(
+              "div",
+              { className: "dl-update-actions" },
+              isHttps(downloadUrl)
+                ? h(
+                    "button",
+                    { className: "dl-button dl-small", onClick: () => downloadUpdate(downloadUrl) },
+                    "Download installer"
+                  )
+                : null,
+              h(
+                "button",
+                {
+                  className: "dl-link",
+                  "data-dl-tip": UPDATES_OFF_HELP,
+                  "aria-description": UPDATES_OFF_HELP,
+                  onClick: turnOffUpdates,
+                },
+                "Don't remind me again"
+              )
+            ),
+          ]
+    ),
+    dismiss
+  );
 }
 
 function renderHeader() {
@@ -3680,6 +3835,7 @@ function renderPopover() {
 
 const RENDERERS: Record<SectionName, () => Children> = {
   header: renderHeader,
+  update: renderUpdate,
   status: renderStatus,
   properties: renderProperties,
   submission: renderSubmissionSettings,
@@ -3765,6 +3921,8 @@ function createView(container: HTMLElement, sections: SectionName[]): View {
 
 const PANEL_SECTIONS: SectionName[] = [
   "header",
+  // The update notice, above Job name. The popover doesn't show it.
+  "update",
   "status",
   "properties",
   "submission",
@@ -3785,6 +3943,8 @@ export function renderPanel(element: HTMLElement): () => void {
   const view = createView(root, PANEL_SECTIONS);
   recheckAccount();
   loadPlan();
+  // Once a page load, and the panel doesn't wait for it.
+  checkForUpdate();
   return () => {
     views.delete(view);
     // The note that the AWS profile was saved lasts while the panel it was chosen in is open.
@@ -3904,7 +4064,8 @@ button.dl-action-button { height: 32px; padding: 0 12px; gap: 6px; border-radius
 .dl-wrap { flex-wrap: wrap; }
 .dl-panel { height: 100%; overflow-y: auto; display: flex; flex-direction: column; background: var(--dl-bg); }
 .dl-panel > .dl-slot { padding: 0 16px; }
-.dl-panel > .dl-slot-status { padding-top: 16px; }
+.dl-panel > .dl-slot-update, .dl-panel > .dl-slot-status { padding-top: 16px; }
+.dl-panel > .dl-slot-update:not(:empty) + .dl-slot-status { padding-top: 12px; }
 .dl-panel > .dl-slot-properties { padding-top: 8px; }
 .dl-panel > .dl-slot-header { position: sticky; top: 0; z-index: 1; padding: 0; background: var(--dl-bg); }
 .dl-header { display: flex; align-items: center; gap: 4px; height: 64px; padding: 0 12px 0 16px;
@@ -3955,6 +4116,30 @@ textarea.dl-input { height: auto; padding: 8px 10px; resize: vertical; }
 .dl-warn-box { display: flex; align-items: flex-start; gap: 8px; }
 .dl-warn-box > .dl-icon { margin-top: 1px; color: var(--dl-warning); }
 .dl-confirm { flex-direction: column; }
+/* The update notice, as ComfyUI's info message: a tint and an edge of the primary color. Its text
+   and actions start on one edge after the icon, and ✕ mirrors the icon, on the first line. */
+.dl-update { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--dl-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--dl-primary) 10%, transparent); }
+.dl-update > .dl-icon { margin-top: 1.5px; color: color-mix(in srgb, var(--dl-primary) 75%, var(--dl-fg)); }
+.dl-update-text { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; text-wrap: pretty; }
+.dl-update-headline { font-weight: 500; }
+/* The versions, with the new one in the foreground color, then the release notes. */
+.dl-update-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; color: var(--dl-muted);
+  font-size: 12px; }
+.dl-update-meta b { color: var(--dl-fg); font-weight: 500; }
+/* Text buttons keep their text on the edge, with room for the hover and focus ring around it. */
+.dl-update .dl-link { display: inline-flex; align-items: center; gap: 2px; margin: 0 -4px; padding: 0 4px;
+  border-radius: var(--dl-radius); }
+.dl-update-meta .dl-link { text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+.dl-update-meta .dl-link .dl-icon { width: 12px; height: 12px; }
+/* Download installer, in a tint rather than Submit's solid primary, and Don't remind me again. */
+.dl-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; margin-top: 6px; }
+.dl-update-actions .dl-link { height: 28px; }
+.dl-update .dl-button { background: color-mix(in srgb, var(--dl-primary) 22%, transparent); }
+.dl-update .dl-button:hover:not(:disabled) { background: color-mix(in srgb, var(--dl-primary) 32%, transparent); }
+.dl-update > .dl-icon-button { width: 24px; height: 24px; margin: -2.5px -4px -2.5px 0; }
 .dl-message { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
 .dl-section > summary { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 -8px; padding: 0 8px;
   border-radius: var(--dl-radius); cursor: pointer; list-style: none; }

@@ -385,6 +385,47 @@ def _progress(stage: str) -> Callable[[Any], bool]:
     return report
 
 
+# The name the Deadline Cloud submitters' manifest lists this submitter's latest version under.
+INTEGRATION_NAME = "deadline-cloud-for-comfyui"
+# The setting that turns off every Deadline Cloud submitter's update notification on this machine.
+# It's in the config's [settings] section, not a profile's.
+UPDATE_NOTIFICATION_SETTING = "settings.submitter_update_notification"
+# What the version that routes.py reads from _version.py looks like: its release numbers.
+RELEASE_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+){0,3}")
+
+
+def update_check(request: dict[str, Any]) -> dict[str, Any]:
+    """
+    Whether the Deadline Cloud submitters' manifest lists a newer version of this submitter than
+    currentVersion, as the other submitters check. The library gets the manifest from
+    downloads.deadlinecloud.amazonaws.com with one GET, or makes no request when the setting turns
+    the notification off, and returns a failure as a status instead of raising.
+    """
+    from deadline.client import api
+
+    current = request.get("currentVersion")
+    if not isinstance(current, str) or not RELEASE_VERSION.fullmatch(current):
+        raise ValueError("currentVersion isn't a release version, such as 0.2.0.")
+    result = api.safe_check_for_updates(integration_name=INTEGRATION_NAME, current_version=current)
+    return {
+        "status": result.status.value,
+        "updateAvailable": bool(result.update_available),
+        "currentVersion": result.current_version,
+        "latestVersion": result.latest_version,
+        "downloadUrl": result.download_url,
+    }
+
+
+def update_notifications_off(request: dict[str, Any]) -> dict[str, Any]:
+    """Turns off the update notification of every Deadline Cloud submitter on this machine."""
+    from deadline.client.config import config_file
+
+    config = config_file.read_config()
+    config_file.set_setting(UPDATE_NOTIFICATION_SETTING, "false", config=config)
+    config_file.write_config(config)
+    return {}
+
+
 def _confirm(message: str, default: bool) -> bool:
     """
     Asks the panel, which answers with a line of stdin. Only {"accept": true} is a yes: no answer,
@@ -509,6 +550,8 @@ COMMANDS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "set-defaults": set_defaults,
     "set-profile": set_profile,
     "submit": submit,
+    "update-check": update_check,
+    "update-notifications-off": update_notifications_off,
 }
 
 

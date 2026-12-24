@@ -74,6 +74,11 @@ ENV_VAR_PREFIX = "COMFYUI_DEADLINE_"
 CLI_ENV_VAR = "COMFYUI_DEADLINE_CLI"
 PYTHON_ENV_VAR = "COMFYUI_DEADLINE_PYTHON"
 CONFIG_ENV_VAR = "COMFYUI_DEADLINE_CONFIG"
+# The Deadline Cloud config the server's bridge reads, in place of ~/.deadline/config. It turns the
+# submitters' update notification off, so a newer submitter in the Deadline Cloud manifest can't
+# add a notice to the panel the tests drive, and the update check makes no request.
+DEADLINE_CONFIG_ENV_VAR = "DEADLINE_CONFIG_FILE_PATH"
+DEADLINE_CONFIG = "[settings]\nsubmitter_update_notification = false\n"
 # Where the installers unpack the Deadline Cloud library. The server runs the bridge with it
 # instead of the fake CLI's Python when it's there, so the tests refuse to run with it.
 INSTALLED_DEPENDENCIES = REPO_ROOT / "dependencies"
@@ -211,6 +216,12 @@ if command == "submit":
     shutil.copytree(request["bundleDir"], captured / job_id / "bundle")
     (captured / job_id / "request.json").write_text(json.dumps(request), encoding="utf-8")
     result({"jobId": job_id, "farmId": request.get("farmId"), "queueId": request.get("queueId")})
+elif command in ("update-check", "update-notifications-off"):
+    # The real bridge and library, with the server's Deadline Cloud config, which turns the
+    # update notification off, so the check makes no request and finds no newer submitter.
+    from deadline.comfyui_submitter import bridge
+
+    result(bridge.COMMANDS[command](request))
 elif command == "queue":
     # The real bridge's answer, from the fake queue's parameters, so the job gets the values the
     # bridge adds, such as Conda Channels with deadline-cloud-v2.
@@ -346,6 +357,10 @@ def comfy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ComfyUI]:
     env.update(_fake_tools(work, submitted))
     # A submitter config the checkout may have, from install_submitter.py, isn't read.
     env[CONFIG_ENV_VAR] = str(work / "no_submitter_config.json")
+    # Nor is this machine's Deadline Cloud config, which may turn update notifications on.
+    deadline_config = work / "deadline_config"
+    deadline_config.write_text(DEADLINE_CONFIG, encoding="utf-8")
+    env[DEADLINE_CONFIG_ENV_VAR] = str(deadline_config)
     with log.open("w", encoding="utf-8") as log_file:
         process = subprocess.Popen(
             command,
