@@ -1,3 +1,16 @@
+## 0.3.0 (2026-12-28)
+
+### Features
+* You can now choose the AWS profile from an **AWS profile** select at the top of **Job submission settings**. The profile you pick becomes the default for the Deadline Cloud CLI and the other submitters. The panel also stops saving farm and queue settings into the wrong profile, and stops submitting with the wrong credentials, when the profile changes while the panel is open. (#78)
+* When the Deadline Cloud submitter installer has a newer version of Deadline Cloud for ComfyUI, the panel shows a notice at the top. The notice links to the release notes and the installer download. (#77)
+* Before you submit, the panel now warns you if no output in the workflow saves files into ComfyUI's output folder, for example when the workflow ends only in preview nodes. Without this warning, tasks failed only after the whole workflow had rendered. (#69)
+
+### Bug Fixes
+* Models named inside nested inputs are now attached to the job and checked for warnings. This includes each LoRA in rgthree's Power Lora Loader and each line of a Text Values node. Before, these LoRAs were silently skipped on workers and renders were missing them. LoRAs that are switched off or set to strength 0 are not attached. (#75)
+* Jobs no longer fail validation when a custom node pack registers a model folder inside an attached one, such as Impact Subpack's `ultralytics/bbox`. These nested folders are now mapped on the worker. (#71)
+* Jobs no longer fail validation on workers when a workflow holds a widget value of the wrong type, for example after a node gained or lost a widget. Each value is sent the way your local ComfyUI reads it, so the job runs the same thing as a local **Run**. (#70)
+* When you submit from Windows, model names in subfolders are now written with `/` in the job's workflow. Before, Linux workers rejected names written with `\` before any node ran. (#68)
+* The upload approval's **Continue** button is now named **OK**, to match the message that says "Press OK to approve." (#79)
 ## 0.2.0 (2026-12-21)
 
 ### Features
